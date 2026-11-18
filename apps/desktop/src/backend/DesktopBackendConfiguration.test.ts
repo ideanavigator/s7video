@@ -133,10 +133,13 @@ describe("DesktopBackendConfiguration", () => {
         assert.equal(first.env.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING, "1");
         // Packaged built-in skills sit outside app.asar, where agent CLIs can read them (S7V-048).
         assert.equal(first.env.S7VIDEO_SKILLS_DIR, "/missing/resources/skills");
-        // The packaged server runs the bundled engine on its own Python, never uv (S7V-112).
+        // The packaged server runs the bundled engine on its own Python, never uv (S7V-112), with
+        // the bundled LGPL FFmpeg helper (S7V-016).
         assert.equal(first.env.S7VIDEO_PACKAGED, "1");
         assert.equal(first.env.S7VIDEO_PYTHON, "/missing/resources/python/bin/python3.12");
         assert.equal(first.env.S7VIDEO_ENGINE_DIR, "/missing/resources/engine");
+        assert.equal(first.env.S7VIDEO_FFMPEG, "/missing/resources/ffmpeg/bin/ffmpeg");
+        assert.equal(first.env.S7VIDEO_FFPROBE, "/missing/resources/ffmpeg/bin/ffprobe");
         assert.isUndefined(first.env.T3CODE_PORT);
         assert.isUndefined(first.env.T3CODE_MODE);
         assert.isUndefined(first.env.T3CODE_DESKTOP_LAN_HOST);
@@ -261,6 +264,8 @@ describe("DesktopBackendConfiguration", () => {
         assert.isUndefined(config.env.S7VIDEO_PACKAGED);
         assert.isUndefined(config.env.S7VIDEO_PYTHON);
         assert.isUndefined(config.env.S7VIDEO_ENGINE_DIR);
+        assert.isUndefined(config.env.S7VIDEO_FFMPEG);
+        assert.isUndefined(config.env.S7VIDEO_FFPROBE);
       }).pipe(
         Effect.provide(
           layerBackendConfiguration().pipe(
