@@ -104,6 +104,8 @@ from; the per-ticket entries and how this file is compiled are in
   `~/.codex`. (S7V-113)
 - The Mac app carries its own video engine, so transcription, silence cuts and captions work with
   nothing else installed. It needs macOS 14 or later. (S7V-112)
+- The Mac installer can be signed with the developer's Apple Developer ID and checked by Apple, so it
+  opens without security warnings. (S7V-011)
 
 ### Changed
 

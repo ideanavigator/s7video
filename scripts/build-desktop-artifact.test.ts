@@ -4,7 +4,7 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { createPackageWithOptions, extractFile } from "@electron/asar";
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -45,6 +45,9 @@ import {
   copyDirectoryPreservingSymlinks,
   LinuxBrowserSecretHostError,
   MacPackagedAppMissingError,
+  MacSigningSetupError,
+  macSigningIdentity,
+  resolveMacSigningPlan,
   stageBrowserSecret,
   validateMacPackagedPayload,
   validateWindowsPackagedPayload,
@@ -587,6 +590,134 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       });
     }),
   );
+
+  it.effect(
+    "a signed Mac build uses the keychain identity by hash, or - for the dry run (S7V-011)",
+    () =>
+      Effect.gen(function* () {
+        const identity = "B".repeat(40);
+        const signed = yield* createBuildConfig(
+          "mac",
+          "dmg",
+          "0.0.33",
+          true,
+          false,
+          undefined,
+          "/stage/entitlements.mac.plist",
+          false,
+          "arm64",
+          identity,
+        );
+        assert.equal((signed.mac as { identity?: string }).identity, identity);
+        assert.isUndefined((signed.mac as { notarize?: boolean }).notarize);
+        const adhoc = yield* createBuildConfig(
+          "mac",
+          "dmg",
+          "0.0.33",
+          true,
+          false,
+          undefined,
+          "/stage/entitlements.mac.plist",
+          false,
+          "arm64",
+          macSigningIdentity({ kind: "adhoc" }),
+        );
+        assert.equal((adhoc.mac as { identity?: string }).identity, "-");
+        assert.equal((adhoc.mac as { notarize?: boolean }).notarize, false);
+        const unsigned = yield* createBuildConfig(
+          "mac",
+          "dmg",
+          "0.0.33",
+          false,
+          false,
+          undefined,
+          undefined,
+        );
+        assert.isUndefined((unsigned.mac as { identity?: string }).identity);
+      }),
+  );
+
+  describe("signed Mac build preflight (S7V-011)", () => {
+    const FIND_IDENTITY = `  1) ${"B".repeat(40)} "Developer ID Application: Jane Doe (TEAM123456)"\n     1 valid identities found\n`;
+    const commandsRun: string[][] = [];
+    const spawner = (input: { readonly identities: string; readonly profileWorks: boolean }) =>
+      Layer.succeed(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make((command) => {
+          const child = command as unknown as { readonly command: string; readonly args: string[] };
+          commandsRun.push([child.command, ...child.args]);
+          if (child.command === "security") return Effect.succeed(mockProcess(0, input.identities));
+          return Effect.succeed(mockProcess(input.profileWorks ? 0 : 69, "[]"));
+        }),
+      );
+
+    it.effect("plans the keychain identity and the s7video-notary profile by name", () =>
+      Effect.gen(function* () {
+        commandsRun.length = 0;
+        const plan = yield* resolveMacSigningPlan({}).pipe(
+          Effect.provide(spawner({ identities: FIND_IDENTITY, profileWorks: true })),
+        );
+        assert.equal(plan.kind, "developer-id");
+        assert.deepStrictEqual(plan.kind === "developer-id" && plan.notary, {
+          kind: "keychain-profile",
+          profile: "s7video-notary",
+        });
+        assert.deepStrictEqual(commandsRun[1], [
+          "xcrun",
+          "notarytool",
+          "history",
+          "--keychain-profile",
+          "s7video-notary",
+          "--output-format",
+          "json",
+        ]);
+      }),
+    );
+
+    it.effect("missing notarisation credentials stop a signed build before building", () =>
+      Effect.gen(function* () {
+        const error = yield* resolveMacSigningPlan({}).pipe(
+          Effect.provide(spawner({ identities: FIND_IDENTITY, profileWorks: false })),
+          Effect.flip,
+        );
+        assert.instanceOf(error, MacSigningSetupError);
+        assert.include(error.message, "xcrun notarytool store-credentials s7video-notary");
+      }),
+    );
+
+    it.effect("missing identity and wrong team stop a signed build", () =>
+      Effect.gen(function* () {
+        const missing = yield* resolveMacSigningPlan({}).pipe(
+          Effect.provide(
+            spawner({ identities: "     0 valid identities found\n", profileWorks: true }),
+          ),
+          Effect.flip,
+        );
+        assert.include(missing.message, 'No "Developer ID Application" certificate');
+        const wrongTeam = yield* resolveMacSigningPlan({ APPLE_TEAM_ID: "OTHER12345" }).pipe(
+          Effect.provide(spawner({ identities: FIND_IDENTITY, profileWorks: true })),
+          Effect.flip,
+        );
+        assert.include(wrongTeam.message, "not APPLE_TEAM_ID=OTHER12345");
+        const p12 = yield* resolveMacSigningPlan({ CSC_LINK: "x" }).pipe(
+          Effect.provide(spawner({ identities: FIND_IDENTITY, profileWorks: true })),
+          Effect.flip,
+        );
+        assert.include(p12.message, "login keychain");
+      }),
+    );
+
+    it.effect("CSC_NAME=- is the ad-hoc dry run and asks Apple nothing", () =>
+      Effect.gen(function* () {
+        commandsRun.length = 0;
+        const plan = yield* resolveMacSigningPlan({ CSC_NAME: "-" }).pipe(
+          Effect.provide(spawner({ identities: "", profileWorks: false })),
+        );
+        assert.deepStrictEqual(plan, { kind: "adhoc" });
+        assert.deepStrictEqual(commandsRun, []);
+      }),
+    );
+  });
 
   it("renders Linux metadata from the brand config", () => {
     const metainfo = renderLinuxMetainfo();

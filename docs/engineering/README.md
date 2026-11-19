@@ -16,5 +16,6 @@ point and says when each one applies.
 | [testing.md](testing.md)                               | Test tiers, golden media tests, test media rules         |
 | [theming-and-config.md](theming-and-config.md)         | Names, colours, URLs and paths from config and themes    |
 | [media-standards.md](media-standards.md)               | Frame accuracy, A/V sync, loudness, colour, captions     |
+| [releasing-mac.md](releasing-mac.md)                   | Signed and notarised Mac DMG: keychain set-up and build  |
 
 The per-ticket changelog process is in [docs/changelog](../changelog/README.md).

@@ -41,6 +41,17 @@ import {
 } from "./lib/cli-external-packages.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
+import {
+  chooseNotaryCredentials,
+  chooseSigningIdentity,
+  missingNotaryProfileProblem,
+  notaryCredentialArgs,
+  parseDeveloperIdIdentities,
+  RELEASING_MAC_DOC,
+  type NotaryCredentials,
+  type SigningIdentity,
+} from "./lib/mac-signing.ts";
+import { ADHOC_SIGNING_ENV } from "./sign-macos.ts";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -2132,6 +2143,179 @@ export const checkMacBundledEngine = Effect.fn("checkMacBundledEngine")(function
   }
 });
 
+export class MacSigningSetupError extends Schema.TaggedError<MacSigningSetupError>()(
+  "MacSigningSetupError",
+  { problem: Schema.String },
+) {
+  override get message(): string {
+    return `A signed Mac build cannot start: ${this.problem}`;
+  }
+}
+
+export class MacNotarisationRejectedError extends Schema.TaggedError<MacNotarisationRejectedError>()(
+  "MacNotarisationRejectedError",
+  { file: Schema.String, status: Schema.String, log: Schema.String },
+) {
+  override get message(): string {
+    return `Apple's notary service did not accept ${this.file} (status: ${this.status}). Its log:\n${this.log}`;
+  }
+}
+
+/**
+ * How a signed Mac build signs and notarises (S7V-011). `CSC_NAME=-` is the ad-hoc dry run with
+ * no Apple credentials; otherwise the Developer ID identity and notary credentials are used by
+ * name only, from the PO's keychain (`RELEASING_MAC_DOC`).
+ */
+export type MacSigningPlan =
+  | { readonly kind: "adhoc" }
+  | {
+      readonly kind: "developer-id";
+      readonly identity: SigningIdentity;
+      readonly notary: NotaryCredentials;
+    };
+
+export const resolveMacSigningPlan = Effect.fn("resolveMacSigningPlan")(function* (
+  env: Readonly<Record<string, string | undefined>>,
+) {
+  if (env.CSC_NAME?.trim() === "-") return { kind: "adhoc" } satisfies MacSigningPlan;
+  if (env.CSC_LINK) {
+    return yield* new MacSigningSetupError({
+      problem: `CSC_LINK is set, but Mac builds sign with the certificate in your login keychain. Unset CSC_LINK and CSC_KEY_PASSWORD (${RELEASING_MAC_DOC}).`,
+    });
+  }
+  const found = yield* spawnAndCollectOutput(
+    ChildProcess.make("security", ["find-identity", "-v", "-p", "codesigning"]),
+  ).pipe(Effect.orElseSucceed(() => ({ stdout: "", stderr: "", exitCode: 1 })));
+  const choice = chooseSigningIdentity({
+    identities: parseDeveloperIdIdentities(found.stdout),
+    cscName: env.CSC_NAME,
+    teamId: env.APPLE_TEAM_ID?.trim() || undefined,
+  });
+  if (!choice.ok) return yield* new MacSigningSetupError({ problem: choice.problem });
+  const notary = chooseNotaryCredentials(env, `${BRAND.app.id}-notary`);
+  if (!notary.ok) return yield* new MacSigningSetupError({ problem: notary.problem });
+  if (notary.credentials.kind === "keychain-profile") {
+    const history = yield* spawnAndCollectOutput(
+      ChildProcess.make("xcrun", [
+        "notarytool",
+        "history",
+        ...notaryCredentialArgs(notary.credentials, env),
+        "--output-format",
+        "json",
+      ]),
+    ).pipe(Effect.orElseSucceed(() => ({ stdout: "", stderr: "", exitCode: 1 })));
+    if (history.exitCode !== 0) {
+      return yield* new MacSigningSetupError({
+        problem: missingNotaryProfileProblem(notary.credentials.profile),
+      });
+    }
+  }
+  yield* Effect.log(
+    `[desktop-artifact] Signing as "${choice.identity.name}", notarising with ${notary.credentials.kind === "keychain-profile" ? `keychain profile "${notary.credentials.profile}"` : "APPLE_API_KEY"}`,
+  );
+  return {
+    kind: "developer-id",
+    identity: choice.identity,
+    notary: notary.credentials,
+  } satisfies MacSigningPlan;
+});
+
+const decodeNotarySubmission = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({ id: Schema.optional(Schema.String), status: Schema.optional(Schema.String) }),
+  ),
+);
+
+/** The identity electron-builder gets: `-` for the dry run, else the certificate's hash. */
+export function macSigningIdentity(plan: MacSigningPlan | undefined): string | undefined {
+  if (plan === undefined) return undefined;
+  return plan.kind === "adhoc" ? "-" : plan.identity.hash;
+}
+
+/**
+ * After electron-builder (which signs, notarises and staples the app): sign the DMG with a secure
+ * timestamp, notarise and staple it, drop its now-stale blockmap, then verify (AC-1 to AC-4).
+ * The dry run only verifies the ad-hoc app.
+ */
+export const finishMacSigning = Effect.fn("finishMacSigning")(function* (input: {
+  readonly repoRoot: string;
+  readonly stageDistDir: string;
+  readonly plan: MacSigningPlan;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly verbose: boolean;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const verify = (args: ReadonlyArray<string>, label: string) =>
+    runCommand(
+      ChildProcess.make(
+        process.execPath,
+        [path.join(input.repoRoot, "scripts/verify-mac-signing.ts"), ...args],
+        { cwd: input.repoRoot },
+      ),
+      { label, verbose: true },
+    );
+  const plan = input.plan;
+  if (plan.kind === "adhoc") {
+    for (const entry of yield* fs.readDirectory(input.stageDistDir)) {
+      if (!entry.startsWith("mac")) continue;
+      const outputDir = path.join(input.stageDistDir, entry);
+      for (const app of yield* fs.readDirectory(outputDir).pipe(Effect.orElseSucceed(() => []))) {
+        if (!app.endsWith(".app")) continue;
+        yield* verify(["--app", path.join(outputDir, app), "--adhoc"], `verify ad-hoc ${app}`);
+      }
+    }
+    return;
+  }
+  const credentials = notaryCredentialArgs(plan.notary, input.env);
+  for (const entry of yield* fs.readDirectory(input.stageDistDir)) {
+    if (!entry.endsWith(".dmg")) continue;
+    const dmg = path.join(input.stageDistDir, entry);
+    yield* runCommand(
+      ChildProcess.make("codesign", ["--force", "--sign", plan.identity.hash, "--timestamp", dmg]),
+      { label: `codesign ${entry}`, verbose: input.verbose },
+    );
+    yield* Effect.log(`[desktop-artifact] Notarising ${entry} (usually a few minutes)...`);
+    const submitted = yield* spawnAndCollectOutput(
+      ChildProcess.make("xcrun", [
+        "notarytool",
+        "submit",
+        dmg,
+        ...credentials,
+        "--wait",
+        "--output-format",
+        "json",
+      ]),
+    );
+    const result = yield* decodeNotarySubmission(submitted.stdout).pipe(
+      Effect.orElseSucceed(() => ({ id: undefined, status: undefined })),
+    );
+    const log = result.id
+      ? (yield* spawnAndCollectOutput(
+          ChildProcess.make("xcrun", ["notarytool", "log", result.id, ...credentials]),
+        )).stdout
+      : `${submitted.stdout}${submitted.stderr}`;
+    if (result.status !== "Accepted") {
+      return yield* new MacNotarisationRejectedError({
+        file: entry,
+        status: result.status ?? `notarytool exit ${String(submitted.exitCode)}`,
+        log,
+      });
+    }
+    yield* fs.writeFileString(`${dmg}.notarytool-log.json`, log);
+    yield* runCommand(ChildProcess.make("xcrun", ["stapler", "staple", dmg]), {
+      label: `stapler staple ${entry}`,
+      verbose: input.verbose,
+    });
+    // Stapling rewrote the DMG; a blockmap of the old bytes would corrupt differential updates.
+    yield* fs.remove(`${dmg}.blockmap`, { force: true });
+    yield* verify(
+      ["--dmg", dmg, ...(plan.identity.teamId ? ["--team-id", plan.identity.teamId] : [])],
+      `verify signed and notarised ${entry}`,
+    );
+  }
+});
+
 export const stageBrowserSecret = Effect.fn("stageBrowserSecret")(function* (input: {
   readonly repoRoot: string;
   readonly stageResourcesDir: string;
@@ -2520,6 +2704,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   macEntitlementsPath: string | undefined,
   wslRuntimeBundled = false,
   arch?: typeof BuildArch.Type,
+  macIdentity?: string,
 ) {
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
@@ -2607,6 +2792,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ],
       ...(signed ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") } : {}),
       ...(macEntitlementsPath ? { entitlements: macEntitlementsPath } : {}),
+      // S7V-011: the keychain identity by hash, or `-` for the ad-hoc dry run (never notarised).
+      ...(signed && macIdentity ? { identity: macIdentity } : {}),
+      ...(signed && macIdentity === "-" ? { notarize: false } : {}),
     };
   }
 
@@ -3316,6 +3504,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   if (hostPlatform === "darwin" && options.platform === "mac") {
     yield* preflightMacDesktopBuild(options.arch);
   }
+  const macSigning =
+    hostPlatform === "darwin" && options.platform === "mac" && options.signed
+      ? yield* resolveMacSigningPlan(process.env)
+      : undefined;
   if (hostPlatform === "win32" && options.platform === "win") {
     yield* preflightWindowsDesktopBuild({
       arch: options.arch,
@@ -3599,6 +3791,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       macEntitlementsPath,
       bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime }),
       options.arch,
+      macSigningIdentity(macSigning),
     ),
     dependencies: stageDependencies,
     devDependencies: {
@@ -3691,6 +3884,16 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     delete buildEnv.APPLE_API_KEY;
     delete buildEnv.APPLE_API_KEY_ID;
     delete buildEnv.APPLE_API_ISSUER;
+    delete buildEnv.APPLE_KEYCHAIN_PROFILE;
+    delete buildEnv.APPLE_KEYCHAIN;
+  }
+  if (macSigning?.kind === "adhoc") {
+    for (const key of Object.keys(buildEnv)) {
+      if (key.startsWith("APPLE_") || key.startsWith("CSC_")) delete buildEnv[key];
+    }
+    buildEnv[ADHOC_SIGNING_ENV] = "1";
+  } else if (macSigning?.notary.kind === "keychain-profile") {
+    buildEnv.APPLE_KEYCHAIN_PROFILE = macSigning.notary.profile;
   }
 
   if (hostPlatform === "win32") {
@@ -3766,6 +3969,15 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   if (options.platform === "mac" && options.arch === "arm64" && hostPlatform === "darwin") {
     yield* validateMacPackagedPayload({ stageDistDir, verbose: options.verbose });
     yield* checkMacBundledEngine({ repoRoot, stageDistDir, verbose: options.verbose });
+  }
+  if (macSigning) {
+    yield* finishMacSigning({
+      repoRoot,
+      stageDistDir,
+      plan: macSigning,
+      env: process.env,
+      verbose: options.verbose,
+    });
   }
 
   const copiedArtifacts = yield* copyDesktopBuildArtifacts(
