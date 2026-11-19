@@ -392,12 +392,13 @@ FFmpeg (PO, 2026-11-18).
   `build-tools.txt`, pinned by sha256. FFmpeg's tarball must be signed by the primary key of the
   release key kept in `keys/` (pinned by sha256). It installs under the fixed prefix
   `/s7video-ffmpeg` through `DESTDIR`, so no folder of the build Mac is built in, and builds one
-  at a time per cache (a `mkdir` lock).
+  at a time per cache, under the same `mkdir` lock protocol as `scripts/lib/cache-lock.ts`.
 - `check.sh` checks a built or packaged helper: links, rpaths, minimum macOS, signatures, no
   build-Mac paths in any file, licence texts, sources and features. The DMG build runs it on the
-  staged copy.
-- The upstream files changed: `scripts/build-desktop-artifact.ts` (`stageFfmpegHelper`, the
-  `ffmpeg` extra resource, kept out of `app.asar`) and
+  staged copy and on each packaged app's `Resources/ffmpeg`.
+- The upstream files changed: `scripts/build-desktop-artifact.ts` (`stageFfmpegHelper`, which runs
+  `scripts/build-ffmpeg-helper.ts` under the cache lock into `engine-runtime/ffmpeg`, the `ffmpeg`
+  extra resource beside S7V-112's, and the check in `checkMacBundledEngine`) and
   `apps/desktop/src/backend/DesktopBackendConfiguration.ts` (`S7VIDEO_PACKAGED`, `S7VIDEO_FFMPEG`,
   `S7VIDEO_FFPROBE`). With `S7VIDEO_PACKAGED=1` the server's `resolveEngineTools` takes FFmpeg and
   ffprobe only from those variables, never from Homebrew or other install folders, and a missing

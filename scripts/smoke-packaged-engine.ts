@@ -3,12 +3,12 @@
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalTimers:off globalFetch:off globalDate:off
 // Packaged engine smoke (S7V-112 Tier 3, no Electron harness yet):
 //   node scripts/smoke-packaged-engine.ts --app "<name>.app" [--ffmpeg-dir DIR] [--models-from DIR] [--keep]
-// Copies the app to a scratch folder with read-only Python and engine resources, starts it with a
+// Copies the app to a scratch folder with read-only Python, engine and FFmpeg resources, starts it with a
 // temp HOME, S7VIDEO_HOME and a system-only PATH (`env -i`), asks its server for
 // `transcribe.models.status` over the WebSocket RPC (which starts the engine), then checks the engine
-// log names the bundled Python, nothing was written inside the app, and the temp home holds no
-// Hugging Face cache. Without `--ffmpeg-dir` it expects the "reinstall" error until the app ships
-// FFmpeg (S7V-016); with it, the folder's ffmpeg and ffprobe stand in for the bundled ones.
+// log names the bundled Python and FFmpeg, nothing was written inside the app, and the temp home holds no
+// Hugging Face cache. The engine must start on the app's own FFmpeg (S7V-016), which the log
+// names; `--ffmpeg-dir` passes another folder's ffmpeg and ffprobe instead.
 // `--models-from` clones (APFS, no copy) an HF_HOME holding the speech model into the temp data
 // folder's userdata/models, and the default profile must then report ready.
 import * as NodeChildProcess from "node:child_process";
@@ -101,7 +101,7 @@ async function main(args: ReadonlyArray<string>): Promise<number> {
   const home = NodePath.join(scratch, "home");
   const dataHome = NodePath.join(home, ".s7video");
   const resources = NodePath.join(copy, "Contents/Resources");
-  const readOnly = [NodePath.join(resources, "python"), NodePath.join(resources, "engine")];
+  const readOnly = ["python", "engine", "ffmpeg"].map((name) => NodePath.join(resources, name));
   NodeFS.mkdirSync(NodePath.join(scratch, "tmp"), { recursive: true });
   NodeFS.mkdirSync(home);
   NodeChildProcess.execFileSync("/bin/cp", ["-cR", NodePath.resolve(app), copy]);
@@ -180,8 +180,6 @@ async function main(args: ReadonlyArray<string>): Promise<number> {
       console.log(
         `smoke: transcribe.models.status answered in ${String(elapsed)} ms (${ready.join(", ")})`,
       );
-      if (!ffmpegDir)
-        problems.push("the engine started without a bundled FFmpeg; expected the reinstall error");
       const profiles = outcome.success.profiles as Record<string, { ready: boolean }>;
       if (modelsFrom && profiles.default?.ready !== true) {
         problems.push("the engine did not find the speech model in userdata/models");
@@ -195,18 +193,20 @@ async function main(args: ReadonlyArray<string>): Promise<number> {
         .filter(Boolean)
         .join(": ");
       console.log(`smoke: transcribe.models.status failed: ${message}`);
-      if (ffmpegDir || !message.includes("ffmpeg that comes with the app is missing")) {
-        problems.push(`transcribe.models.status failed: ${message}`);
-      }
+      problems.push(`transcribe.models.status failed: ${message}`);
     }
 
     const engineLog = NodePath.join(dataHome, "userdata/logs/engine/engine.log");
-    if (ffmpegDir) {
+    {
       const text = NodeFS.existsSync(engineLog) ? NodeFS.readFileSync(engineLog, "utf8") : "";
       const header = /^--- engine pid (\d+) started \S+: (.+), ffmpeg (.+)$/mu.exec(text);
       const python = NodePath.join(resources, "python/bin/python3.12");
       console.log(`smoke: engine log ${engineLog}: ${header?.[0] ?? "(no start line)"}`);
       if (header?.[2] !== python) problems.push(`the engine log does not name ${python}`);
+      const ffmpeg = ffmpegDir
+        ? NodePath.join(ffmpegDir, "ffmpeg")
+        : NodePath.join(resources, "ffmpeg/bin/ffmpeg");
+      if (header?.[3] !== ffmpeg) problems.push(`the engine log does not name ${ffmpeg}`);
       const command = header
         ? NodeChildProcess.spawnSync("/bin/ps", ["-o", "command=", "-p", header[1]!], {
             encoding: "utf8",
