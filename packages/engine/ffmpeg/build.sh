@@ -413,20 +413,29 @@ assemble() {
 }
 
 # One build at a time per cache: worktrees share it, and a build removes its own work folder.
-# A lock whose owner is gone is taken over (as scripts/build-engine-runtime.ts does).
+# A lock whose owner process is gone is taken over, as scripts/build-engine-runtime.ts does after
+# its review (S7V-112, R2-1): the owner is read once, and takeovers go through a second mkdir lock
+# that re-reads the owner and removes the lock only if that same dead process still holds it, so
+# two waiters never both take it. A lock whose owner is not written yet is never removed.
 take_cache_lock() {
-  local lock_dir="$CACHE/.lock" holder waited=0
+  local lock_dir="$CACHE/.lock" takeover="$CACHE/.lock.takeover" holder age waited=0
   mkdir -p "$CACHE"
   until mkdir "$lock_dir" 2>/dev/null; do
     holder="$(cat "$lock_dir/owner" 2>/dev/null || true)"
     if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
-      rm -rf "$lock_dir"
-      continue
+      if mkdir "$takeover" 2>/dev/null; then
+        [ "$(cat "$lock_dir/owner" 2>/dev/null || true)" = "$holder" ] && rm -rf "$lock_dir"
+        rmdir "$takeover"
+        continue
+      fi
+      # A takeover lock left by a process killed inside it.
+      age=$(($(date +%s) - $(stat -f %m "$takeover" 2>/dev/null || date +%s)))
+      [ "$age" -lt 60 ] || rmdir "$takeover" 2>/dev/null || true
     fi
     [ "$waited" -lt 3600 ] || die "$lock_dir is held by PID ${holder:-unknown}; another build is using the cache"
     [ "$waited" -gt 0 ] || echo "build.sh: waiting for another build (PID ${holder:-unknown}) to release $lock_dir"
-    sleep 5
-    waited=$((waited + 5))
+    sleep 1
+    waited=$((waited + 1))
   done
   echo "$$" >"$lock_dir/owner"
   trap 'rm -rf "$CACHE/.lock"' EXIT
