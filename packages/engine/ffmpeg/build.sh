@@ -42,6 +42,7 @@ if [ -z "${S7V_FFMPEG_CLEAN_ENV:-}" ]; then
     LANG=C \
     UV="$uv_bin" \
     S7VIDEO_FFMPEG_BUILD_DIR="${S7VIDEO_FFMPEG_BUILD_DIR:-$HOME/Library/Caches/s7video-ffmpeg}" \
+    S7VIDEO_FFMPEG_CACHE_LOCKED="${S7VIDEO_FFMPEG_CACHE_LOCKED:-}" \
     PATH=/usr/bin:/bin:/usr/sbin:/sbin \
     /bin/bash "$HERE/build.sh" "$@"
 fi
@@ -413,24 +414,37 @@ assemble() {
 }
 
 # One build at a time per cache: worktrees share it, and a build removes its own work folder.
-# A lock whose owner process is gone is taken over, as scripts/build-engine-runtime.ts does after
-# its review (S7V-112, R2-1): the owner is read once, and takeovers go through a second mkdir lock
-# that re-reads the owner and removes the lock only if that same dead process still holds it, so
-# two waiters never both take it. A lock whose owner is not written yet is never removed.
+# The same mkdir lock, owner file and takeover protocol as scripts/lib/cache-lock.ts (S7V-112),
+# so a DMG build holding it there (scripts/build-ffmpeg-helper.ts, S7VIDEO_FFMPEG_CACHE_LOCKED=1)
+# and this script run alone exclude each other. A stale lock is taken over one waiter at a time,
+# under <lock>.takeover, and only if it still has the same dead owner, or still has none after
+# 5 minutes (a build killed while taking it).
+lock_age() { echo $(($(date +%s) - $(stat -f %m "$1" 2>/dev/null || date +%s))); }
+
 take_cache_lock() {
-  local lock_dir="$CACHE/.lock" takeover="$CACHE/.lock.takeover" holder age waited=0
+  local lock_dir="$CACHE/.lock" takeover="$CACHE/.lock.takeover" holder now waited=0
   mkdir -p "$CACHE"
+  if [ "${S7VIDEO_FFMPEG_CACHE_LOCKED:-}" = 1 ]; then
+    holder="$(cat "$lock_dir/owner" 2>/dev/null || true)"
+    [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null ||
+      die "S7VIDEO_FFMPEG_CACHE_LOCKED=1, but no live process holds $lock_dir"
+    return
+  fi
   until mkdir "$lock_dir" 2>/dev/null; do
     holder="$(cat "$lock_dir/owner" 2>/dev/null || true)"
-    if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
+    if { [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; } ||
+      { [ -z "$holder" ] && [ "$(lock_age "$lock_dir")" -gt 300 ]; }; then
       if mkdir "$takeover" 2>/dev/null; then
-        [ "$(cat "$lock_dir/owner" 2>/dev/null || true)" = "$holder" ] && rm -rf "$lock_dir"
+        now="$(cat "$lock_dir/owner" 2>/dev/null || true)"
+        if { [ -n "$holder" ] && [ "$now" = "$holder" ]; } ||
+          { [ -z "$holder" ] && [ -z "$now" ] && [ "$(lock_age "$lock_dir")" -gt 300 ]; }; then
+          rm -rf "$lock_dir"
+        fi
         rmdir "$takeover"
         continue
       fi
-      # A takeover lock left by a process killed inside it.
-      age=$(($(date +%s) - $(stat -f %m "$takeover" 2>/dev/null || date +%s)))
-      [ "$age" -lt 60 ] || rmdir "$takeover" 2>/dev/null || true
+      # A takeover mutex left by a waiter killed inside it.
+      [ "$(lock_age "$takeover")" -le 60 ] || rmdir "$takeover" 2>/dev/null || true
     fi
     [ "$waited" -lt 3600 ] || die "$lock_dir is held by PID ${holder:-unknown}; another build is using the cache"
     [ "$waited" -gt 0 ] || echo "build.sh: waiting for another build (PID ${holder:-unknown}) to release $lock_dir"

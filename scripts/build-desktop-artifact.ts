@@ -2132,7 +2132,10 @@ export const stageFfmpegHelper = Effect.fn("stageFfmpegHelper")(function* (input
   );
 });
 
-/** Every packaged `.app`: Mach-O minimum macOS and links, Info.plist minimum, the engine imports. */
+/**
+ * Every packaged `.app`: Mach-O minimum macOS and links, Info.plist minimum, the engine imports,
+ * and the FFmpeg helper's own checks.
+ */
 export const checkMacBundledEngine = Effect.fn("checkMacBundledEngine")(function* (input: {
   readonly repoRoot: string;
   readonly stageDistDir: string;
@@ -2157,21 +2160,21 @@ export const checkMacBundledEngine = Effect.fn("checkMacBundledEngine")(function
         ),
         { label: `check the bundled engine in ${app}`, verbose: input.verbose },
       );
+      // The FFmpeg helper as it ships, with today's checker (S7V-016): links, signatures, no
+      // build-Mac paths, licences and sources; no test render.
+      yield* runCommand(
+        ChildProcess.make(
+          "bash",
+          [
+            path.join(input.repoRoot, "packages/engine/ffmpeg/check.sh"),
+            path.join(outputDir, app, "Contents/Resources/ffmpeg"),
+          ],
+          { cwd: input.repoRoot },
+        ),
+        { label: `check the FFmpeg helper in ${app}`, verbose: input.verbose },
+      );
     }
   }
-  // A cached helper was checked when it was built; the copy that ships is checked again, with
-  // today's checker (links, signatures, no build-Mac paths, licences, sources; no test render).
-  yield* runCommand(
-    ChildProcess.make(
-      "bash",
-      [path.join(input.repoRoot, "packages/engine/ffmpeg/check.sh"), helperDir],
-      { cwd: input.repoRoot },
-    ),
-    {
-      label: "check the staged FFmpeg helper (packages/engine/ffmpeg/check.sh)",
-      verbose: input.verbose,
-    },
-  );
 });
 
 export const stageBrowserSecret = Effect.fn("stageBrowserSecret")(function* (input: {

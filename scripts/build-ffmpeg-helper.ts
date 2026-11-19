@@ -23,7 +23,9 @@ function bash(args: ReadonlyArray<string>, env: NodeJS.ProcessEnv = process.env)
 
 function buildFfmpegHelper(out: string): void {
   // build.sh --print-dir names <cache>/helper-<recipe hash>; the lock is on <cache>.
-  const cacheRoot = NodePath.dirname(bash([NodePath.join(RECIPE, "build.sh"), "--print-dir"]).trim());
+  const cacheRoot = NodePath.dirname(
+    bash([NodePath.join(RECIPE, "build.sh"), "--print-dir"]).trim(),
+  );
   withCacheLock(cacheRoot, () => {
     // build.sh takes this lock itself when run alone; here it sees this process holds it.
     const log = bash([NodePath.join(RECIPE, "build.sh"), "--out", out], {
@@ -46,7 +48,9 @@ if (import.meta.main) {
     try {
       buildFfmpegHelper(NodePath.resolve(out));
     } catch (error) {
-      console.error(`build-ffmpeg-helper: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(
+        `build-ffmpeg-helper: ${error instanceof Error ? error.message : String(error)}`,
+      );
       process.exitCode = 1;
     }
   }
