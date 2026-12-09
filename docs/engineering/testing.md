@@ -86,8 +86,8 @@ skips and names `pnpm media:fetch` as the reason.
 
 ## Packaged app checks
 
-The Mac DMG ships the engine and its Python (S7V-112). Until the Electron harness (S7V-019) exists,
-two scripts check a built app; copy it out of the DMG first, as a user would get it.
+The Mac DMG ships the engine, its Python (S7V-112) and its FFmpeg (S7V-016). Until the Electron
+harness (S7V-019) exists, three scripts check a built app; copy it out of the DMG first, as a user would get it.
 
 - `node scripts/build-engine-runtime.ts --check-app <app>`: every Mach-O needs the minimum macOS in
   `packages/engine/runtime/runtime.lock.json` or older and links only inside the app, `/usr/lib` and

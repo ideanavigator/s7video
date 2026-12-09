@@ -853,3 +853,11 @@ Shared upstream files with additive edits: the root `package.json` (the `build:e
 `build:ffmpeg-helper` and `smoke:packaged-engine` scripts), `third-party-licenses.config.json` (the
 Python runtime and FFmpeg helper notices) and `CONTRIBUTING.md` (the bzip2 and SQLite blessing row
 of the licence table).
+
+Upstream docs pages the cards edited:
+
+- `docs/user/providers-codex.md` (S7V-113): the managed Codex and where it keeps its files.
+- `docs/operations/development.md` (S7V-111, S7V-112, S7V-016): the macOS DMG prerequisites, the
+  pinned Rust toolchain, and the engine runtime and FFmpeg helper build steps.
+- `docs/internals/open-source-licenses.md` (S7V-112, S7V-016): how the bundled Python and the
+  FFmpeg helper are checked and where their licence texts ship.

@@ -141,6 +141,10 @@ from; the per-ticket entries and how this file is compiled are in
   T3 Code is still credited in About. (S7V-100)
 - For developers: `docs/FORK.md` now names every upstream T3 Code file the Sprint 05 cards
   changed, including four it had missed: the video eval cases' README and three tests. (S7V-088)
+- The Mac installer builds again, and the app it holds brings its own video engine, Python and
+  FFmpeg, signs in to ChatGPT for Codex, and no longer opens Apple's "install developer tools"
+  window. The installer is not signed yet; the signed one comes with the first shared build.
+  (S7V-110)
 
 ### Removed
 
