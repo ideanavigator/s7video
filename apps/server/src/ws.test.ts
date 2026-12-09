@@ -136,6 +136,7 @@ import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ProjectEnrichment from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
+import * as CommentService from "./comments/CommentService.ts";
 import * as EditDocumentService from "./edit/EditDocumentService.ts";
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
 import {
@@ -586,6 +587,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(TranscriptService.TranscriptService)({}),
   Layer.mock(ProjectService.ProjectService)({}),
   Layer.mock(EditDocumentService.EditDocumentService)({}),
+  Layer.mock(CommentService.CommentService)({}),
   Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({}),
   Layer.mock(ProjectStore.ProjectStoreV2)({}),
   Layer.mock(ProviderAuthService.ProviderAuthService)({}),

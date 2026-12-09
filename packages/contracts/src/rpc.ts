@@ -369,6 +369,16 @@ import {
 import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
 import { EditConflict, EditValidationError } from "./edit.ts";
 import {
+  CommentCreateInput,
+  CommentInput,
+  CommentResolveInput,
+  CommentUpdateInput,
+  CommentView,
+  CommentsError,
+  CommentsProjectInput,
+  CommentsSnapshot,
+} from "./comments.ts";
+import {
   MediaImportInput,
   MediaImportPlan,
   MediaImportPlanInput,
@@ -670,6 +680,15 @@ export const WS_METHODS = {
   editVersionDelete: "edit.versionDelete",
   editHistoryClean: "edit.historyClean",
   editHistoryDismiss: "edit.historyDismiss",
+  // Review comments (S7V-081)
+  commentsList: "comments.list",
+  commentsSubscribe: "comments.subscribe",
+  commentsCreate: "comments.create",
+  commentsUpdate: "comments.update",
+  commentsRemove: "comments.remove",
+  commentsResolve: "comments.resolve",
+  commentsReopen: "comments.reopen",
+  commentsDismiss: "comments.dismiss",
   transcriptGet: "transcript.get",
   transcribeRun: "transcribe.run",
   transcribeModelsStatus: "transcribe.models.status",
@@ -2192,6 +2211,50 @@ const WsMediaImportRpc = Rpc.make(WS_METHODS.mediaImport, {
   success: MediaImportResult,
   error: MediaRpcError,
 });
+
+// Review comments (S7V-081). Marking a comment sent has no RPC: the server does it when a turn starts.
+const CommentsRpcError = Schema.Union([CommentsError, EnvironmentAuthorizationError]);
+const WsCommentsListRpc = Rpc.make(WS_METHODS.commentsList, {
+  payload: CommentsProjectInput,
+  success: CommentsSnapshot,
+  error: CommentsRpcError,
+});
+const WsCommentsSubscribeRpc = Rpc.make(WS_METHODS.commentsSubscribe, {
+  payload: CommentsProjectInput,
+  success: CommentsSnapshot,
+  error: CommentsRpcError,
+  stream: true,
+});
+const WsCommentsCreateRpc = Rpc.make(WS_METHODS.commentsCreate, {
+  payload: CommentCreateInput,
+  success: CommentView,
+  error: CommentsRpcError,
+});
+const WsCommentsUpdateRpc = Rpc.make(WS_METHODS.commentsUpdate, {
+  payload: CommentUpdateInput,
+  success: CommentView,
+  error: CommentsRpcError,
+});
+const WsCommentsRemoveRpc = Rpc.make(WS_METHODS.commentsRemove, {
+  payload: CommentInput,
+  error: CommentsRpcError,
+});
+const WsCommentsResolveRpc = Rpc.make(WS_METHODS.commentsResolve, {
+  payload: CommentResolveInput,
+  success: CommentView,
+  error: CommentsRpcError,
+});
+const WsCommentsReopenRpc = Rpc.make(WS_METHODS.commentsReopen, {
+  payload: CommentInput,
+  success: CommentView,
+  error: CommentsRpcError,
+});
+const WsCommentsDismissRpc = Rpc.make(WS_METHODS.commentsDismiss, {
+  payload: CommentInput,
+  success: CommentView,
+  error: CommentsRpcError,
+});
+
 const WsMediaListRpc = Rpc.make(WS_METHODS.mediaList, {
   payload: MediaLibraryInput,
   success: MediaLibrarySnapshot,
@@ -2433,6 +2496,14 @@ export const WsRpcGroup = RpcGroup.make(
   WsEditVersionDeleteRpc,
   WsEditHistoryCleanRpc,
   WsEditHistoryDismissRpc,
+  WsCommentsListRpc,
+  WsCommentsSubscribeRpc,
+  WsCommentsCreateRpc,
+  WsCommentsUpdateRpc,
+  WsCommentsRemoveRpc,
+  WsCommentsResolveRpc,
+  WsCommentsReopenRpc,
+  WsCommentsDismissRpc,
   WsTranscriptGetRpc,
   WsTranscribeRunRpc,
   WsTranscribeModelsStatusRpc,

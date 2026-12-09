@@ -106,6 +106,8 @@ from; the per-ticket entries and how this file is compiled are in
   nothing else installed. It needs macOS 14 or later. (S7V-112)
 - Shared builds of s7video bring their own video engine for exports and burned-in captions, built
   from published sources, so nothing else needs installing. (S7V-016)
+- Comments are saved with the project and follow their moment through cuts, undo and Make main.
+  Adding or resolving one never makes a new version of your edit. (S7V-081)
 
 ### Changed
 

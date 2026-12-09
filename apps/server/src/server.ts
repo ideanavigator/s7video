@@ -52,6 +52,7 @@ import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRe
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
+import * as CommentService from "./comments/CommentService.ts";
 import * as EditDocumentService from "./edit/EditDocumentService.ts";
 import * as EditHistoryService from "./edit/EditHistoryService.ts";
 import * as EditProjectLayout from "./edit/EditProjectLayout.ts";
@@ -612,7 +613,12 @@ const layerRuntimeDependencies = MediaLibraryService.layer.pipe(
   Layer.provideMerge(CaptionTrackService.layer),
   // The agent's edit tools' services; none reads another, so one merge keeps `pipe` within 20.
   Layer.provideMerge(
-    Layer.mergeAll(AudioTrackService.layer, ClipPlacementService.layer, ZoomService.layer),
+    Layer.mergeAll(
+      AudioTrackService.layer,
+      ClipPlacementService.layer,
+      ZoomService.layer,
+      CommentService.layer,
+    ),
   ),
   Layer.provideMerge(CaptionStillsService.layer),
   Layer.provideMerge(ExportService.layer.pipe(Layer.provideMerge(TranscriptService.layer))),

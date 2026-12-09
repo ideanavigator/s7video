@@ -840,6 +840,40 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
+    // S7V-081: comments change only through the comment service, in any workspace.
+    it.effect("refuses writes under a project's comments folder", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const parent = yield* makeTempDir;
+        const cwd = path.join(parent, "myproj");
+        yield* makeVideoProject(cwd);
+        yield* writeTextFile(cwd, ".s7comments/comments.json", "kept\n");
+        for (const relativePath of [
+          ".s7comments/comments.json",
+          ".s7comments/stills/c1.png",
+          ".s7comments/.gitignore",
+          ".S7Comments/Comments.JSON",
+          "sub/../.s7comments/comments.json",
+        ]) {
+          yield* expectProtected(cwd, relativePath);
+        }
+        yield* expectProtected(parent, "myproj/.s7comments/comments.json");
+        yield* expectProtected(path.join(cwd, ".s7comments"), "comments.json");
+        if (symlinksSupported) {
+          yield* fileSystem.symlink(".s7comments", path.join(cwd, "c"));
+          yield* expectProtected(cwd, "c/comments.json");
+        }
+        expect(yield* fileSystem.readFileString(path.join(cwd, ".s7comments/comments.json"))).toBe(
+          "kept\n",
+        );
+        expect((yield* fileSystem.readDirectory(path.join(cwd, ".s7comments"))).toSorted()).toEqual(
+          ["comments.json"],
+        );
+        yield* expectVideoProjectUnchanged(cwd);
+      }),
+    );
+
     it.effect("refuses case variants and other spellings of the protected files", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTempDir;
@@ -918,6 +952,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           "README.md",
           "assets/edit.json",
           "s7history/log.json",
+          "s7comments/comments.json",
         ]) {
           yield* workspaceFileSystem.writeFile({ cwd, relativePath, contents: "ok\n" });
           expect(yield* fileSystem.readFileString(path.join(cwd, relativePath))).toBe("ok\n");
