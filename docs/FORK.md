@@ -687,7 +687,8 @@ contracts, its text in the shared formatter and its chip, and no further edit to
 files below. Every upstream file this card changed, each with a small, additive edit:
 
 - `packages/contracts/src/composerContext.ts`: the `video-comment` kind and
-  `VideoCommentContextRecord`. `composerContext.test.ts`: its fixture and three tests.
+  `VideoCommentContextRecord`. `composerContext.test.ts`: its fixture and four tests.
+  `ChatView.logic.test.ts` and `timelineMinimapItems.test.ts` each gained one test.
 - `packages/shared/src/composerContextReferences.ts`: one `case` that calls
   `formatVideoCommentProviderPayload`. `packages/shared/package.json`: the
   `./videoCommentContext` export.
@@ -697,31 +698,39 @@ files below. Every upstream file this card changed, each with a small, additive 
 - `apps/web/src/lib/composerContextRecords.ts`: `buildMessageContext` takes `extraContexts`.
 - `apps/web/src/components/ChatView.logic.ts`: `extraContexts` in the plan follow-up and send
   snapshots; a snapshot also knows which records and images a failed send puts back.
+  `deriveComposerSendState` takes `extraContextCount`, so tags alone can be sent.
 - `apps/web/src/components/chat/chatViewSend.ts`: a failed send restores those.
 - `apps/web/src/components/chat/useComposerSend.ts`: reads `extraContexts` from the composer,
   lets `useCommentChipSend` make comment tags ready (the only `await` it adds, and only for a draft
   that holds one), and passes the result on with the other contexts.
-- `apps/web/src/components/chat/ChatComposer.tsx`: `extraContexts` in `getSendContext` and in the
-  chips' records; a deleted tag takes its record out of the draft, and undo brings it back.
+- `apps/web/src/components/chat/ChatComposer.tsx`: `extraContexts` in `getSendContext`, in the
+  send state and in the chips' records; a deleted tag takes its record out of the draft, and undo
+  brings it back; the `removeExtraContext` action for a focused tag.
 - `apps/web/src/components/chat/composerContextUndo.ts`: the `extras` map for that undo.
-- `apps/web/src/components/chat/useQueuedRunEdit.ts`: `extraContexts` in an edited queued message.
+- `apps/web/src/components/chat/useQueuedRunEdit.ts`: `extraContexts` in an edited queued
+  message; a comment whose picture the edit removed stops naming it.
+- `apps/web/src/components/chat/timelineMinimapItems.ts`: the minimap's preview and its
+  screen-reader name show an inline tag as its words, not as link markup.
+- `apps/web/src/index.css`: two rules at the end, for a comment tag's line in the chat box and the
+  box's height while it holds tags.
 - `apps/web/src/components/chat/useComposerStash.ts`: the stash keeps and clears them.
 - `apps/web/src/components/chat/useComposerContextImport.ts`: a pasted or unstashed
   `video-comment` record goes back into `extraContexts`, without the picture a sent message bound.
 - `apps/web/src/components/contextPresentationRegistry.ts`: the kind's definition.
-- `apps/web/src/components/composerContextPresentation.tsx`: the `extra` draft record and the
-  chip's handler in the chat box.
+- `apps/web/src/components/composerContextPresentation.tsx`: the `extra` draft record, the
+  chip's handler in the chat box and the optional `removeExtraContext` action.
 - `apps/web/src/components/chat/UserMessageContextChips.tsx`: the chip's handler in a sent
   message.
 - `apps/web/src/components/chat/TimelineUserMessageRow.tsx` and `TimelineUserMessageRow.logic.ts`:
   a sent comment's picture is found through its image record and is not shown again as the
-  message's own media (`isChipOwnedImage`, which also covers preview annotations as before).
+  message's own media (`videoCommentPictureIds` and `isChipOwnedImage`, which also covers preview
+  annotations as before).
 - `apps/server/src/orchestration-v2/ProviderTurnStartService.ts`: the session it starts a turn on
   reports the message once the provider accepted the turn (`SentComments.reportingAcceptedTurn`).
 - `apps/server/src/orchestration-v2/ProviderTurnControlService.ts`: a steered message is reported
   after `steerTurn` succeeds.
-- `apps/server/src/server.ts`: `SentComments.layer` for the orchestration, and the reactor beside
-  the comment store.
+- `apps/server/src/server.ts`: `SentComments.layer` for the orchestration, and
+  `SentCommentsReactor.layerWithStore` (the reactor with the comment store) in its place.
 
 Both orchestration services read `SentComments` with `Effect.serviceOption`, so upstream's own
 tests and layers need no change, and without the service nothing is reported. The chip uses the
