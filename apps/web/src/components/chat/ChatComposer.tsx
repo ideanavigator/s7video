@@ -732,6 +732,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerContextActions = {
     environmentId,
     cwd: gitCwd ?? undefined,
+    // s7video (S7V-084): Backspace on a focused comment tag; the caret goes back to the text.
+    removeExtraContext: (contextId: string) => {
+      setComposerDraftExtraContexts(
+        composerDraftTarget,
+        composerExtraContexts.filter((record) => record.contextId !== contextId),
+      );
+      composerEditorRef.current?.focusAtEnd();
+    },
     expandImage: (imageId: string) => {
       const preview = buildExpandedImagePreview(composerImages, imageId);
       if (preview) onExpandImage(preview);
@@ -1131,6 +1139,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     existingAttachmentCount: editingQueuedAttachments?.length ?? 0,
     terminalContexts: composerTerminalContexts,
     elementContextCount: composerPreviewAnnotations.length + composerReviewComments.length,
+    extraContextCount: composerExtraContexts.length,
   });
   const composerTriggerKind = composerTrigger?.kind ?? null;
   const compactSlashCommandAvailable =

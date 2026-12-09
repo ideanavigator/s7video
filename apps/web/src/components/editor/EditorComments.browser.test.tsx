@@ -2052,4 +2052,99 @@ describe("Comment tags in the chat box", () => {
     expect(show).toHaveBeenCalledWith(projectId, entry.comment.id);
     useCommentCommand.setState({ show: null });
   });
+
+  it("says how a tag leaves the chat box, leaves it on Backspace or Delete, and is no Tab stop", async () => {
+    reset();
+    const entry = view({ frame: 372, note: "cut this look-away" });
+    const record = videoCommentRecord(projectId, entry)!;
+    const removeExtraContext = vi.fn();
+    useCommentCommand.setState({ show: vi.fn() });
+    await using screen = await render(
+      <ComposerContextActionsContext
+        value={{
+          environmentId,
+          expandImage: () => {},
+          expandVideo: () => {},
+          openFile: () => {},
+          openMention: () => {},
+          openPullRequest: () => {},
+          removeExtraContext,
+        }}
+      >
+        <div className="p-40">
+          <button type="button">before</button>
+          <VideoCommentChip record={record} />
+          <button type="button">after</button>
+        </div>
+      </ComposerContextActionsContext>,
+      { router: false },
+    );
+    const chip = screen.getByRole("button", { name: /^Comment at 0:12: cut this look-away/ });
+    // Tab passes it by: a dozen tags must not be a dozen stops between the text and the buttons.
+    await screen.getByRole("button", { name: "before" }).click();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(screen.getByRole("button", { name: "after" })).toHaveFocus();
+
+    await chip.hover();
+    await expect
+      .element(page.getByText("Backspace takes it out of this message", { exact: true }))
+      .toBeVisible();
+
+    (chip.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Backspace}");
+    expect(removeExtraContext).toHaveBeenCalledExactlyOnceWith(record.contextId);
+    await userEvent.keyboard("{Delete}");
+    expect(removeExtraContext).toHaveBeenCalledTimes(2);
+    await userEvent.keyboard("x");
+    expect(removeExtraContext).toHaveBeenCalledTimes(2);
+    useCommentCommand.setState({ show: null });
+  });
+
+  it("says on a sent tag's card that the assistant did not get the picture, even when one is stored", async () => {
+    reset();
+    const entry = view({ frame: 372, note: "cut this look-away" });
+    const sentRecord = { ...videoCommentRecord(projectId, entry)!, stillLeftOut: true };
+    const removeExtraContext = vi.fn();
+    await using screen = await render(
+      <ComposerContextActionsContext
+        value={{
+          environmentId,
+          expandImage: () => {},
+          expandVideo: () => {},
+          openFile: () => {},
+          openMention: () => {},
+          openPullRequest: () => {},
+          removeExtraContext,
+        }}
+      >
+        <div className="p-40">
+          <VideoCommentChip
+            record={sentRecord}
+            sent={{ environmentId, copyMarkdown: "", pictureUrl: null }}
+          />
+        </div>
+      </ComposerContextActionsContext>,
+      { router: false },
+    );
+    const chip = screen.getByText("0:12 cut this look-away", { exact: true });
+    await chip.hover();
+    // The card still shows the stored picture; the line says the assistant did not get it.
+    await expect
+      .element(page.getByRole("img", { name: "The frame at 0:12, with the marks" }))
+      .toBeVisible();
+    await expect
+      .element(
+        page.getByText("The assistant got the time and the note, not this picture.", {
+          exact: true,
+        }),
+      )
+      .toBeVisible();
+    // A sent tag is not taken out of anything.
+    expect(page.getByText("Backspace takes it out of this message").query()).toBeNull();
+    const tag = screen.container.querySelector<HTMLElement>("[data-video-comment]")!;
+    expect(tag.tabIndex).toBe(0);
+    tag.focus();
+    await userEvent.keyboard("{Backspace}");
+    expect(removeExtraContext).not.toHaveBeenCalled();
+  });
 });

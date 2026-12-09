@@ -19,7 +19,7 @@ import {
   CheckIcon,
   ImageOffIcon,
   MessageSquareOffIcon,
-  MessageSquarePlusIcon,
+  MessageSquareShareIcon,
   PencilIcon,
   RotateCcwIcon,
   Trash2Icon,
@@ -325,7 +325,7 @@ function CommentRow(
                 tabIndex={tabIndex}
                 onClick={() => props.onAddToChat?.(view)}
               >
-                <MessageSquarePlusIcon aria-hidden />
+                <MessageSquareShareIcon aria-hidden />
               </IconAction>
             ) : null}
             {inChat && props.onRemoveFromChat !== undefined ? (

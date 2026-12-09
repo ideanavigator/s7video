@@ -753,6 +753,8 @@ export function deriveComposerSendState(options: {
   existingAttachmentCount?: number;
   terminalContexts: ReadonlyArray<TerminalContextDraft>;
   elementContextCount?: number;
+  /** s7video (S7V-084): comment tags alone are a message, so the send button agrees with Enter. */
+  extraContextCount?: number;
 }): {
   trimmedPrompt: string;
   sendableTerminalContexts: TerminalContextDraft[];
@@ -763,7 +765,7 @@ export function deriveComposerSendState(options: {
   const sendableTerminalContexts = filterTerminalContextsWithText(options.terminalContexts);
   const expiredTerminalContextCount =
     options.terminalContexts.length - sendableTerminalContexts.length;
-  const elementContextCount = options.elementContextCount ?? 0;
+  const elementContextCount = (options.elementContextCount ?? 0) + (options.extraContextCount ?? 0);
   return {
     trimmedPrompt,
     sendableTerminalContexts,

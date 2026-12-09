@@ -28,6 +28,8 @@ function CommentCard(props: {
   /** The picture the message carries, when it does. */
   readonly sentPictureUrl?: string | null | undefined;
   readonly canShow: boolean;
+  /** In the chat box, where the tag can still be taken out. */
+  readonly removable: boolean;
 }) {
   const { record, environmentId, sentPictureUrl } = props;
   const loadStill = useStableCallback(useCommentStillLoader());
@@ -64,13 +66,19 @@ function CommentCard(props: {
         )}
       </span>
       <span className="whitespace-pre-wrap wrap-anywhere">{record.note}</span>
-      {url === null && record.stillContextId === undefined ? (
+      {/* The card may still show the stored picture; say when the assistant did not get it. */}
+      {record.stillLeftOut === true ? (
         <span className="text-muted-foreground">
-          {record.stillLeftOut === true ? "Sent without its picture" : "No picture"}
+          The assistant got the time and the note, not this picture.
         </span>
+      ) : url === null && record.stillContextId === undefined ? (
+        <span className="text-muted-foreground">No picture</span>
       ) : null}
       {props.canShow ? (
         <span className="text-muted-foreground">Click to show it in the Editor</span>
+      ) : null}
+      {props.removable ? (
+        <span className="text-muted-foreground">Backspace takes it out of this message</span>
       ) : null}
     </span>
   );
@@ -96,9 +104,18 @@ export function VideoCommentChip(props: {
   // The chat box draws its tags inside the text editor, where the tooltip's own hover does not
   // open it; the pointer is followed here instead. Focus still opens it through the tooltip.
   const [open, setOpen] = useState(false);
+  // In the chat box the tag is taken out like a word. The text editor only deletes what it has
+  // selected, so a focused tag answers Backspace and Delete itself, before the editor sees them.
+  const remove = sent === undefined ? composer.removeExtraContext : undefined;
   const followPointer = (element: HTMLElement | null) => {
     if (element === null) return undefined;
     let timer: number | undefined;
+    const takeOut = (event: KeyboardEvent) => {
+      if (remove === undefined || (event.key !== "Backspace" && event.key !== "Delete")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      remove(record.contextId);
+    };
     const enter = () => {
       timer = window.setTimeout(() => setOpen(true), HOVER_DELAY_MS);
     };
@@ -108,42 +125,56 @@ export function VideoCommentChip(props: {
     };
     element.addEventListener("pointerenter", enter);
     element.addEventListener("pointerleave", leave);
+    element.addEventListener("keydown", takeOut);
     return () => {
       window.clearTimeout(timer);
+      element.removeEventListener("keydown", takeOut);
       element.removeEventListener("pointerenter", enter);
       element.removeEventListener("pointerleave", leave);
     };
   };
+  // The outer span fills the line, so the next tag or the typed words start on their own line;
+  // the tag inside is as wide as its words, so only they are pressed, not the whole line.
   return (
-    <Tooltip open={open} onOpenChange={setOpen}>
-      <TooltipTrigger
-        render={
-          <ContextChip
-            ref={followPointer}
-            kind="video"
-            data-video-comment={record.commentId}
-            data-markdown-copy={sent?.copyMarkdown}
-            aria-label={canShow ? `${name}. Show it in the Editor` : name}
-            {...(canShow
-              ? {
-                  render: <button type="button" />,
-                  onClick: () => show(record.projectId, record.commentId),
-                }
-              : { tabIndex: 0 })}
-          >
-            <MessageSquareIcon aria-hidden />
-            <ContextChipLabel>{record.label}</ContextChipLabel>
-          </ContextChip>
-        }
-      />
-      <TooltipPopup side="top">
-        <CommentCard
-          record={record}
-          environmentId={environmentId}
-          sentPictureUrl={sent === undefined ? undefined : sent.pictureUrl}
-          canShow={canShow}
+    <span className="inline-flex w-full min-w-0">
+      <Tooltip open={open} onOpenChange={setOpen}>
+        <TooltipTrigger
+          render={
+            <ContextChip
+              ref={followPointer}
+              kind="video"
+              data-video-comment={record.commentId}
+              data-markdown-copy={sent?.copyMarkdown}
+              aria-label={canShow ? `${name}. Show it in the Editor` : name}
+              {...(canShow
+                ? {
+                    render: <button type="button" />,
+                    onClick: () => show(record.projectId, record.commentId),
+                  }
+                : { tabIndex: 0 })}
+              // Tab passes the chat box's tags by (a dozen would be a dozen stops); they are
+              // reached with a click or, as text, with the arrow keys.
+              {...(sent === undefined ? { tabIndex: -1 } : {})}
+            >
+              {/* Beside the first line when the words wrap, not between the lines. */}
+              <MessageSquareIcon aria-hidden className="mt-[0.1em] self-start!" />
+              {/* The label is 46 characters at most, so three lines always hold all of it. */}
+              <ContextChipLabel className="line-clamp-3 text-start whitespace-normal">
+                {record.label}
+              </ContextChipLabel>
+            </ContextChip>
+          }
         />
-      </TooltipPopup>
-    </Tooltip>
+        <TooltipPopup side="top">
+          <CommentCard
+            record={record}
+            environmentId={environmentId}
+            sentPictureUrl={sent === undefined ? undefined : sent.pictureUrl}
+            canShow={canShow}
+            removable={remove !== undefined}
+          />
+        </TooltipPopup>
+      </Tooltip>
+    </span>
   );
 }
