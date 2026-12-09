@@ -602,7 +602,9 @@ small wiring as the other `edit.*` methods: `edit.versions`, `edit.versionGet`, 
 `RpcInstrumentation.ts` also puts `edit.historyClean` and `edit.historyDismiss` (S7V-050) in the
 `edit` group. The caption stills (S7V-075) get the same wiring: `captions.stills` in
 `contracts/rpc.ts`, a thin handler in `ws.ts`, read scope in `auth/RpcAuthorization.ts` and the
-`engine` group in `observability/RpcInstrumentation.ts`. The caption looks (S7V-037) added
+`engine` group in `observability/RpcInstrumentation.ts`; `edit.frameStill` (S7V-082, the picture of
+one frame as the export draws it) is wired the same way, and `ws.test.ts` mocks its service. The
+caption looks (S7V-037) added
 `captions.presets` and `captions.setStyle` the same way for the Editor's look strip; S7V-099
 removed the strip (captions are shaped in the chat) and took both methods back out of those five
 files. `ws.test.ts` still mocks the caption track service the server layer builds.

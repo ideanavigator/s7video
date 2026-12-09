@@ -264,6 +264,9 @@ class Input:
     media: str
     #: Seconds of the file to read; the decoder stops after the last frame any segment needs.
     read_seconds: Fraction
+    #: `edit.frame` only: whole seconds to seek before decoding. The graph then counts frames from
+    #: the container start, not from the first video frame (``first_grid``).
+    seek_seconds: int | None = None
 
 
 def assign_inputs(plan: Plan) -> tuple[list[Input], list[int | None]]:
@@ -293,6 +296,17 @@ def assign_inputs(plan: Plan) -> tuple[list[Input], list[int | None]]:
         offset = plan.sources[entry.media].video_offset if entry.media in plan.sources else Fraction(0)
         inputs[index] = Input(entry.media, offset + Fraction(reach[index]) / plan.rate + 1)
     return inputs, assignment
+
+
+def segment_at(plan: Plan, frame: int) -> Segment | None:
+    """The segment that draws timeline frame ``frame``; none past the end."""
+    return next((s for s in plan.segments if s.timeline_start <= frame < s.timeline_start + s.frames), None)
+
+
+def first_grid(source: Source, rate: Fraction) -> int:
+    """Where ``fps`` puts the source's first frame, in frames at ``rate`` from the container start:
+    its rounding (to nearest, halves up). A segment's ``source_in`` counts from this frame."""
+    return math.floor(source.video_offset * rate + Fraction(1, 2))
 
 
 def _rate(value: Fraction) -> str:
@@ -354,11 +368,34 @@ def _audio_chain(samples: int, segment: Segment) -> str:
     )
 
 
-def build_graph(plan: Plan, inputs: list[Input], assignment: list[int | None], *, video: bool, ass_file: str | None) -> str:
-    """The filter graph; ``video=False`` gives the audio mix alone, for the loudness measurement.
+def _grid_chain(plan: Plan, entry: Input) -> str:
+    """Source frames onto the edit's frame grid. A seeked input (``edit.frame``) keeps the export's
+    grid: the seek is whole seconds, so putting it back on the timestamps is exact in any time
+    base, and ``start_time=0`` makes ``fps`` round them as the export's does (any other start moves
+    its rounding by a fraction of a source tick) and count from the container start, repeating
+    the first decoded frame up to the seek."""
+    if entry.seek_seconds is None:
+        return f"fps={_rate(plan.rate)}"
+    restore = f"setpts=PTS+{entry.seek_seconds}/TB," if entry.seek_seconds else ""
+    return f"{restore}fps={_rate(plan.rate)}:start_time=0"
+
+
+def build_graph(
+    plan: Plan,
+    inputs: list[Input],
+    assignment: list[int | None],
+    *,
+    video: bool,
+    ass_file: str | None,
+    audio: bool = True,
+) -> str:
+    """The filter graph; ``video=False`` gives the audio mix alone, for the loudness measurement,
+    and ``audio=False`` the picture alone, for ``edit.frame``.
 
     Outputs ``[vout]`` (when ``video``) and ``[amix]``, the mix before the loudness gain. Sound
-    effects and music read the inputs after ``inputs``, one each, in ``plan.audio`` order.
+    effects and music read the inputs after ``inputs``, one each, in ``plan.audio`` order. Output
+    frames are numbered from the first segment's ``timeline_start``: 0 for an export, and the
+    frame itself for ``edit.frame``'s one-frame plan, so its captions are that frame's.
     """
     chains: list[str] = []
     uses: dict[int, list[int]] = {}
@@ -370,9 +407,9 @@ def build_graph(plan: Plan, inputs: list[Input], assignment: list[int | None], *
         count = len(positions)
         if video:
             labels = "".join(f"[v{position}]" for position in positions)
-            chains.append(f"[{index}:v:0]fps={_rate(plan.rate)},split={count}{labels}")
+            chains.append(f"[{index}:v:0]{_grid_chain(plan, inputs[index])},split={count}{labels}")
         audible = [position for position in positions if not plan.segments[position].muted]
-        if source.has_audio and audible:
+        if audio and source.has_audio and audible:
             labels = "".join(f"[a{position}]" for position in audible)
             chains.append(f"[{index}:a:0]aresample={SAMPLE_RATE},asplit={len(audible)}{labels}")
     joined: list[str] = []
@@ -395,7 +432,9 @@ def build_graph(plan: Plan, inputs: list[Input], assignment: list[int | None], *
                     chains += _ramp_chains(plan, source, segment.zoom, position, head, segment.frames)
                 else:
                     chains.append(f"{head}{_video_chain(plan, source, segment.zoom)}[vs{position}]")
-        if source is not None and source.has_audio and not segment.muted:
+        if not audio:
+            pass  # The picture alone.
+        elif source is not None and source.has_audio and not segment.muted:
             start = source.video_offset + Fraction(segment.source_in) / plan.rate
             end = start + Fraction(segment.frames) / plan.rate
             chains.append(
@@ -405,22 +444,24 @@ def build_graph(plan: Plan, inputs: list[Input], assignment: list[int | None], *
             chains.append(
                 f"anullsrc=r={SAMPLE_RATE}:cl=stereo,atrim=end_sample={samples},aformat=sample_fmts=fltp[as{position}]"
             )
-        joined.append(f"[vs{position}][as{position}]" if video else f"[as{position}]")
+        joined.append((f"[vs{position}]" if video else "") + (f"[as{position}]" if audio else ""))
     count = len(plan.segments)
-    voice = "[voice]" if plan.audio else "[amix]"
+    voice = ("[voice]" if plan.audio else "[amix]") if audio else ""
+    first = plan.segments[0].timeline_start if plan.segments else 0
+    number = f"N+{first}" if first else "N"
     if video:
-        chains.append(f"{''.join(joined)}concat=n={count}:v=1:a=1[vcat]{voice}")
+        chains.append(f"{''.join(joined)}concat=n={count}:v=1:a={1 if audio else 0}[vcat]{voice}")
         captions = f"subtitles=filename={ass_file}:fontsdir=fonts," if ass_file else ""
         # concat hands out microsecond timestamps with no frame duration, and the MP4 muxer then
         # drops the last frame of some sources: renumber on the edit's own time base. The tags go
         # on the frames, since the encoder takes colour from them, not from the output flags.
         chains.append(
-            f"[vcat]settb=expr={plan.rate.denominator}/{plan.rate.numerator},setpts=N,{captions}"
+            f"[vcat]settb=expr={plan.rate.denominator}/{plan.rate.numerator},setpts={number},{captions}"
             "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv,format=yuv420p[vout]"
         )
     else:
         chains.append(f"{''.join(joined)}concat=n={count}:v=0:a=1{voice}")
-    if plan.audio:
+    if audio and plan.audio:
         chains += mix.mix_chains(plan.audio, len(inputs), plan.rate, plan.total_frames)
     return ";\n".join(chains)
 
@@ -620,7 +661,8 @@ def _stage(job: JobContext, name: str) -> Callable[[float], None]:
     return report
 
 
-def _render(params: dict[str, Any], job: JobContext) -> dict[str, Any]:
+def checked_plan(params: dict[str, Any]) -> Plan:
+    """The plan of ``params["edit"]`` at its canvas (or ``params["canvas"]``), or the reason not."""
     edit = params["edit"]
     issues = validate_edit_document(edit)
     if issues:
@@ -630,10 +672,56 @@ def _render(params: dict[str, Any], job: JobContext) -> dict[str, Any]:
     if width % 2 or height % 2:
         raise RpcError(INVALID_PARAMS, "invalid params at canvas: width and height must be even")
     plan = plan_segments(edit, width, height)
+    if not os.path.isabs(params["projectDir"]):
+        raise RpcError(INVALID_PARAMS, "invalid params at projectDir: must be absolute")
+    return plan
+
+
+def probe_sources(plan: Plan, edit: dict[str, Any], project_dir: str, job: JobContext, caps: Capabilities) -> None:
+    """Fills ``plan.sources`` for the media the plan's segments draw."""
+    media = {entry["id"]: entry for entry in edit["media"]}
+    for media_id in {segment.media for segment in plan.segments if segment.media is not None}:
+        plan.sources[media_id] = _probe_source(_media_path(media[media_id], project_dir), job)
+    if any(source.hdr for source in plan.sources.values()):
+        _require(caps.zscale, "zscale", "to convert HDR video to standard range")
+
+
+def video_input_args(plan: Plan, inputs: list[Input]) -> list[str]:
+    args: list[str] = []
+    for entry in inputs:
+        if entry.seek_seconds is None:
+            args += ["-t", _seconds(entry.read_seconds)]
+        elif entry.seek_seconds:
+            # No ``-t``: with a seek FFmpeg 7.1 then writes no frame; ``-frames:v`` ends the run.
+            # ``-noaccurate_seek`` keeps the frames before the seek point, one of which ``fps``
+            # may need for the first frame of its grid.
+            args += ["-ss", str(entry.seek_seconds), "-noaccurate_seek"]
+        args += ["-i", plan.sources[entry.media].path]
+    return args
+
+
+def write_captions(workdir: str, chunks: list[captions_ass.Chunk], plan: Plan, edit: dict[str, Any]) -> str | None:
+    """The ASS file and its fonts in ``workdir``, as the ``subtitles`` filter reads them; none with
+    no captions."""
+    if not chunks:
+        return None
+    captions_ass.write_ass(
+        os.path.join(workdir, "captions.ass"), chunks, plan.rate, plan.width, plan.height, caption_style(edit), caption_custom(edit)
+    )
+    captions_ass.link_fonts(Path(workdir) / "fonts")
+    return "captions.ass"
+
+
+def script_flag(caps: Capabilities) -> str:
+    return "-/filter_complex" if caps.major >= 7 else "-filter_complex_script"
+
+
+def _render(params: dict[str, Any], job: JobContext) -> dict[str, Any]:
+    edit = params["edit"]
+    plan = checked_plan(params)
+    width, height = plan.width, plan.height
     output = params["outputPath"]
     project_dir = params["projectDir"]
-    if not os.path.isabs(project_dir):
-        raise RpcError(INVALID_PARAMS, "invalid params at projectDir: must be absolute")
     partial = _check_output(output, plan)
 
     chunks = export_chunks(edit, plan, params) if params.get("captions", True) else []
@@ -643,18 +731,13 @@ def _render(params: dict[str, Any], job: JobContext) -> dict[str, Any]:
         _require(caps.libass, "libass", "to burn in captions")
 
     media = {entry["id"]: entry for entry in edit["media"]}
-    for media_id in {segment.media for segment in plan.segments if segment.media is not None}:
-        plan.sources[media_id] = _probe_source(_media_path(media[media_id], project_dir), job)
-    if any(source.hdr for source in plan.sources.values()):
-        _require(caps.zscale, "zscale", "to convert HDR video to standard range")
+    probe_sources(plan, edit, project_dir, job, caps)
     inputs, assignment = assign_inputs(plan)
-    input_args: list[str] = []
-    for entry in inputs:
-        input_args += ["-t", _seconds(entry.read_seconds), "-i", plan.sources[entry.media].path]
+    input_args = video_input_args(plan, inputs)
     for item in plan.audio:
         input_args += ["-t", _seconds(mix.read_seconds(item, plan.rate)), "-i", _media_path(media[item.media], project_dir)]
     total_seconds = Fraction(plan.total_frames) / plan.rate
-    script_flag = "-/filter_complex" if caps.major >= 7 else "-filter_complex_script"
+    script = script_flag(caps)
 
     # Claimed with O_EXCL: a second job given the same name is refused here, never shares the file.
     try:
@@ -672,7 +755,7 @@ def _render(params: dict[str, Any], job: JobContext) -> dict[str, Any]:
             file.write(build_graph(plan, inputs, assignment, video=False, ass_file=None))
             file.write(";\n[amix]ebur128=peak=true:framelog=quiet[ameasured]")
         run = _ffmpeg(
-            [*input_args, script_flag, "measure.txt", "-map", "[ameasured]", "-f", "null", "-"],
+            [*input_args, script, "measure.txt", "-map", "[ameasured]", "-f", "null", "-"],
             job,
             workdir,
             total_seconds,
@@ -683,13 +766,7 @@ def _render(params: dict[str, Any], job: JobContext) -> dict[str, Any]:
         gain = fixed_gain(parse_ebur128(run.stderr_tail)[0])
 
         # 2. Render.
-        ass_file = None
-        if chunks:
-            ass_file = "captions.ass"
-            captions_ass.write_ass(
-                os.path.join(workdir, ass_file), chunks, plan.rate, width, height, caption_style(edit), caption_custom(edit)
-            )
-            captions_ass.link_fonts(Path(workdir) / "fonts")
+        ass_file = write_captions(workdir, chunks, plan, edit)
         with open(os.path.join(workdir, "render.txt"), "w", encoding="utf-8") as file:
             file.write(build_graph(plan, inputs, assignment, video=True, ass_file=ass_file))
             file.write(f";\n[amix]{loudness_chain(gain)}[aout]")
@@ -697,7 +774,7 @@ def _render(params: dict[str, Any], job: JobContext) -> dict[str, Any]:
         run = _ffmpeg(
             [
                 *input_args,
-                script_flag,
+                script,
                 "render.txt",
                 "-map",
                 "[vout]",
@@ -784,6 +861,42 @@ def _render(params: dict[str, Any], job: JobContext) -> dict[str, Any]:
     }
 
 
+#: The clips' cached transcripts (S7V-046), used only when the edit has no caption items.
+TRANSCRIPTS_SCHEMA: dict[str, Any] = {
+    "type": "array",
+    "maxItems": 256,
+    "items": {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["media", "fps", "words"],
+        "properties": {
+            "media": {"type": "string"},
+            "fps": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["num", "den"],
+                "properties": {
+                    "num": {"type": "integer", "minimum": 1},
+                    "den": {"type": "integer", "minimum": 1},
+                },
+            },
+            "words": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["text", "startFrame", "endFrame"],
+                    "properties": {
+                        "text": {"type": "string"},
+                        "startFrame": {"type": "integer", "minimum": 0},
+                        "endFrame": {"type": "integer", "minimum": 0},
+                    },
+                },
+            },
+        },
+    },
+}
+
 METHOD = Method(
     "export.render",
     _render,
@@ -797,41 +910,7 @@ METHOD = Method(
             "projectDir": PATH_SCHEMA,
             "outputPath": PATH_SCHEMA,
             "captions": {"type": "boolean"},
-            # The clips' cached transcripts (S7V-046), used only when the edit has no caption items.
-            "transcripts": {
-                "type": "array",
-                "maxItems": 256,
-                "items": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "required": ["media", "fps", "words"],
-                    "properties": {
-                        "media": {"type": "string"},
-                        "fps": {
-                            "type": "object",
-                            "additionalProperties": False,
-                            "required": ["num", "den"],
-                            "properties": {
-                                "num": {"type": "integer", "minimum": 1},
-                                "den": {"type": "integer", "minimum": 1},
-                            },
-                        },
-                        "words": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "additionalProperties": False,
-                                "required": ["text", "startFrame", "endFrame"],
-                                "properties": {
-                                    "text": {"type": "string"},
-                                    "startFrame": {"type": "integer", "minimum": 0},
-                                    "endFrame": {"type": "integer", "minimum": 0},
-                                },
-                            },
-                        },
-                    },
-                },
-            },
+            "transcripts": TRANSCRIPTS_SCHEMA,
             "canvas": {
                 "type": "object",
                 "additionalProperties": False,

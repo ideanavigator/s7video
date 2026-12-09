@@ -95,6 +95,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.exportInterchange]: "engine",
   [WS_METHODS.exportStatus]: "engine",
   [WS_METHODS.captionsStills]: "engine",
+  [WS_METHODS.editFrameStill]: "engine",
   [WS_METHODS.transcriptGet]: "engine",
   [WS_METHODS.transcribeRun]: "engine",
   [WS_METHODS.transcribeModelsStatus]: "engine",

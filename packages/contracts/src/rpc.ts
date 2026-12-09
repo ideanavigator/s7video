@@ -13,6 +13,8 @@ import {
   EngineJobsEvent,
   EngineJobsSubscribeInput,
   CaptionStillsResult,
+  EditFrameStill,
+  EditFrameStillInput,
   ExportStartError,
   ExportStartInput,
   ExportStartResult,
@@ -665,6 +667,7 @@ export const WS_METHODS = {
   exportInterchange: "export.interchange",
   // Caption stills for the player (S7V-075)
   captionsStills: "captions.stills",
+  editFrameStill: "edit.frameStill",
 
   // Edit document (S7V-024)
   editGet: "edit.get",
@@ -2093,6 +2096,12 @@ const WsCaptionsStillsRpc = Rpc.make(WS_METHODS.captionsStills, {
   error: Schema.Union([EditUnavailableError, EngineError, EnvironmentAuthorizationError]),
 });
 
+const WsEditFrameStillRpc = Rpc.make(WS_METHODS.editFrameStill, {
+  payload: EditFrameStillInput,
+  success: EditFrameStill,
+  error: Schema.Union([EditUnavailableError, EngineError, EnvironmentAuthorizationError]),
+});
+
 const EditRpcError = Schema.Union([EditUnavailableError, EnvironmentAuthorizationError]);
 const WsEditGetRpc = Rpc.make(WS_METHODS.editGet, {
   payload: EditProjectInput,
@@ -2484,6 +2493,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsExportInterchangeRpc,
   WsExportStatusRpc,
   WsCaptionsStillsRpc,
+  WsEditFrameStillRpc,
   WsEditGetRpc,
   WsEditApplyRpc,
   WsEditSubscribeRpc,
