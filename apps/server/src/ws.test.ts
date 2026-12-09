@@ -76,6 +76,7 @@ import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts
 import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as EngineService from "./engine/EngineService.ts";
 import * as CaptionStillsService from "./export/CaptionStillsService.ts";
+import * as EditFrameService from "./export/EditFrameService.ts";
 import * as CaptionTrackService from "./edit/CaptionTrackService.ts";
 import * as ExportService from "./export/ExportService.ts";
 import * as TranscriptService from "./transcript/TranscriptService.ts";
@@ -583,6 +584,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(EngineService.EngineService)({}),
   Layer.mock(ExportService.ExportService)({}),
   Layer.mock(CaptionStillsService.CaptionStillsService)({}),
+  Layer.mock(EditFrameService.EditFrameService)({}),
   Layer.mock(CaptionTrackService.CaptionTrackService)({}),
   Layer.mock(TranscriptService.TranscriptService)({}),
   Layer.mock(ProjectService.ProjectService)({}),

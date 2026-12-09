@@ -120,6 +120,7 @@ import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as EngineService from "./engine/EngineService.ts";
 import * as CaptionStillsService from "./export/CaptionStillsService.ts";
+import * as EditFrameService from "./export/EditFrameService.ts";
 import * as ExportService from "./export/ExportService.ts";
 import * as TranscriptService from "./transcript/TranscriptService.ts";
 import * as AudioTrackService from "./edit/AudioTrackService.ts";
@@ -620,7 +621,7 @@ const layerRuntimeDependencies = MediaLibraryService.layer.pipe(
       CommentService.layer,
     ),
   ),
-  Layer.provideMerge(CaptionStillsService.layer),
+  Layer.provideMerge(Layer.mergeAll(CaptionStillsService.layer, EditFrameService.layer)),
   Layer.provideMerge(ExportService.layer.pipe(Layer.provideMerge(TranscriptService.layer))),
   Layer.provideMerge(layerEditDocument),
   Layer.provideMerge(layerRuntimeCoreDependencies),

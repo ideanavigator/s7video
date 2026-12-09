@@ -7,7 +7,7 @@ from __future__ import annotations
 import os
 
 from ..rpc import Method
-from . import captions, export, filmstrip, frame, interchange, loudness, peaks, ping, probe, proxy, silence, thumbnail, transcribe
+from . import captions, edit_frame, export, filmstrip, frame, interchange, loudness, peaks, ping, probe, proxy, silence, thumbnail, transcribe
 
 
 def all_methods() -> list[Method]:
@@ -16,6 +16,7 @@ def all_methods() -> list[Method]:
         probe.METHOD,
         frame.METHOD,
         export.METHOD,
+        edit_frame.METHOD,
         interchange.CHECK,
         interchange.EXPORT,
         captions.METHOD,

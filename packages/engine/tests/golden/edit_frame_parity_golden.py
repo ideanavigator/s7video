@@ -1,0 +1,272 @@
+# SPDX-FileCopyrightText: 2026 s7video contributors
+# SPDX-License-Identifier: MIT
+"""Golden ``edit-frame-parity`` (S7V-082): ``edit.frame``'s picture is the export's frame.
+
+**Real footage.** ``talking-head-01`` cut to 21 ranges at 24000/1001 (the S7V-075 caption edit),
+with a 12-frame gap, a still zoom and a ramped zoom, at 9:16, 1:1 and 16:9; captioned by its
+caption track (9:16 and 1:1) or by its transcript (16:9). Sampled frames: the first and last, each
+side of a cut, in the gap, a caption's first frame and the frame before it, a zoomed frame, three
+frames of the ramp, and late in the last range.
+
+- (a) Each still is **bit for bit** the frame of the export's own filter graph, run over the whole
+  edit from each source's start and never encoded (``reference_stills``), and it is not the frame
+  before or after.
+- (b) Loosely, each still scores SSIM ≥ 0.95 against the same frame of the H.264 MP4 that
+  ``export.render`` writes. The lossless frame's own score is the same number, the two being equal.
+- The 960 px default is the same frame through the same downscale, and one frame takes under a
+  second at 1080×1920 (the median is printed; the sprint's target on the dev Mac is 0.5 s).
+
+**Odd frame rate.** A synthetic 23.976 fps clip whose picture starts 0.542 s into the file, in a
+30 fps edit with a cut back in the source: **every** frame is bit for bit the export graph's,
+through the place where a source frame falls exactly between two frames of the edit (source frame
+400, S7V-082's seek check), and sampled frames match the H.264 export loosely.
+
+**MPEG-TS and MPEG-PS.** Synthetic MPEG-2 clips with MP2 sound that starts 0.31 s before the
+picture, at 25 fps in a 30 fps edit with a cut back in the source. FFmpeg times these files from
+the earliest stream it reads and re-bases them after a seek, so ``edit.frame`` reads them from the
+start with their sound, as the export does: **every** frame is bit for bit the export graph's, and
+sampled frames match the H.264 export loosely.
+
+**HDR.** A synthetic HLG clip: the still is the export graph's tone-mapped frame.
+
+No stored reference: both sides are drawn by the FFmpeg under test, the developer's or the
+bundled helper. Run with ``pnpm test:golden -- edit-frame-parity``.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import statistics
+import subprocess
+import time
+from fractions import Fraction
+from pathlib import Path
+from typing import Any
+
+import harness
+import pytest
+from caption_track_export_golden import track_items
+from export_support import keep_ranges, make_edit, reference_stills, still_pixels
+
+from s7engine.jobs import JobContext
+from s7engine.methods import edit_frame, export
+
+TRANSCRIPT = harness.REPO_ROOT / "fixtures" / "media" / "talking-head-01.transcript.json"
+RATE = Fraction(24000, 1001)
+SOURCE_FRAMES = 3356
+SEGMENTS, TOTAL = 21, 1438
+GAP_BEFORE, GAP_FRAMES = 10, 12
+STILL_ZOOM = (3, {"scale": 1.5, "anchorX": 0.45, "anchorY": 0.3, "rampFrames": 0})
+RAMP_ZOOM = (6, {"scale": 2.0, "anchorX": 0.5, "anchorY": 0.35, "rampFrames": 6})
+CANVASES = [(1080, 1920, "track"), (1080, 1080, "track"), (1920, 1080, "transcript")]
+LOOSE_SSIM = 0.95
+MAX_SECONDS = 1.0
+
+
+@pytest.fixture(autouse=True)
+def engine_tools(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    disk = os.statvfs(tmp_path)
+    assert disk.f_bavail * disk.f_frsize > 15 * 2**30, "under 15 GB free; not rendering"
+    monkeypatch.setenv("S7_FFMPEG", harness._tool("ffmpeg"))
+    monkeypatch.setenv("S7_FFPROBE", harness._tool("ffprobe"))
+
+
+def _still(edit: dict[str, Any], frame: int, out: Path, **params: Any) -> tuple[Path, float]:
+    """``edit.frame``'s PNG and the seconds it took."""
+    target = out / f"still-{frame}-{params.get('maxSide', 0)}.png"
+    started = time.perf_counter()
+    edit_frame._frame(
+        {"edit": edit, "projectDir": str(out), "timelineFrame": frame, "outputPath": str(target), **params}, JobContext.detached()
+    )
+    return target, time.perf_counter() - started
+
+
+def _exported_frames(edit: dict[str, Any], frames: list[int], out: Path, **params: Any) -> dict[int, Path]:
+    """The given frames of the H.264 MP4 ``export.render`` writes for the edit, as PNGs."""
+    video = out / "export.mp4"
+    export._render({"edit": edit, "projectDir": str(out), "outputPath": str(video), **params}, JobContext.detached())
+    wanted = sorted(set(frames))
+    select = "+".join(f"eq(n\\,{frame})" for frame in wanted)
+    subprocess.run(
+        [harness._tool("ffmpeg"), "-v", "error", "-y", "-i", str(video), "-vf", f"select={select},format=rgb24", "-fps_mode",
+         "passthrough", "-frames:v", str(len(wanted)), str(out / "export-%04d.png")],
+        check=True,
+    )
+    return {frame: out / f"export-{index + 1:04d}.png" for index, frame in enumerate(wanted)}
+
+
+def _ssim(a: Path, b: Path) -> float:
+    run = subprocess.run(
+        [harness._tool("ffmpeg"), "-hide_banner", "-i", str(a), "-i", str(b), "-filter_complex", "[0][1]ssim", "-f", "null", "-"],
+        capture_output=True, text=True, check=True,
+    )
+    found = re.findall(r"All:([0-9.]+|inf)", run.stderr)[-1]
+    return 1.0 if found == "inf" else float(found)
+
+
+def _assert_loose(stills: dict[int, Path], exported: dict[int, Path]) -> dict[int, float]:
+    scores = {frame: _ssim(stills[frame], exported[frame]) for frame in stills}
+    assert min(scores.values()) >= LOOSE_SSIM, scores
+    return scores
+
+
+def _say(capsys: pytest.CaptureFixture[str], what: str, scores: dict[int, float]) -> None:
+    """The measured numbers, shown on a passing run too: the PR records them."""
+    with capsys.disabled():
+        print(f"\nedit-frame-parity {what}; SSIM against H.264 {min(scores.values()):.4f} to {max(scores.values()):.4f}")
+
+
+def _talking_head_edit(source: Path, width: int, height: int, captions_from: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The edit and the extra ``export.render`` params (the transcript, when it gives the captions)."""
+    stored = json.loads(TRANSCRIPT.read_text(encoding="utf-8"))
+    transcript = {
+        "media": "cam",
+        "fps": stored["fps"],
+        "words": [{key: word[key] for key in ("text", "startFrame", "endFrame")} for word in stored["words"]],
+    }
+    ranges = keep_ranges(SOURCE_FRAMES, SEGMENTS, TOTAL)
+    plain = make_edit(source=source, ranges=ranges, fps=RATE, duration_frames=SOURCE_FRAMES, width=width, height=height)
+    items = track_items(export.plan_segments(plain, width, height), transcript) if captions_from == "track" else None
+    edit = make_edit(source=source, ranges=ranges, fps=RATE, duration_frames=SOURCE_FRAMES, width=width, height=height, captions=items)
+    video = edit["tracks"][0]["items"]
+    # The gap moves the video only, so the captions that were over the next range play over black.
+    for item in video[GAP_BEFORE:]:
+        item["start"] += GAP_FRAMES
+    for index, value in (STILL_ZOOM, RAMP_ZOOM):
+        video[index]["zoom"] = value
+    return edit, ({} if captions_from == "track" else {"transcripts": [transcript]})
+
+
+@pytest.mark.parametrize(("width", "height", "captions_from"), CANVASES, ids=["9x16", "1x1", "16x9"])
+def test_stills_are_the_exports_frames(media, tmp_path: Path, capsys: pytest.CaptureFixture[str], width: int, height: int, captions_from: str) -> None:
+    edit, extra = _talking_head_edit(media("talking-head-01"), width, height, captions_from)
+    plan = export.plan_segments(edit, width, height)
+    assert plan.total_frames == TOTAL + GAP_FRAMES
+    video = edit["tracks"][0]["items"]
+    chunks = export.export_chunks(edit, plan, extra)
+    assert len(chunks) > 40
+    gap_start = video[GAP_BEFORE]["start"] - GAP_FRAMES
+    caption = next(chunk for chunk in chunks if chunk.start > video[1]["start"] and chunks[chunks.index(chunk) - 1].end < chunk.start)
+    ramp_start = video[RAMP_ZOOM[0]]["start"]
+    samples = {
+        "first": 0,
+        "before a cut": video[1]["start"] - 1,
+        "after a cut": video[1]["start"],
+        "before the gap": gap_start - 1,
+        "in the gap": gap_start + GAP_FRAMES // 2,
+        "before a caption": caption.start - 1,
+        "a caption's first frame": caption.start,
+        "still zoom": video[STILL_ZOOM[0]]["start"] + 10,
+        "ramp start": ramp_start,
+        "ramp": ramp_start + 3,
+        "ramp end": ramp_start + RAMP_ZOOM[1]["rampFrames"],
+        "late": video[-1]["start"] + video[-1]["duration"] // 2,
+        "last": plan.total_frames - 1,
+    }
+    frames = sorted(set(samples.values()))
+    assert len(frames) == len(samples)
+    around = sorted({near for frame in frames for near in (frame - 1, frame, frame + 1) if 0 <= near < plan.total_frames})
+    reference = reference_stills(edit, around, tmp_path, **extra)
+
+    stills: dict[int, Path] = {}
+    seconds: list[float] = []
+    for frame in frames:
+        stills[frame], took = _still(edit, frame, tmp_path, maxSide=edit_frame.MAX_SIDE, **extra)
+        seconds.append(took)
+    pixels = {frame: still_pixels(path) for frame, path in stills.items()}
+    # (a) Bit for bit the export graph's frame, and not a neighbour's (the gap's black aside).
+    assert [name for name, frame in samples.items() if pixels[frame] != reference[frame]] == []
+    moving = [frame for name, frame in samples.items() if name not in ("before the gap", "in the gap")]
+    assert all(pixels[frame] != reference[near] for frame in moving for near in (frame - 1, frame + 1) if near in reference)
+    # The gap is black, with the caption that plays over it when the track still has one there.
+    gap = pixels[samples["in the gap"]]
+    captioned = any(chunk.start <= samples["in the gap"] < chunk.end for chunk in chunks)
+    assert (set(gap) != {0}) == captioned
+    # The caption appears on its first frame: the frame before has none of its pixels' change.
+    assert pixels[samples["a caption's first frame"]] != pixels[samples["before a caption"]]
+
+    # (b) Loosely the H.264 export's frame.
+    scores = _assert_loose(stills, _exported_frames(edit, frames, tmp_path, **extra))
+
+    # The default size is the same frame, scaled down last.
+    small, _ = _still(edit, samples["a caption's first frame"], tmp_path, **extra)
+    wanted = reference_stills(edit, [samples["a caption's first frame"]], tmp_path, max_side=edit_frame.DEFAULT_MAX_SIDE, **extra)
+    assert still_pixels(small) == wanted[samples["a caption's first frame"]]
+    assert max(edit_frame._png_size(str(small))) == edit_frame.DEFAULT_MAX_SIDE
+
+    median = statistics.median(seconds)
+    _say(capsys, f"{width}x{height}: {len(frames)} frames bit-exact; median {median:.3f} s, max {max(seconds):.3f} s per frame", scores)
+    assert median < MAX_SECONDS, seconds
+
+
+def _synthetic(path: Path, video: str, extra: list[str], *, offset: str | None = None, seconds: int) -> Path:
+    """``testsrc2`` at half size, scaled up: every frame differs, and it is soft enough for H.264."""
+    subprocess.run(
+        [harness._tool("ffmpeg"), "-v", "error", "-y", *(["-itsoffset", offset] if offset else []), "-f", "lavfi", "-i", video,
+         "-f", "lavfi", "-i", f"sine=r=48000:d={seconds}", *extra, str(path)],
+        check=True,
+    )
+    return path
+
+
+def test_every_frame_of_23_976_media_in_a_30_fps_edit(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    width, height = 540, 960
+    source = _synthetic(
+        tmp_path / "film.mp4", f"testsrc2=s={width // 2}x{height // 2}:r=24000/1001:d=45,scale={width}:{height}",
+        ["-c:v", "mpeg4", "-q:v", "4", "-g", "48", "-c:a", "aac"], offset="0.542", seconds=45,
+    )
+    # Source frame 400 is at 500.5 edit frames: the second range crosses it, the third goes back.
+    ranges = [(5, 125), (440, 560), (100, 160), (1200, 1260)]
+    edit = make_edit(source=source, ranges=ranges, fps=Fraction(30), duration_frames=1350, width=width, height=height)
+    total = sum(end - start for start, end in ranges)
+    reference = reference_stills(edit, list(range(total)), tmp_path)
+    stills = {frame: _still(edit, frame, tmp_path, maxSide=edit_frame.MAX_SIDE)[0] for frame in range(total)}
+    wrong = [frame for frame, path in stills.items() if still_pixels(path) != reference[frame]]
+    assert wrong == []
+    # 23.976 in 30 repeats every fifth frame; the rest of the time the neighbours differ.
+    assert sum(reference[frame] != reference[frame + 1] for frame in range(total - 1)) > total * 3 // 4
+    sampled = [0, 119, 120, 179, 180, 181, 239, 240, total - 1]
+    scores = _assert_loose({frame: stills[frame] for frame in sampled}, _exported_frames(edit, sampled, tmp_path))
+    _say(capsys, f"23.976 in 30: {total} frames bit-exact", scores)
+
+
+@pytest.mark.parametrize("name", ["camera.ts", "camera.mpg"])
+def test_every_frame_of_mpeg_ts_and_ps_media(tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str) -> None:
+    width, height = 540, 960
+    source = _synthetic(
+        tmp_path / name, f"testsrc2=s={width // 2}x{height // 2}:r=25:d=12,scale={width}:{height}",
+        ["-c:v", "mpeg2video", "-q:v", "4", "-g", "15", "-bf", "2", "-c:a", "mp2"], offset="0.31", seconds=12,
+    )
+    assert not export._probe_source(str(source), JobContext.detached()).steady_origin
+    # Past the first seconds, where a seek went wrong, then back in the source.
+    ranges = [(150, 210), (6, 36), (300, 330)]
+    edit = make_edit(source=source, ranges=ranges, fps=Fraction(30), duration_frames=360, width=width, height=height)
+    total = sum(end - start for start, end in ranges)
+    reference = reference_stills(edit, list(range(total)), tmp_path)
+    stills = {frame: _still(edit, frame, tmp_path, maxSide=edit_frame.MAX_SIDE)[0] for frame in range(total)}
+    assert [frame for frame, path in stills.items() if still_pixels(path) != reference[frame]] == []
+    # 25 in 30 repeats every sixth frame.
+    assert sum(reference[frame] != reference[frame + 1] for frame in range(total - 1)) > total * 3 // 4
+    sampled = [0, 59, 60, 89, 90, total - 1]
+    scores = _assert_loose({frame: stills[frame] for frame in sampled}, _exported_frames(edit, sampled, tmp_path))
+    _say(capsys, f"{name}, 25 in 30: {total} frames bit-exact", scores)
+
+
+def test_hdr_source_is_tone_mapped_as_the_export_does(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    if not export.capabilities(JobContext.detached()).zscale:
+        pytest.skip("this ffmpeg has no zscale; the export refuses HDR sources too")
+    width, height = 1080, 1920
+    source = _synthetic(
+        tmp_path / "hlg.mkv", f"testsrc2=s={width // 2}x{height // 2}:r=30:d=3,scale={width}:{height}",
+        ["-pix_fmt", "yuv420p10le", "-c:v", "ffv1", "-color_primaries", "bt2020", "-color_trc", "arib-std-b67",
+         "-colorspace", "bt2020nc", "-color_range", "tv", "-c:a", "pcm_s16le"], seconds=3,
+    )
+    edit = make_edit(source=source, ranges=[(5, 35), (50, 80)], fps=Fraction(30), duration_frames=90, width=width, height=height)
+    frames = [0, 29, 30, 59]
+    reference = reference_stills(edit, frames, tmp_path)
+    stills = {frame: _still(edit, frame, tmp_path, maxSide=edit_frame.MAX_SIDE)[0] for frame in frames}
+    assert [frame for frame in frames if still_pixels(stills[frame]) != reference[frame]] == []
+    scores = _assert_loose(stills, _exported_frames(edit, frames, tmp_path))
+    _say(capsys, f"HDR: {len(frames)} frames bit-exact", scores)

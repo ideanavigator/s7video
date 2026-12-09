@@ -108,6 +108,8 @@ from; the per-ticket entries and how this file is compiled are in
   from published sources, so nothing else needs installing. (S7V-016)
 - Comments are saved with the project and follow their moment through cuts, undo and Make main.
   Adding or resolving one never makes a new version of your edit. (S7V-081)
+- s7video can render any single frame of your edit exactly as the export will show it, captions
+  included. Comments will send the agent this picture of what you saw. (S7V-082)
 
 ### Changed
 
