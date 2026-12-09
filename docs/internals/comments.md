@@ -70,8 +70,12 @@ Each version's placements are cached by its object id, which never changes: 100 
   revision, because its timeline frame only means something in the edit the client was showing.
 - Every call re-reads the file and compares its text with what the service last saw, so a hand
   edit is picked up and checked. A file that isn't valid is renamed to `comments.json.bad-<time>`,
-  the list starts empty, and snapshots carry a `warning` until the next saved comment. A file
+  the list starts empty, and snapshots carry a `warning` until the next saved comment. The warning
+  is read off the folder (a `.bad-` file and no `comments.json`), so it survives a restart. A file
   written by a newer app (`version` above 1) is refused and left untouched.
+- A comment's `stillPath` can only be `.s7comments/stills/<its own id>.png` (`commentStillPath`).
+  Anything else makes the file invalid, so a hand-written path is never read or sent to a provider.
+- Removing a comment deletes its picture only after the list is saved without it.
 - `projects.writeFile` refuses any path with a `.s7comments` segment, as it does `.s7history`
   (S7V-077). The agent's own shell and file tools are not path-checked, so the checks on read are
   the real guard; the agent is meant to change comments only through its comment tools (S7V-085).

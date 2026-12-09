@@ -9,6 +9,7 @@ import {
   COMMENT_SHAPES_MAX,
   CommentCreateInput,
   CommentsFile,
+  commentStillPath,
 } from "./comments.ts";
 
 const decodeCreate = Schema.decodeUnknownOption(CommentCreateInput);
@@ -63,5 +64,51 @@ describe("comment contracts", () => {
     expect(fileAccepts(base)).toBe(true);
     expect(fileAccepts({ ...base, version: 2 })).toBe(false);
     expect(fileAccepts({ ...base, comments: [{ id: "../escape" }] })).toBe(false);
+  });
+
+  it("lets a comment's picture be only its own file in the stills folder", () => {
+    const record = (fields: Record<string, unknown>) => ({
+      format: "s7comments",
+      version: 1,
+      revision: 1,
+      comments: [
+        {
+          id: "c1",
+          createdAt: 1,
+          author: "you",
+          note: "cut this",
+          anchor: {
+            mediaId: "cam",
+            itemId: "i1",
+            sourceFrame: 120,
+            fps: { num: 30, den: 1 },
+            timelineFrame: 120,
+            copiesAtCreation: [],
+          },
+          state: "open",
+          ...fields,
+        },
+      ],
+    });
+    expect(commentStillPath("c1")).toBe(".s7comments/stills/c1.png");
+    expect(fileAccepts(record({}))).toBe(true);
+    expect(fileAccepts(record({ stillPath: ".s7comments/stills/c1.png" }))).toBe(true);
+    for (const stillPath of [
+      "../../.ssh/id_rsa",
+      ".s7comments/stills/../../edit.json",
+      ".s7comments/stills/../../../outside.png",
+      "/etc/passwd",
+      "assets/cam.mp4",
+      // Another comment's picture, and near misses of the right one.
+      ".s7comments/stills/c2.png",
+      ".s7comments/stills/c1.png/../../../secret.png",
+      "./.s7comments/stills/c1.png",
+      ".s7comments/stills/C1.png",
+      ".s7comments\\stills\\c1.png",
+      ".s7comments/stills/c1.jpg",
+      "",
+    ]) {
+      expect(fileAccepts(record({ stillPath })), stillPath).toBe(false);
+    }
   });
 });

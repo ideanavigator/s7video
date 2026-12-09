@@ -5,6 +5,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  COMMENTS_PER_PROJECT_MAX,
   type CommentsSnapshot,
   type EditOp,
   MessageId,
@@ -311,6 +312,11 @@ describe("CommentService", () => {
           "{ not json",
           JSON.stringify({ format: "s7comments", version: 1, revision: 1, comments: [{ id: 7 }] }),
           JSON.stringify({ ...valid, comments: [...valid.comments, ...valid.comments] }),
+          // A picture path that leaves the stills folder is never read: the file counts as damaged.
+          JSON.stringify({
+            ...valid,
+            comments: [{ ...valid.comments[0], stillPath: ".s7comments/stills/../../edit.json" }],
+          }),
         ];
         for (const [index, text] of damaged.entries()) {
           NodeFS.writeFileSync(commentsFile(root), text);
@@ -326,14 +332,20 @@ describe("CommentService", () => {
           );
           assert.isFalse(NodeFS.existsSync(commentsFile(root)));
           assert.strictEqual((yield* edits.read(projectId)).document.media.length, 1);
-          // The warning stays until the next comment is saved, also for a later reader.
+          // The warning stays until the next comment is saved, also for a later reader and
+          // after a restart: it is read off the file that was put aside.
           assert.strictEqual(
             (yield* comments.list(projectId)).warning,
+            CommentService.DAMAGED_COMMENTS_WARNING,
+          );
+          assert.strictEqual(
+            (yield* afterRestart(project)).warning,
             CommentService.DAMAGED_COMMENTS_WARNING,
           );
           const again = yield* comment(project, 60, "start again");
           const after = yield* comments.list(projectId);
           assert.notProperty(after, "warning");
+          assert.notProperty(yield* afterRestart(project), "warning");
           assert.deepEqual(after.comments, [again]);
           assert.isAbove(after.revision, listed.revision);
           NodeFS.rmSync(NodePath.join(root, ".s7comments", aside[0]!));
@@ -506,8 +518,56 @@ describe("CommentService", () => {
         for (const view of [first, second]) {
           NodeFS.writeFileSync(NodePath.join(stills, `${view.comment.id}.png`), "png");
         }
+        // A save that fails changes nothing: the comment and its picture both stay.
+        const folder = NodePath.join(root, ".s7comments");
+        const saved = readStore(root);
+        NodeFS.chmodSync(folder, 0o555);
+        const failed = yield* comments
+          .remove(projectId, first.comment.id)
+          .pipe(Effect.flip, Effect.ensuring(Effect.sync(() => NodeFS.chmodSync(folder, 0o755))));
+        assert.strictEqual(failed.reason, "write-failed");
+        assert.strictEqual(readStore(root), saved);
+        assert.deepEqual(
+          NodeFS.readdirSync(stills).toSorted(),
+          [`${first.comment.id}.png`, `${second.comment.id}.png`].toSorted(),
+        );
+        assert.strictEqual((yield* comments.list(projectId)).comments.length, 2);
+
         yield* comments.remove(projectId, first.comment.id);
         assert.deepEqual(NodeFS.readdirSync(stills), [`${second.comment.id}.png`]);
+      }),
+    ),
+  );
+
+  it.effect("refuses another comment once the project holds 1,000", () =>
+    withProject((project) =>
+      Effect.gen(function* () {
+        const { comments, projectId, root } = project;
+        const made = yield* comment(project, 120, "cut this");
+        const file = JSON.parse(readStore(root));
+        const full = (count: number) =>
+          JSON.stringify({
+            ...file,
+            comments: Array.from({ length: count }, (_, index) => ({
+              ...made.comment,
+              id: `c${index}`,
+            })),
+          });
+        NodeFS.writeFileSync(commentsFile(root), full(COMMENTS_PER_PROJECT_MAX));
+        const refused = yield* comment(project, 60, "one too many").pipe(Effect.flip);
+        assert.strictEqual(refused.reason, "too-many");
+        assert.strictEqual(readStore(root), full(COMMENTS_PER_PROJECT_MAX));
+        assert.strictEqual(
+          (yield* comments.list(projectId)).comments.length,
+          COMMENTS_PER_PROJECT_MAX,
+        );
+        // Removing one makes room again; one under the limit is accepted.
+        yield* comments.remove(projectId, "c0");
+        yield* comment(project, 60, "fits again");
+        assert.strictEqual(
+          (yield* comments.list(projectId)).comments.length,
+          COMMENTS_PER_PROJECT_MAX,
+        );
       }),
     ),
   );

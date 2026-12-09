@@ -25,6 +25,9 @@ const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 export const CommentId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/u));
 export type CommentId = typeof CommentId.Type;
 
+/** Where a comment's picture is kept, relative to the project. The id is the only variable part. */
+export const commentStillPath = (id: CommentId) => `.s7comments/stills/${id}.png`;
+
 export const CommentShape = Schema.Union([
   Schema.TaggedStruct("box", { x: Unit, y: Unit, w: Unit, h: Unit }),
   Schema.TaggedStruct("arrow", { x1: Unit, y1: Unit, x2: Unit, y2: Unit }),
@@ -101,9 +104,17 @@ export const CommentRecord = Schema.Struct({
   /** The last message it went to the assistant in. */
   sent: Schema.optionalKey(CommentSent),
   resolution: Schema.optionalKey(CommentResolution),
-  /** The annotated picture, relative to the project. */
+  /** The annotated picture, relative to the project: always `commentStillPath(id)`. */
   stillPath: Schema.optionalKey(Schema.String),
-});
+}).check(
+  // Later cards read this path and send the picture on, so no stored text may point elsewhere.
+  Schema.makeFilter(
+    (record) =>
+      record.stillPath === undefined ||
+      record.stillPath === commentStillPath(record.id) ||
+      "A comment's picture must be its own file in .s7comments/stills.",
+  ),
+);
 export type CommentRecord = typeof CommentRecord.Type;
 
 /** `.s7comments/comments.json`. */

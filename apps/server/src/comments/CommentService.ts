@@ -19,6 +19,7 @@ import {
   CommentsError,
   CommentsFile,
   type CommentsSnapshot,
+  commentStillPath,
   type EditSnapshot,
   type EditUnavailableError,
   type MessageId,
@@ -50,7 +51,7 @@ import { COMMENTS_DIR } from "../edit/EditProjectLayout.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 
 const COMMENTS_FILE = "comments.json";
-const STILLS_DIR = "stills";
+const DAMAGED_FILE_PREFIX = `${COMMENTS_FILE}.bad-`;
 /** Saved versions whose placements are kept in memory for "cut in vN"; their objects never change. */
 const TIMELINE_CACHE_MAX = 1000;
 
@@ -168,7 +169,6 @@ const make = Effect.gen(function* () {
   const changes = yield* PubSub.unbounded<string>();
   /** The file as last read or written, by root: its exact text shows a change made outside. */
   const known = new Map<string, { readonly text: string | null; readonly file: CommentsFile }>();
-  const warnings = new Map<string, string>();
   const timelines = new Map<string, AnchorTimeline>();
 
   const failure = (projectId: ProjectId, reason: CommentsError["reason"], explanation: string) =>
@@ -258,7 +258,11 @@ const make = Effect.gen(function* () {
       known.set(root, { text, file });
       return file;
     }
-    const aside = `${file}.bad-${yield* Clock.currentTimeMillis}`;
+    const aside = path.join(
+      root,
+      COMMENTS_DIR,
+      `${DAMAGED_FILE_PREFIX}${yield* Clock.currentTimeMillis}`,
+    );
     yield* fileSystem
       .rename(file, aside)
       .pipe(
@@ -276,9 +280,22 @@ const make = Effect.gen(function* () {
     });
     const empty = emptyFile((last?.file.revision ?? 0) + 1);
     known.set(root, { text: null, file: empty });
-    warnings.set(root, DAMAGED_COMMENTS_WARNING);
     yield* PubSub.publish(changes, root);
     return empty;
+  });
+
+  /**
+   * The warning is read off the folder, not kept in memory, so it survives a restart: a damaged
+   * file was put aside and no comment has been saved since. Call after `load`, under the lock.
+   */
+  const damagedWarning = Effect.fnUntraced(function* (root: string) {
+    if (known.get(root)?.text !== null) return undefined;
+    const names = yield* fileSystem
+      .readDirectory(path.join(root, COMMENTS_DIR))
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    return names.some((name) => name.startsWith(DAMAGED_FILE_PREFIX))
+      ? DAMAGED_COMMENTS_WARNING
+      : undefined;
   });
 
   /** Writes the next revision and tells subscribers. Callers hold the lock. */
@@ -309,7 +326,6 @@ const make = Effect.gen(function* () {
       ),
     );
     known.set(root, { text, file: next });
-    warnings.delete(root);
     yield* PubSub.publish(changes, root);
     return next;
   });
@@ -385,8 +401,12 @@ const make = Effect.gen(function* () {
     function* (projectId) {
       const root = yield* resolveRoot(projectId);
       const edit = yield* readEdit(projectId);
-      const file = yield* lockFor(root).withPermit(load(projectId, root));
-      const warning = warnings.get(root);
+      const { file, warning } = yield* lockFor(root).withPermit(
+        Effect.gen(function* () {
+          const file = yield* load(projectId, root);
+          return { file, warning: yield* damagedWarning(root) };
+        }),
+      );
       return {
         revision: file.revision,
         editRevision: edit.revision,
@@ -559,21 +579,22 @@ const make = Effect.gen(function* () {
 
   const remove: CommentService["Service"]["remove"] = Effect.fn("CommentService.remove")(
     function* (projectId, commentId) {
-      yield* mutate(projectId, (comments, root) =>
+      const root = yield* mutate(projectId, (comments, root) =>
         Effect.gen(function* () {
           if (!comments.some((comment) => comment.id === commentId)) {
             return yield* failure(projectId, "unknown-comment", "That comment no longer exists.");
           }
-          // Its picture goes with it; the path comes from the id, never from the stored text.
-          yield* fileSystem
-            .remove(path.join(root, COMMENTS_DIR, STILLS_DIR, `${commentId}.png`), { force: true })
-            .pipe(Effect.ignore);
           return {
             comments: comments.filter((comment) => comment.id !== commentId),
-            result: undefined,
+            result: root,
           };
         }),
       );
+      // Its picture goes only once the list is saved without it, so a failed save loses nothing.
+      // The path comes from the id, never from the stored text.
+      yield* fileSystem
+        .remove(path.join(root, commentStillPath(commentId)), { force: true })
+        .pipe(Effect.ignore);
     },
   );
 
