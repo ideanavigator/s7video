@@ -280,8 +280,8 @@ The Apple Silicon DMG bundles the video engine and its Python runtime
 (`pnpm build:engine-runtime -- --out DIR` runs that step alone): the first build downloads the pinned
 python-build-standalone archives (about 80 MB) and the engine's wheels (about 200 MB) and caches the
 runtime in `~/Library/Caches/s7video-engine-runtime` (`S7VIDEO_ENGINE_RUNTIME_BUILD_DIR` moves it).
-It also bundles the LGPL FFmpeg helper (`pnpm build:ffmpeg-helper` runs that step alone, through
-`packages/engine/ffmpeg/build.sh`): the first build downloads the pinned sources in
+It also bundles the LGPL FFmpeg helper (`pnpm build:ffmpeg-helper -- --out DIR` runs that step
+alone, through `packages/engine/ffmpeg/build.sh`): the first build downloads the pinned sources in
 `packages/engine/ffmpeg/versions.lock`, checks their hashes and FFmpeg's signature, compiles them
 in a few minutes with build tools `uv` installs from `build-tools.txt`, and caches the helper in
 `~/Library/Caches/s7video-ffmpeg` (`S7VIDEO_FFMPEG_BUILD_DIR` moves it). Homebrew's FFmpeg is never
