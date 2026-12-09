@@ -748,8 +748,21 @@ code is in `apps/server/src/comments/AgentComments.ts` and `pngCheck.ts`, the vi
 - `apps/server/src/mcp/McpTools.testkit.ts` and `apps/server/src/server.ts`: the `AgentComments`
   service, mocked and provided.
 - `packages/provider-core/src/server/orchestrationInstructions.ts`: one sentence on resolving
-  comments in the video edit line. `apps/server/src/provider/CodexDeveloperInstructions.test.ts`
-  and `ClaudeCapabilitiesProbe.test.ts`: its size and the two skills' names.
+  comments in the video edit line. `apps/server/src/provider/CodexDeveloperInstructions.test.ts`,
+  `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts` and
+  `ClaudeCapabilitiesProbe.test.ts`: its size and the two skills' names.
+- `apps/server/src/provider/Drivers/ClaudeSkills.ts`: a built-in skill's `short_description` is
+  read from `agents/openai.yaml` beside `display_name` and sent as `shortDescription`.
+- `apps/web/src/components/chat/ComposerCommandMenu.tsx`: one rule, `friendlySkill`. A skill
+  whose source is "system" and that has a friendly name (the app's built-in skills, and Codex's
+  own bundled skills that carry a display name) shows its whole name, no "System" badge, and its
+  description on a second line when the menu is narrow. Every other item is drawn as upstream.
+- `apps/web/src/components/chat/useComposerMenuItems.ts` and `ChatComposer.tsx`: `videoProject`,
+  for the / menu's line about a comment skill the assistant does not get.
+- `apps/web/src/components/chat/useComposerSend.ts`: a comment skill sent with no comment tagged
+  is held (`isCommentSkillWithoutComments`).
+- `packages/contracts/src/composerContext.ts`, `apps/web/src/lib/extraContexts.ts`: `stillRemoved`
+  on a `video-comment` record, set when the creator takes its picture out of a queued message.
 - `apps/server/src/provider/agentContextBudget.json`: the measured sizes.
 - `evals/mcp-tool-use/run.ts`, `run.test.ts` and `README.md`: the `expect.comments` rule and the
   cases in `cases/video-comments.ndjson`.
