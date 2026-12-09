@@ -80,6 +80,45 @@ Each version's placements are cached by its object id, which never changes: 100 
   (S7V-077). The agent's own shell and file tools are not path-checked, so the checks on read are
   the real guard; the agent is meant to change comments only through its comment tools (S7V-085).
 
+## The picture
+
+- **It arrives with the comment.** `comments.create` takes `stillPng`: the frame from
+  `edit.frameStill` ([one frame of the edit](edit-frame.md)) with the marks burned in by the
+  browser. The service keeps it as `.s7comments/stills/<id>.png` and sets `stillPath` with
+  `commentStillPath(id)`. The file is written before the list names it and removed again when the
+  list can't be saved, so a listed picture always exists.
+- **A comment never waits on its picture.** Bytes that are not a PNG, are over 4 MB or can't be
+  written are left out, and the comment is saved with no `stillPath`. The Editor does the same
+  from its side: the frame is asked for once per attempt, and a slow or failed one (far into an
+  MPEG-TS or MPEG-PS clip `edit.frame` can take 25 s and then fail, holding the render slot) saves
+  the note alone and says so. Nothing retries in a loop.
+- **`comments.still` reads it back** as base64, from the real path with `openMediaFile` (no link
+  followed) and only if it is a PNG; otherwise `no-picture`. The path comes from the id, never
+  from the stored text.
+- **One colour, the same in both themes.** The marks are drawn in the theme's `--warning` orange
+  (the accent is darkened for white pages), so a saved picture does not depend on the theme that
+  made it. Shapes are stored as shares of the frame; one SVG path per mark draws it on screen and
+  into the picture (`apps/web/src/editor/commentMarks.ts`). Golden `comment-still-burn-in` pins the
+  burn-in.
+
+## In the Editor
+
+- **Comment mode is the Editor's own state**, not a route or a store: the player is paused through
+  `requestPlayerPause`, which also gives the frame it stopped on, and stays frozen (its controls
+  and the timeline are `inert`) until the comment is saved or left. The note field sits outside the
+  player's `role=group`, so Space types a space.
+- **The picture gets the room.** The tabs, the notices and the export row are hidden, the timeline
+  drops to its ruler and video row without saving its height, and for a picture that already fills
+  the panel's width the panel is maximized and restored afterwards (only when comment mode did it).
+- **The server works out the anchor.** The client sends the timeline frame and the edit revision
+  it was showing. An `edit-changed` refusal re-reads the frame once in the new edit and keeps the
+  note and marks; a frame in a gap is refused with `no-clip`.
+- **Pins are buttons beside the ruler's slider, never inside it** (`TimelinePins.tsx`). The
+  timeline controller's native pointer and key listeners skip `[data-timeline-pin]`, because a
+  React `stopPropagation` would come too late to stop a scrub. Dismissed and cut comments have no
+  pin.
+- **The tab's count** is the comments that are open or sent and still play somewhere.
+
 ## States
 
 `open` → `sent` (`markSent`, server-side only, when a turn starts) → `resolved`, or `dismissed`.

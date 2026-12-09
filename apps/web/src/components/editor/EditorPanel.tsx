@@ -1334,7 +1334,14 @@ export default function EditorPanel(props: {
       <div role="status" aria-live="polite" className="sr-only">
         {dragging ? DROP_OVERLAY_TEXT : ""}
       </div>
-      <div ref={observeTop} className="flex shrink-0 flex-col gap-2" data-testid="editor-top">
+      <div
+        ref={observeTop}
+        // While a comment is written, the export row and the notices wait: the picture gets
+        // their room (UX guide rule 3), and they are back when the comment is saved or left.
+        className="flex shrink-0 flex-col gap-2 [&[data-commenting=true]>*:not(:first-child)]:hidden"
+        data-commenting={commenting}
+        data-testid="editor-top"
+      >
         <div className="flex min-h-7 shrink-0 items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2 text-sm">
             {view._tag === "play" && view.mode === "clip" ? (
@@ -1554,7 +1561,7 @@ export default function EditorPanel(props: {
             id={`editor-tab-${entry.id}`}
             aria-selected={tab === entry.id}
             aria-controls={`editor-tabpanel-${entry.id}`}
-            className="-mb-px border-b-2 border-transparent px-2 py-1 text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-selected:border-primary aria-selected:text-foreground"
+            className="-mb-px shrink-0 border-b-2 border-transparent px-2 py-1 text-sm whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-selected:border-primary aria-selected:text-foreground"
             onClick={() => setTab(entry.id)}
           >
             {entry.id === "comments" && waitingComments > 0

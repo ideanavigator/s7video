@@ -7,6 +7,7 @@ import {
   COMMENT_NOTE_MAX,
   COMMENT_PEN_POINTS_MAX,
   COMMENT_SHAPES_MAX,
+  COMMENT_STILL_MAX_BYTES,
   CommentCreateInput,
   CommentsFile,
   commentStillPath,
@@ -57,6 +58,14 @@ describe("comment contracts", () => {
         input({ annotation: Array.from({ length: COMMENT_SHAPES_MAX + 1 }, () => box) }),
       ),
     ).toBe(false);
+  });
+
+  // S7V-083: the picture travels with the comment, and a request can't carry more than one fits.
+  it("takes a comment's picture up to 4 MB", () => {
+    const base64Of = (bytes: number) => "A".repeat(Math.ceil(bytes / 3) * 4);
+    expect(createAccepts(input({ stillPng: base64Of(600_000) }))).toBe(true);
+    expect(createAccepts(input({ stillPng: base64Of(COMMENT_STILL_MAX_BYTES) }))).toBe(true);
+    expect(createAccepts(input({ stillPng: base64Of(COMMENT_STILL_MAX_BYTES + 3) }))).toBe(false);
   });
 
   it("reads only version 1 of the comments file", () => {
