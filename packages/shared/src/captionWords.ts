@@ -14,6 +14,8 @@ import type {
   EditTrack,
 } from "@t3tools/contracts";
 
+import { type Span, firstVideoTrack, pieceIn, placementsOf, toRate } from "./timelinePlacement.ts";
+
 /** What a caption item needs from a clip's transcript: its rate and its words in clip frames. */
 export interface CaptionTranscript {
   readonly fps: EditRational;
@@ -64,10 +66,6 @@ const CAPTION_TRACK_LABEL = "Captions";
 /** `metadata.s7.source` of a caption track rebuilt from the transcripts after every cut. */
 const TRANSCRIPT_CAPTION_SOURCE = "transcript";
 
-/** The first video track: the one the export renders (`plan_segments`). */
-const firstVideoTrack = (document: EditDocument) =>
-  document.tracks.find((track) => track.kind === "video");
-
 /**
  * The video track's items as runs, joining items that continue their source exactly (a split), in
  * timeline order. Sound placement (S7V-036) maps clip frames through these, as captions do.
@@ -90,16 +88,6 @@ export function captionRuns(document: EditDocument): CaptionRun[] {
     }
   }
   return runs;
-}
-
-/** `floor(frame * to / from + 1/2)`, exactly: the engine's `_to_rate`. */
-export function toRate(frame: number, from: EditRational, to: EditRational): number {
-  const a = BigInt(to.num) * BigInt(from.den);
-  const b = BigInt(to.den) * BigInt(from.num);
-  const twice = 2n * BigInt(frame) * a + b;
-  const divisor = 2n * b;
-  // Frames are never negative, so BigInt's truncating division is the floor.
-  return Number(twice / divisor);
 }
 
 /** The kept words on the timeline, one list per uncut run that has any, in timeline order. */
@@ -282,26 +270,6 @@ export function sameCaptions(
       JSON.stringify(item.words) === JSON.stringify(want.words)
     );
   });
-}
-
-type Span = readonly [start: number, end: number];
-
-/** `media`'s items on the first video track, as timeline start and source in. */
-const placementsOf = (document: EditDocument, media: string) =>
-  (firstVideoTrack(document)?.items ?? [])
-    .filter((item) => item.media === media)
-    .map((item) => ({
-      id: item.id,
-      start: item.start,
-      end: item.start + item.duration,
-      in: item.in,
-    }));
-
-/** Source frames `source` as timeline frames of `now`, or none where it doesn't show them. */
-function pieceIn(now: { start: number; end: number; in: number }, source: Span): Span | undefined {
-  const low = Math.max(source[0], now.in);
-  const high = Math.min(source[1], now.in + (now.end - now.start));
-  return high <= low ? undefined : [low - now.in + now.start, high - now.in + now.start];
 }
 
 /**

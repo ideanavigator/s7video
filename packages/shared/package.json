@@ -83,6 +83,14 @@
       "types": "./src/captionWords.ts",
       "import": "./src/captionWords.ts"
     },
+    "./timelinePlacement": {
+      "types": "./src/timelinePlacement.ts",
+      "import": "./src/timelinePlacement.ts"
+    },
+    "./commentAnchors": {
+      "types": "./src/commentAnchors.ts",
+      "import": "./src/commentAnchors.ts"
+    },
     "./editWordCuts": {
       "types": "./src/editWordCuts.ts",
       "import": "./src/editWordCuts.ts"
