@@ -1396,7 +1396,9 @@ export default function EditorPanel(props: {
     if (!commenting) return;
     // A dialog opened from the Editor is elsewhere on the page; its presses are its own.
     if (!(event.target instanceof Element) || !event.currentTarget.contains(event.target)) return;
-    if (event.target.closest("[data-testid=comment-layer], [data-testid=comment-bar]")) return;
+    // Only the bar's own controls take focus; its label, the room between them and the picture
+    // (drawn on with pointer events, which this leaves alone) hand it back to the note.
+    if (event.target.closest("[data-testid=comment-bar] :is(button, textarea)")) return;
     event.preventDefault();
     noteRef.current?.focus({ preventScroll: true });
   };

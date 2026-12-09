@@ -581,6 +581,7 @@ describe("Editor comments", () => {
     ["the dimmed timeline", "[data-testid=editor-timeline]"],
     ["the dimmed player controls", "[role=group][aria-label^=Player] > [inert]"],
     ["the panel's own background", null],
+    ["the comment bar's label", "[data-testid=comment-bar] span.tabular-nums"],
   ] as const)(
     "keeps the keys in the note after a click on %s, away from the chat box",
     async ([, selector]) => {
@@ -596,11 +597,12 @@ describe("Editor comments", () => {
         await expect.element(screen.getByTestId("comment-still")).toBeVisible();
         await userEvent.keyboard("abc");
 
-        // What waits is inert, so the press lands on the panel around it: aim by position.
+        // What waits is inert or takes no focus, so the press is aimed by position on the panel.
         const panel = screen.getByTestId("editor-panel");
         const box = panel.element().getBoundingClientRect();
         const waiting = selector === null ? null : document.querySelector<HTMLElement>(selector);
-        if (selector !== null) expect(waiting?.inert).toBe(true);
+        if (selector !== null) expect(waiting).not.toBeNull();
+        if (selector?.includes("comment-bar") === false) expect(waiting?.inert).toBe(true);
         const spot = waiting?.getBoundingClientRect();
         const position =
           spot === undefined
