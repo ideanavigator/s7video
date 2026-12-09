@@ -103,7 +103,9 @@ describe("Codex video edit context", () => {
     NodeAssert.ok(T3_CODE_VIDEO_EDIT_INSTRUCTIONS.includes("git"));
     NodeAssert.ok(!tools(true).includes("ToolSearch"));
     NodeAssert.ok(!tools(false).includes("video_ tools"));
-    NodeAssert.ok(Buffer.byteLength(T3_CODE_VIDEO_EDIT_INSTRUCTIONS, "utf8") <= 250);
+    // S7V-086 added the item-edits sentence (about +120 B, in the Sprint 07 budget forecast).
+    NodeAssert.ok(T3_CODE_VIDEO_EDIT_INSTRUCTIONS.includes("video_edit_items"));
+    NodeAssert.ok(Buffer.byteLength(T3_CODE_VIDEO_EDIT_INSTRUCTIONS, "utf8") <= 370);
   });
 
   // S7V-072: a video project hides every coding tool, so their sections go with them.

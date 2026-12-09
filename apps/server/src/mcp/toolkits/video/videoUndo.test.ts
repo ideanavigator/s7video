@@ -4,6 +4,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
+  type EditCaptionTrack,
   type EditOp,
   EnvironmentId,
   type ProjectId,
@@ -23,7 +24,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import * as EditDocumentService from "../../../edit/EditDocumentService.ts";
-import { layerEditTest } from "../../../edit/editHarness.testkit.ts";
+import { historyLog, layerEditTest } from "../../../edit/editHarness.testkit.ts";
 import * as EngineService from "../../../engine/EngineService.ts";
 import * as ExportService from "../../../export/ExportService.ts";
 import * as MediaLibraryService from "../../../media/MediaLibraryService.ts";
@@ -492,6 +493,7 @@ describe("video_undo and video_redo", () => {
           ["video_version_restore", { version: "v1" }],
           ["video_zoom", { range: "0-30" }],
           ["video_caption_style", { preset: "s7-box" }],
+          ["video_edit_items", { ops: [{ op: "delete", itemIds: ["v1"] }] }],
         ];
         for (const [tool, args] of changing) {
           const result = yield* call(tool, args);
@@ -1572,5 +1574,287 @@ describe("video_versions and video_version_restore", () => {
           });
         }),
       ),
+  );
+});
+
+/** A clip file with a cached transcript: `say0` to `say11`, a word every 20 frames, 15 long. */
+const spoken = (root: string) => {
+  const bytes = Buffer.from("a spoken clip for item edits");
+  const fingerprint = {
+    sha256: NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
+    size: bytes.length,
+  };
+  NodeFS.mkdirSync(NodePath.join(root, "assets"), { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(root, "assets", "say.mp4"), bytes);
+  const dir = NodePath.join(root, ".s7cache", "transcripts");
+  NodeFS.mkdirSync(dir, { recursive: true });
+  NodeFS.writeFileSync(
+    NodePath.join(dir, `${fingerprint.sha256}.json`),
+    JSON.stringify({
+      transcriptVersion: 1,
+      mediaFingerprint: fingerprint,
+      model: "test",
+      revision: "test",
+      fps: { num: 30, den: 1 },
+      durationFrames: 300,
+      words: Array.from({ length: 12 }, (_, index) => ({
+        text: `say${index}`,
+        startFrame: index * 20,
+        endFrame: index * 20 + 15,
+        confidence: 1,
+        speaker: "S1",
+      })),
+      createdAt: "2026-12-09T00:00:00.000Z",
+    }),
+  );
+  return {
+    id: "say",
+    kind: "video",
+    path: "assets/say.mp4",
+    fingerprint,
+    probe: { durationFrames: 300, hasVideo: true, hasAudio: true, fps: { num: 30, den: 1 } },
+  } as const;
+};
+
+describe("video_edit_items (S7V-086)", () => {
+  /**
+   * `say` kept as v1 (clip frames 0-100 at 0), v2 (120-200 at 100) and v3 (220-300 at 180), with
+   * captions: c1 `say0`-`say4`, c2 `say6`-`say9`, c3 `say11`.
+   */
+  const captioned = Effect.fn("captioned")(function* (
+    root: string,
+    thread: Thread,
+    edits: EditDocumentService.EditDocumentService["Service"],
+    call: (
+      name: string,
+      args?: Record<string, unknown>,
+    ) => Effect.Effect<McpSchema.CallToolResult, McpSchema.InternalError | McpSchema.InvalidParams>,
+  ) {
+    const clip = spoken(root);
+    const initial = yield* edits.read(thread.projectId);
+    yield* edits.apply(
+      thread.projectId,
+      [
+        { _tag: "putMedia", media: clip },
+        { _tag: "addTrack", track: { kind: "video", id: "V1", items: [] } },
+        {
+          _tag: "setKeepRanges",
+          trackId: "V1",
+          mediaId: "say",
+          ranges: [
+            { in: 0, duration: 100 },
+            { in: 120, duration: 80 },
+            { in: 220, duration: 80 },
+          ],
+        },
+      ],
+      { origin: "agent", baseRevision: initial.revision },
+    );
+    expect((yield* call("video_add_captions")).isError).toBe(false);
+    return yield* edits.read(thread.projectId);
+  });
+  const captionsOf = (root: string) =>
+    (JSON.parse(readFile(root, "edit.json")).tracks as ReadonlyArray<EditCaptionTrack>).find(
+      (track) => track.kind === "caption",
+    )!.items;
+  const FIXED = "say0 say1 their say3 say4";
+
+  it.effect("each op changes the edit exactly as edit.apply does with the same op (AC-1)", () =>
+    withProject(({ root, thread, edits, call }) =>
+      Effect.gen(function* () {
+        const start = yield* captioned(root, thread, edits, call);
+        // The agent names items from the read: ids, starts, lengths and a caption's words.
+        const read = yield* call("video_edit_read", { items: "0-100" });
+        expect((read.structuredContent as { items: unknown }).items).toEqual([
+          { id: "v1", trackId: "V1", start: 0, duration: 100, media: "say", in: 0 },
+          { id: "c1", trackId: "C1", start: 0, duration: 95, text: "say0 say1 say2 say3 say4" },
+        ]);
+        const track = start.document.tracks.find((entry) => entry.id === "C1")!;
+        const cases: ReadonlyArray<readonly [Record<string, unknown>, ReadonlyArray<EditOp>]> = [
+          [
+            { op: "trim", itemId: "v1", edge: "end", frame: 70 },
+            [{ _tag: "trimItem", itemId: "v1", edge: "end", frame: 70 }],
+          ],
+          [
+            { op: "move", itemId: "v3", start: 400 },
+            [{ _tag: "moveItem", itemId: "v3", start: 400 }],
+          ],
+          [
+            { op: "split", itemId: "v2", atFrame: 130 },
+            [{ _tag: "splitItem", itemId: "v2", atFrame: 130 }],
+          ],
+          [
+            { op: "delete", itemIds: ["v2"], ripple: true },
+            [{ _tag: "deleteItem", itemIds: ["v2"], ripple: true }],
+          ],
+          [
+            { op: "volume", itemId: "v2", gainDb: -6, muted: true },
+            [{ _tag: "setItemProps", itemId: "v2", props: { gainDb: -6, muted: true } }],
+          ],
+          [
+            { op: "captionText", itemId: "c1", text: FIXED },
+            [
+              {
+                _tag: "setItemProps",
+                itemId: "c1",
+                props: {
+                  text: FIXED,
+                  words: [0, 1, 2, 3, 4].map((index) => ({
+                    text: index === 2 ? "their" : `say${index}`,
+                    start: index * 20,
+                    duration: 15,
+                  })),
+                },
+              },
+              {
+                _tag: "setTrackProps",
+                trackId: "C1",
+                props: {
+                  metadata: {
+                    ...track.metadata,
+                    s7: {
+                      source: "transcript",
+                      fixes: [
+                        {
+                          media: "say",
+                          from: 40,
+                          to: 55,
+                          words: [{ text: "their", start: 40, duration: 15 }],
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            ],
+          ],
+        ];
+        const before = readFile(root, "edit.json");
+        for (const [op, same] of cases) {
+          const result = yield* call("video_edit_items", { ops: [op] });
+          expect(result.isError, JSON.stringify(op)).toBe(false);
+          const byTool = readFile(root, "edit.json");
+          expect(byTool).not.toBe(before);
+          // AC-2: one undo puts the edit back exactly.
+          expect((yield* call("video_undo")).isError).toBe(false);
+          expect(readFile(root, "edit.json")).toBe(before);
+          const current = yield* edits.read(thread.projectId);
+          yield* edits.apply(thread.projectId, same, {
+            origin: "timeline",
+            baseRevision: current.revision,
+          });
+          expect(readFile(root, "edit.json"), JSON.stringify(op)).toBe(byTool);
+          yield* edits.step(thread.projectId, "undo", {});
+          expect(readFile(root, "edit.json")).toBe(before);
+        }
+      }),
+    ),
+  );
+
+  it.effect("several ops make one version and one undo step, and the caption fix lasts", () =>
+    withProject(({ root, thread, edits, call }) =>
+      Effect.gen(function* () {
+        const start = yield* captioned(root, thread, edits, call);
+        const before = readFile(root, "edit.json");
+        const steps = historyLog(root)!.entries.length;
+        const result = yield* call("video_edit_items", {
+          ops: [
+            { op: "captionText", itemId: "c1", text: FIXED },
+            { op: "trim", itemId: "v2", edge: "end", frame: 150 },
+            { op: "volume", itemId: "v3", muted: true },
+          ],
+        });
+        expect(result.isError).toBe(false);
+        const after = yield* edits.read(thread.projectId);
+        expect(after.revision).toBe(start.revision + 1);
+        expect(historyLog(root)!.entries.length).toBe(steps + 1);
+        const [newest] = yield* edits.versions(thread.projectId);
+        expect(newest?.changes.at(-1)).toBe(
+          "Fixed a caption's words; Trimmed a clip; Muted a clip",
+        );
+        expect(result.structuredContent).toMatchObject({
+          revision: after.revision,
+          durationFrames: 260,
+          message:
+            "Fixed a caption's words; Trimmed a clip; Muted a clip. Captions get new ids after a cut, so read them again before editing one. Say undo to put it back.",
+        });
+        // The trim rebuilt the captions in the same change, and the fixed word is still there.
+        expect(captionsOf(root).map((item) => item.text)).toEqual([
+          FIXED,
+          "say6 say7 say8",
+          "say11",
+        ]);
+
+        // A later cut by hand on the timeline, an undo and a redo all keep it.
+        yield* edits.apply(
+          thread.projectId,
+          [{ _tag: "trimItem", itemId: "v1", edge: "start", frame: 20 }],
+          { origin: "timeline", baseRevision: after.revision },
+        );
+        expect(captionsOf(root)[0]).toMatchObject({
+          text: "say1 their say3 say4",
+          words: [
+            { text: "say1", start: 20, duration: 15 },
+            { text: "their", start: 40, duration: 15 },
+            { text: "say3", start: 60, duration: 15 },
+            { text: "say4", start: 80, duration: 15 },
+          ],
+        });
+        yield* call("video_undo");
+        expect(captionsOf(root)[0]?.text).toBe(FIXED);
+        yield* call("video_redo");
+        expect(captionsOf(root)[0]?.text).toBe("say1 their say3 say4");
+        yield* call("video_undo");
+        // One undo takes the whole call back: text, trim and mute.
+        yield* call("video_undo");
+        expect(readFile(root, "edit.json")).toBe(before);
+      }),
+    ),
+  );
+
+  it.effect("an invalid op refuses the whole call and leaves the edit and history alone", () =>
+    withProject(({ root, thread, edits, call }) =>
+      Effect.gen(function* () {
+        yield* captioned(root, thread, edits, call);
+        const before = readFile(root, "edit.json");
+        const steps = historyLog(root)!.entries.length;
+        const versions = yield* edits.versions(thread.projectId);
+        const refused: ReadonlyArray<readonly [ReadonlyArray<unknown>, string]> = [
+          [
+            [
+              { op: "volume", itemId: "v1", gainDb: -6 },
+              { op: "trim", itemId: "v9", edge: "end", frame: 50 },
+            ],
+            'Nothing changed. Op 2: There is no item "v9" in the edit. Read the ids with video_edit_read and items.',
+          ],
+          [
+            [{ op: "split", itemId: "v1", atFrame: 100 }],
+            'Nothing changed. Op 1: Frame 100 is not inside "v1" (0 to 100).',
+          ],
+          [
+            [{ op: "volume", itemId: "v1", gainDb: -40 }],
+            "Nothing changed. Op 1: volume's gainDb is from -30 to 12 dB; 0 is the clip's own level.",
+          ],
+          [
+            [{ op: "captionText", itemId: "v1", text: "hello" }],
+            'Nothing changed. Op 1: "v1" is a clip, not a caption. captionText changes a caption\'s words.',
+          ],
+        ];
+        for (const [ops, message] of refused) {
+          const result = yield* call("video_edit_items", { ops });
+          expect(result.isError, message).toBe(true);
+          expect(textOf(result).join("")).toContain(message);
+        }
+        // A trim past the end of the clip's own media.
+        const past = yield* call("video_edit_items", {
+          ops: [{ op: "trim", itemId: "v3", edge: "end", frame: 400 }],
+        });
+        expect(past.isError).toBe(true);
+        expect(textOf(past).join("")).toContain("Nothing changed. Op 1: ");
+        expect(readFile(root, "edit.json")).toBe(before);
+        expect(historyLog(root)!.entries.length).toBe(steps);
+        expect(yield* edits.versions(thread.projectId)).toEqual(versions);
+      }),
+    ),
   );
 });

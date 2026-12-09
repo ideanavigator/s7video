@@ -110,6 +110,8 @@ from; the per-ticket entries and how this file is compiled are in
   Adding or resolving one never makes a new version of your edit. (S7V-081)
 - s7video can render any single frame of your edit exactly as the export will show it, captions
   included. Comments will send the agent this picture of what you saw. (S7V-082)
+- The agent can trim, move, split and delete clips, fix caption words, and change a clip's
+  volume. A caption you had fixed stays fixed when you cut the video later. (S7V-086)
 
 ### Changed
 

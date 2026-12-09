@@ -143,6 +143,26 @@ with the rules in `packages/shared/src/editWordCuts.ts`, which silence removal a
   source played twice loses its pauses in both places, and the counts in the reply (seconds, cuts)
   are what the timeline loses.
 
+## The agent's item edits (S7V-086)
+
+`video_edit_items` gives the agent the same item ops the timeline sends (`trimItem`, `moveItem`,
+`splitItem`, `deleteItem`) and `setItemProps` for caption words and volume. `itemEdits.ts` maps
+the call's ops to edit ops; the handler applies them as one `edit.apply`, so a call is one
+version and one undo step.
+
+- **The ops are bare objects in the tool's schema**, named in its description, and checked by
+  `itemEditOps` with plain reasons. Their schemas would cost about 600 B more on every turn.
+- **Each op is checked against the edit as the ops before it leave it**, on a copy. A refusal
+  names the op by its place in the call and nothing is applied. The whole call is validated at
+  the end, so an overlap that a later op in the call clears is allowed; an edit left invalid is
+  refused at the first op after which it is.
+- **Ids come from `video_edit_read` with `items`**: a track id, or edit frames `0-300`. It lists
+  at most 200 items, and without `items` the read is as small as before. A cut gives captions
+  new ids, so the tool's reply says to read them again.
+- **Volume** is `gainDb` (−30 to +12 dB against the item's own level) on a clip or a sound, and
+  `muted` on a clip. A sound has no mute in `edit.json`; the tool says so.
+- Caption words: [captions.md](captions.md), "Fixed caption words".
+
 ## Performance test
 
 `Timeline.perf.browser.test.tsx` is spike B1's harness: a generated 1,000-clip edit, a real CDP
