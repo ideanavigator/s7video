@@ -59,6 +59,8 @@ Type **/** in the chat box and pick one of these before you send your comments:
   it helps, add it to chat again and send: the assistant works on it only after you send it again.
 - The assistant sees only comments you have sent. While it works on them it can look at a sent
   comment's picture again.
+- **Fix comments** and **Review comments** are in the / menu for Claude and Codex. With another
+  assistant, say what you want in your own words ("fix these", "only tell me what you think").
 
 ## Find and change a comment
 

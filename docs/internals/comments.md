@@ -237,7 +237,9 @@ Three video tools (S7V-085) call `apps/server/src/comments/AgentComments.ts` and
 
 `/fix-comments` and `/review-comments` are built-in skills (`apps/server/skills/skills/`). They
 are user-triggered like the others: the listing says "Use only if the user asks", and the bodies
-tell the assistant to work only on the comments in the message.
+tell the assistant to work only on the comments in the message. Built-in skills are
+offered to Claude and Codex only (`BuiltInSkills.ts`); Antigravity and ACP agents get the three
+tools and the one sentence in the video edit line, and the creator's own words decide.
 
 ## States
 
