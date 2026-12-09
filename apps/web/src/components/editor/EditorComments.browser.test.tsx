@@ -1456,12 +1456,13 @@ describe("Editor comments", () => {
     ]);
     expect(actions(sent)).toEqual(["Dismiss comment at 0:20", "Delete comment at 0:20"]);
     expect(actions(fixed)).toEqual([
+      "Fixed in v15. Show v15 in Versions",
       "Reopen comment at 0:05",
       "Dismiss comment at 0:05",
       "Delete comment at 0:05",
     ]);
     await expect
-      .element(row(fixed).getByText("Fixed in v15 · Trimmed 2 s off the start"))
+      .element(row(fixed).getByText("Trimmed 2 s off the start", { exact: true }))
       .toBeVisible();
     await expect.element(row(cut).getByText("This moment was cut in v16")).toBeVisible();
     await expect.element(row(cut).getByText("this laugh")).toBeVisible();
@@ -1695,7 +1696,7 @@ describe("Editor comments", () => {
       await expect.element(screen.getByText("too dark here")).toBeVisible();
       await page.screenshot({ path: `${SHOTS}/09a-comments-row-no-picture-${name}-${w}.png` });
       await scrollTo("trim the start");
-      await expect.element(screen.getByText(/^Fixed in v15/u)).toBeVisible();
+      await expect.element(screen.getByRole("button", { name: /^Fixed in v15/u })).toBeVisible();
       await page.screenshot({ path: `${SHOTS}/09b-comments-row-fixed-${name}-${w}.png` });
       await scrollTo("too small to read");
       await expect.element(screen.getByText("Sent", { exact: true })).toBeVisible();
@@ -2105,53 +2106,61 @@ describe("Comment tags in the chat box", () => {
     useCommentCommand.setState({ show: null });
   });
 
-  it("says on a sent tag's card that the assistant did not get the picture, even when one is stored", async () => {
-    reset();
-    const entry = view({ frame: 372, note: "cut this look-away" });
-    const sentRecord = { ...videoCommentRecord(projectId, entry)!, stillLeftOut: true };
-    const removeExtraContext = vi.fn();
-    await using screen = await render(
-      <ComposerContextActionsContext
-        value={{
-          environmentId,
-          expandImage: () => {},
-          expandVideo: () => {},
-          openFile: () => {},
-          openMention: () => {},
-          openPullRequest: () => {},
-          removeExtraContext,
-        }}
-      >
-        <div className="p-40">
-          <VideoCommentChip
-            record={sentRecord}
-            sent={{ environmentId, copyMarkdown: "", pictureUrl: null }}
-          />
-        </div>
-      </ComposerContextActionsContext>,
-      { router: false },
-    );
-    const chip = screen.getByText("0:12 cut this look-away", { exact: true });
-    await chip.hover();
-    // The card still shows the stored picture; the line says the assistant did not get it.
-    await expect
-      .element(page.getByRole("img", { name: "The frame at 0:12, with the marks" }))
-      .toBeVisible();
-    await expect
-      .element(
-        page.getByText("The assistant got the time and the note, not this picture.", {
-          exact: true,
-        }),
-      )
-      .toBeVisible();
-    // A sent tag is not taken out of anything.
-    expect(page.getByText("Backspace takes it out of this message").query()).toBeNull();
-    const tag = screen.container.querySelector<HTMLElement>("[data-video-comment]")!;
-    expect(tag.tabIndex).toBe(0);
-    tag.focus();
-    await userEvent.keyboard("{Backspace}");
-    expect(removeExtraContext).not.toHaveBeenCalled();
-  });
+  it.each([
+    [
+      "left out for room",
+      { stillLeftOut: true },
+      "This message went without the picture. The assistant can ask for it while it works on this comment.",
+    ],
+    [
+      "taken out by the creator",
+      { stillLeftOut: true, stillRemoved: true },
+      "You took this picture out of the message, so the assistant does not get it.",
+    ],
+  ] as const)(
+    "says on a sent tag's card what the assistant has of a picture %s",
+    async (_case, flags, words) => {
+      reset();
+      const entry = view({ frame: 372, note: "cut this look-away" });
+      const sentRecord = { ...videoCommentRecord(projectId, entry)!, ...flags };
+      const removeExtraContext = vi.fn();
+      await using screen = await render(
+        <ComposerContextActionsContext
+          value={{
+            environmentId,
+            expandImage: () => {},
+            expandVideo: () => {},
+            openFile: () => {},
+            openMention: () => {},
+            openPullRequest: () => {},
+            removeExtraContext,
+          }}
+        >
+          <div className="p-40">
+            <VideoCommentChip
+              record={sentRecord}
+              sent={{ environmentId, copyMarkdown: "", pictureUrl: null }}
+            />
+          </div>
+        </ComposerContextActionsContext>,
+        { router: false },
+      );
+      const chip = screen.getByText("0:12 cut this look-away", { exact: true });
+      await chip.hover();
+      // The card still shows the stored picture; the line says what the assistant has of it.
+      await expect
+        .element(page.getByRole("img", { name: "The frame at 0:12, with the marks" }))
+        .toBeVisible();
+      await expect.element(page.getByText(words, { exact: true })).toBeVisible();
+      // A sent tag is not taken out of anything.
+      expect(page.getByText("Backspace takes it out of this message").query()).toBeNull();
+      const tag = screen.container.querySelector<HTMLElement>("[data-video-comment]")!;
+      expect(tag.tabIndex).toBe(0);
+      tag.focus();
+      await userEvent.keyboard("{Backspace}");
+      expect(removeExtraContext).not.toHaveBeenCalled();
+    },
+  );
 });
 
 // S7V-085: what the assistant's resolve shows in the tab, and the way back.
@@ -2176,6 +2185,13 @@ describe("comments the assistant resolved", () => {
       note: "is this take OK?",
       state: "resolved",
       fixed: { note: "Yes: the look-away is short and reads as natural" },
+    });
+  const fixedShort = () =>
+    view({
+      frame: 360,
+      note: "the caption is wrong",
+      state: "resolved",
+      fixed: { version: 15, note: "Fixed the caption" },
     });
   const rowOf = (entry: CommentView) => page.elementLocator(commentRow(entry));
   /** The app's own colours for the theme, which the running app sets from its theme files. */
@@ -2206,26 +2222,98 @@ describe("comments the assistant resolved", () => {
     await using screen = await layout();
     await screen.getByRole("tab", { name: /^Comments/u }).click();
 
+    // The state is on the badge, once; the line under the note is the assistant's note alone.
+    const badge = rowOf(inVersion).getByRole("button", {
+      name: "Fixed in v15. Show v15 in Versions",
+    });
+    await expect.element(badge).toBeVisible();
+    await expect.element(badge).toHaveTextContent("Fixed in v15");
     await expect
-      .element(rowOf(inVersion).getByText("Fixed in v15 · Trimmed 2 s off the start"))
+      .element(rowOf(inVersion).getByText("Trimmed 2 s off the start", { exact: true }))
       .toBeVisible();
-    await expect.element(rowOf(inVersion).getByText("Fixed", { exact: true })).toBeVisible();
+    expect(commentRow(inVersion).querySelector("[data-comment-status]")?.textContent).toBe(
+      "Trimmed 2 s off the start",
+    );
+    expect(mainOf(inVersion)?.getAttribute("aria-label")).toBe(
+      "Go to comment at 0:05: trim the start. Fixed in v15. Trimmed 2 s off the start",
+    );
     await expect
       .element(
-        rowOf(noVersion).getByText("Resolved · Yes: the look-away is short and reads as natural"),
+        rowOf(noVersion).getByText("Yes: the look-away is short and reads as natural", {
+          exact: true,
+        }),
       )
       .toBeVisible();
     await expect.element(rowOf(noVersion).getByText("Resolved", { exact: true })).toBeVisible();
-    expect(rowOf(noVersion).getByText(/Fixed/u).query()).toBeNull();
+    expect(commentRow(noVersion).textContent).not.toContain("Fixed");
+    // A comment with no version from a reply has no way to one.
+    expect(
+      rowOf(noVersion)
+        .getByRole("button", { name: /Versions/u })
+        .query(),
+    ).toBeNull();
     // No note and no version: the badge alone says it.
     await expect.element(rowOf(byHand).getByText("Resolved", { exact: true })).toBeVisible();
-    expect(commentRow(byHand).textContent).not.toContain("·");
+    expect(commentRow(byHand).querySelector("[data-comment-status]")).toBeNull();
 
     await rowOf(noVersion).getByRole("button", { name: "Reopen comment at 0:12" }).click();
     expect(commands.reopen).toHaveBeenCalledWith({
       environmentId,
       input: { projectId, commentId: noVersion.comment.id },
     });
+
+    // The badge leads to the version: the Versions tab opens and takes focus.
+    await badge.hover();
+    await expect.element(page.getByText("Show v15 in Versions", { exact: true })).toBeVisible();
+    await badge.click();
+    const versions = screen.getByRole("tab", { name: "Versions" });
+    await expect.element(versions).toHaveAttribute("aria-selected", "true");
+    await expect.element(versions).toHaveFocus();
+  });
+
+  it("shows a long note whole in a tooltip, on hover and on keyboard focus, only when it is cut", async () => {
+    await page.viewport(1180, 760);
+    reset();
+    const LONG =
+      "Trimmed 2 s off the start and fixed the caption so that it now reads their names, then moved the ding one second later so it lands on the cut";
+    const long = view({
+      frame: 150,
+      note: "trim the start",
+      state: "resolved",
+      fixed: { version: 15, note: LONG },
+    });
+    const short = fixedShort();
+    setComments([long, short]);
+    await using screen = await layout();
+    await screen.getByRole("tab", { name: /^Comments/u }).click();
+    const tip = () =>
+      [...document.querySelectorAll<HTMLElement>("[data-slot=tooltip-popup]")].find(
+        (popup) => popup.textContent === LONG,
+      );
+    const status = commentRow(long).querySelector<HTMLElement>("[data-comment-status]")!;
+    // The row itself cuts the line.
+    expect(status.scrollHeight).toBeGreaterThan(status.clientHeight);
+
+    await page.elementLocator(mainOf(long)!).hover();
+    await expect.poll(() => tip()?.isConnected).toBe(true);
+    await page.getByRole("tab", { name: /^Comments/u }).hover();
+    await expect.poll(tip).toBeUndefined();
+    // Keyboard: the row is the list's Tab stop.
+    await act(() => mainOf(short)!.focus());
+    await userEvent.keyboard("{ArrowUp}");
+    expect(document.activeElement).toBe(mainOf(long));
+    await expect.poll(() => tip()?.isConnected).toBe(true);
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.poll(tip).toBeUndefined();
+
+    // A note the row shows whole has no tooltip.
+    await page.elementLocator(mainOf(short)!).hover();
+    await act(() => mainOf(short)!.focus());
+    expect(
+      [...document.querySelectorAll("[data-slot=tooltip-popup]")].filter((popup) =>
+        popup.textContent.includes("Fixed the caption"),
+      ),
+    ).toEqual([]);
   });
 
   describe("screenshots", () => {
@@ -2261,10 +2349,10 @@ describe("comments the assistant resolved", () => {
       const scrollTo = (entry: CommentView) => act(() => commentRow(entry).scrollIntoView());
 
       await scrollTo(inVersion);
-      await expect.element(screen.getByText(/^Fixed in v15/u)).toBeVisible();
+      await expect.element(screen.getByRole("button", { name: /^Fixed in v15/u })).toBeVisible();
       await page.screenshot({ path: `${SHOTS_085}/02-row-fixed-in-version-${name}-${w}.png` });
       await scrollTo(noVersion);
-      await expect.element(screen.getByText(/^Resolved · Yes/u)).toBeVisible();
+      await expect.element(screen.getByText(/^Yes: the look-away/u)).toBeVisible();
       await page.screenshot({ path: `${SHOTS_085}/03-row-resolved-${name}-${w}.png` });
       await rowOf(noVersion).getByRole("button", { name: "Reopen comment at 0:12" }).hover();
       await expect.element(page.getByText("Reopen comment at 0:12", { exact: true })).toBeVisible();

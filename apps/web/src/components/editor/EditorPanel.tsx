@@ -937,6 +937,17 @@ export default function EditorPanel(props: {
   const setSource = useEditPlayerStore((state) => state.setSource);
   const actions = useAssetsActions(projectRef);
   const [tab, setTab] = useState<EditorTab>("versions");
+  /** From a comment's "Fixed in vN": the Versions tab, with that version's row in view. */
+  const showVersionInTab = (n: number) => {
+    setTab("versions");
+    // After the render that shows the tab: its rows are laid out, and the pressed badge is gone.
+    window.requestAnimationFrame(() => {
+      document.getElementById("editor-tab-versions")?.focus({ preventScroll: true });
+      document
+        .querySelector(`[role=list][aria-label=Versions] [data-version="${n}"]`)
+        ?.scrollIntoView({ block: "nearest" });
+    });
+  };
   const [panelSize, setPanelSize] = useState<PanelSize | null>(null);
   const panelElement = useRef<HTMLDivElement | null>(null);
   const observePanel = (element: HTMLDivElement | null) => {
@@ -1811,6 +1822,7 @@ export default function EditorPanel(props: {
                   ? undefined
                   : (target) => removeCommentFromChat(props.threadRef!, target.comment.id)
               }
+              onShowVersion={showVersionInTab}
             />
           )}
         </div>

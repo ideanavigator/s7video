@@ -52,6 +52,7 @@ import {
 } from "../ui/dialog";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { IconAction } from "./IconAction";
 
 /** One line, so it reads whole in the one row the tabs often get (S7V-083 UX review). */
@@ -66,7 +67,7 @@ export const COMMENTS_DAMAGED_TEXT =
 const STATE_WORDS: Record<CommentState, string> = {
   open: "Not sent",
   sent: "Sent",
-  resolved: "Fixed",
+  resolved: "Resolved",
   dismissed: "Dismissed",
 };
 /** An open comment whose tag is in the chat box: it goes with the next message. */
@@ -97,9 +98,17 @@ export const commentLabel = (view: CommentView, fps: EditRational) =>
   `${nameOf(view, fps).replace(/^c/, "C")}: ${view.comment.note}`;
 
 /**
- * The line under a row's note: the assistant's note and the version its reply made, or that the
- * moment is gone. "Fixed in vN" needs a version from the reply that resolved it (S7V-085); a
- * comment resolved with no change to the edit, or by hand, is "Resolved".
+ * The word on a row's badge. "Fixed in vN" needs a version from the reply that resolved the
+ * comment (S7V-085); one resolved with no change to the edit, or by hand, is "Resolved".
+ */
+const stateWordsOf = (view: CommentView) =>
+  view.comment.state === "resolved" && view.fixedInVersion !== undefined
+    ? `Fixed in v${view.fixedInVersion}`
+    : STATE_WORDS[view.comment.state];
+
+/**
+ * The line under a row's note: the assistant's note alone (the badge has the state), or that
+ * the moment is gone. A cut comment's badge says "Cut", so its line carries the state as well.
  */
 function statusLineOf(view: CommentView): string | null {
   const { comment, place } = view;
@@ -110,16 +119,14 @@ function statusLineOf(view: CommentView): string | null {
   }
   if (comment.state !== "resolved" || comment.resolution === undefined) return null;
   const { note } = comment.resolution;
-  if (view.fixedInVersion === undefined) return note === "" ? null : `Resolved · ${note}`;
-  const fixed = `Fixed in v${view.fixedInVersion}`;
-  return note === "" ? fixed : `${fixed} · ${note}`;
+  if (!("cut" in place)) return note === "" ? null : note;
+  return note === "" ? stateWordsOf(view) : `${stateWordsOf(view)} · ${note}`;
 }
 
-/** The word on a row's badge. */
-const stateWordsOf = (view: CommentView) =>
-  view.comment.state === "resolved" && view.fixedInVersion === undefined
-    ? "Resolved"
-    : STATE_WORDS[view.comment.state];
+/** A one-line text that does not show all of itself. */
+const isCut = (element: HTMLElement | null) =>
+  element !== null &&
+  (element.scrollHeight > element.clientHeight + 1 || element.scrollWidth > element.clientWidth);
 
 /** The comment's picture, fetched when its row first scrolls into view. */
 function CommentThumb(props: {
@@ -232,6 +239,8 @@ interface RowActions {
   readonly onAddToChat: ((view: CommentView) => void) | undefined;
   /** Takes the comment's tag out of the chat box. */
   readonly onRemoveFromChat: ((view: CommentView) => void) | undefined;
+  /** Shows a version in the Versions tab; a "Fixed in vN" badge leads there. */
+  readonly onShowVersion: ((version: number) => void) | undefined;
 }
 
 function CommentRow(
@@ -261,6 +270,15 @@ function CommentRow(
   const inChat = comment.state === "open" && time !== null && props.tagged;
   const inQueue = comment.state === "open" && !inChat && props.queued;
   const stateWords = inChat ? IN_CHAT_WORDS : inQueue ? IN_QUEUE_WORDS : stateWordsOf(view);
+  const badgeVariant = time === null ? "warning" : inQueue ? "info" : STATE_BADGE[comment.state];
+  const badgeWords = time === null ? "Cut" : stateWords;
+  const fixedIn =
+    time !== null && comment.state === "resolved" && props.onShowVersion !== undefined
+      ? view.fixedInVersion
+      : undefined;
+  // The whole line in a tooltip, only when the row cuts it: a note that shows whole needs none.
+  const statusElement = useRef<HTMLSpanElement | null>(null);
+  const [wholeLineOpen, setWholeLineOpen] = useState(false);
   return (
     <div
       role="listitem"
@@ -286,45 +304,92 @@ function CommentRow(
         />
       ) : (
         <>
-          <button
-            type="button"
-            data-comment-main
-            tabIndex={tabIndex}
-            aria-label={
-              time === null
-                ? `${commentLabel(view, fps)}. ${statusLine ?? ""}`
-                : `Go to ${name}: ${comment.note}. ${stateWords}${statusLine === null ? "" : `. ${statusLine}`}`
-            }
-            aria-current={props.shown ? "true" : undefined}
-            className="flex min-w-0 flex-1 cursor-pointer flex-col items-start rounded-sm text-start outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-            onClick={() => props.onShow(view)}
-          >
-            <span className="flex max-w-full items-center gap-1.5 text-sm">
-              {time === null ? null : (
-                <span className="shrink-0 font-medium tabular-nums">{time}</span>
-              )}
-              <Badge
-                variant={time === null ? "warning" : inQueue ? "info" : STATE_BADGE[comment.state]}
-                size="sm"
-              >
-                {time === null ? "Cut" : stateWords}
-              </Badge>
-            </span>
-            {/* With a status line under it the note keeps to one line, so the row fits the tab. */}
-            <span
-              className={cn(
-                "max-w-full text-sm wrap-anywhere",
-                statusLine === null ? "line-clamp-2 leading-4.5" : "line-clamp-1",
-              )}
+          <div className="relative flex min-w-0 flex-1 flex-col items-start">
+            <Tooltip
+              open={wholeLineOpen}
+              onOpenChange={(open) => setWholeLineOpen(open && isCut(statusElement.current))}
             >
-              {comment.note}
-            </span>
-            {statusLine === null ? null : (
-              <span className="line-clamp-1 max-w-full text-xs text-muted-foreground">
-                {statusLine}
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    data-comment-main
+                    tabIndex={tabIndex}
+                    aria-label={
+                      time === null
+                        ? `${commentLabel(view, fps)}. ${statusLine ?? ""}`
+                        : `Go to ${name}: ${comment.note}. ${stateWords}${statusLine === null ? "" : `. ${statusLine}`}`
+                    }
+                    aria-current={props.shown ? "true" : undefined}
+                    className="flex w-full min-w-0 flex-1 cursor-pointer flex-col items-start rounded-sm text-start outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                    onClick={() => props.onShow(view)}
+                  >
+                    <span className="flex max-w-full items-center gap-1.5 text-sm">
+                      {time === null ? null : (
+                        <span className="shrink-0 font-medium tabular-nums">{time}</span>
+                      )}
+                      {/* A badge that is a button of its own is drawn over this one's place. */}
+                      <span
+                        className={fixedIn === undefined ? "contents" : "invisible inline-flex"}
+                      >
+                        <Badge variant={badgeVariant} size="sm">
+                          {badgeWords}
+                        </Badge>
+                      </span>
+                    </span>
+                    {/* With a status line under it the note keeps to one line, so the row fits the tab. */}
+                    <span
+                      className={cn(
+                        "max-w-full text-sm wrap-anywhere",
+                        statusLine === null ? "line-clamp-2 leading-4.5" : "line-clamp-1",
+                      )}
+                    >
+                      {comment.note}
+                    </span>
+                    {statusLine === null ? null : (
+                      <span
+                        ref={statusElement}
+                        data-comment-status
+                        className="line-clamp-1 max-w-full text-xs text-muted-foreground"
+                      >
+                        {statusLine}
+                      </span>
+                    )}
+                  </button>
+                }
+              />
+              <TooltipPopup side="top">
+                <span className="block max-w-80 text-start wrap-anywhere">{statusLine}</span>
+              </TooltipPopup>
+            </Tooltip>
+            {fixedIn === undefined ? null : (
+              // Over the first line, in the badge's own place: a button cannot sit inside a button.
+              <span className="pointer-events-none absolute top-0 left-0 flex max-w-full items-center gap-1.5 text-sm">
+                <span aria-hidden className="invisible shrink-0 font-medium tabular-nums">
+                  {time}
+                </span>
+                <span className="pointer-events-auto inline-flex">
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Badge
+                          variant={badgeVariant}
+                          size="sm"
+                          render={<button type="button" />}
+                          tabIndex={tabIndex}
+                          aria-label={`${badgeWords}. Show v${fixedIn} in Versions`}
+                          onClick={() => props.onShowVersion?.(fixedIn)}
+                        >
+                          {badgeWords}
+                        </Badge>
+                      }
+                    />
+                    <TooltipPopup side="top">{`Show v${fixedIn} in Versions`}</TooltipPopup>
+                  </Tooltip>
+                </span>
               </span>
             )}
-          </button>
+          </div>
           <div className="flex shrink-0 items-center gap-0.5">
             {comment.state === "open" &&
             time !== null &&
@@ -406,6 +471,8 @@ export function CommentsTab(props: {
   readonly onRemoveFromChat?: ((view: CommentView) => void) | undefined;
   /** The comments in messages that wait in this chat's queue. */
   readonly queuedIds?: ReadonlySet<string> | undefined;
+  /** Opens the Versions tab at a version. */
+  readonly onShowVersion?: ((version: number) => void) | undefined;
 }) {
   const { projectRef, state, fps } = props;
   const { environmentId, projectId } = projectRef;
@@ -582,6 +649,7 @@ export function CommentsTab(props: {
                 onDismiss={(target) => void run(dismiss, target, "Couldn't dismiss the comment")}
                 onDelete={(target) => void deleteComment(target)}
                 onOpenPicture={(target, url) => setPicture({ view: target, url })}
+                onShowVersion={props.onShowVersion}
               />
             ))}
           </div>
