@@ -73,12 +73,6 @@ export function videoCommentRecord(
   };
 }
 
-/** The record as a draft holds it: without the picture a sent message bound to it. */
-function draftVideoCommentRecord(record: VideoCommentContextRecord) {
-  const { stillContextId: _still, stillLeftOut: _leftOut, ...draft } = record;
-  return draft satisfies VideoCommentContextRecord;
-}
-
 const sameRecord = (a: VideoCommentContextRecord, b: VideoCommentContextRecord) =>
   JSON.stringify(a) === JSON.stringify(b);
 
@@ -203,6 +197,20 @@ export const cutTagsToast = (count: number) => ({
 export const providerTakesCommentPictures = (provider: string) =>
   provider === "claudeAgent" || provider === "codex";
 
+/**
+ * A message sent to several models shares one attachment list, so it carries pictures only when
+ * every model's provider takes them; one that doesn't would refuse its whole turn.
+ */
+export const sendTakesCommentPictures = (providers: ReadonlyArray<string>) =>
+  providers.length > 0 && providers.every(providerTakesCommentPictures);
+
+/** The list could not be read at send, so nothing was sent (a cut or closed comment might be). */
+export const commentsUncheckedToast = () => ({
+  type: "warning" as const,
+  title: "Couldn't check your comments",
+  description: "Your message wasn't sent. Try again.",
+});
+
 export interface CommentSend {
   /** The message text, without the tags that were dropped and with every tag's current words. */
   readonly prompt: string;
@@ -240,9 +248,10 @@ export type CommentPictureLoader = (
 ) => Promise<{ readonly file: File; readonly previewUrl: string } | null>;
 
 /**
- * Makes a message's comment records ready to send, against the list as it is now (`comments`;
- * null when it could not be read). A comment that is cut, sent, closed or gone is dropped with
- * its tag. The first comments, in the order of their tags, get their picture.
+ * Makes a message's comment records ready to send, against the list as it is now. A comment that
+ * is cut, sent, closed or gone is dropped with its tag. The first comments, in the order of their
+ * tags, get their picture. Null when the list could not be read (`comments: null`): the send
+ * stops, because a tag might be of a comment that was cut or closed since it was last shown.
  */
 export async function prepareCommentSend(input: {
   readonly prompt: string;
@@ -253,9 +262,9 @@ export async function prepareCommentSend(input: {
   /** False for a provider that takes no pictures: every comment goes as text. */
   readonly pictures: boolean;
   readonly loadPicture: CommentPictureLoader;
-}): Promise<CommentSend> {
-  const views =
-    input.comments === null ? null : new Map(input.comments.map((view) => [view.comment.id, view]));
+}): Promise<CommentSend | null> {
+  if (input.comments === null) return null;
+  const views = new Map(input.comments.map((view) => [view.comment.id, view]));
   const tagOrder = collectComposerContextReferences(input.prompt).map(
     (occurrence) => occurrence.contextId as string,
   );
@@ -271,11 +280,6 @@ export async function prepareCommentSend(input: {
     // A record whose tag is no longer in the text is not part of the message.
     if (!tagOrder.includes(record.contextId)) {
       dropped.add(record.contextId);
-      continue;
-    }
-    if (views === null) {
-      // The list could not be read: the comment goes as the tag showed it, without a picture.
-      current.set(record.contextId, draftVideoCommentRecord(record));
       continue;
     }
     const view = views.get(record.commentId);
@@ -299,7 +303,7 @@ export async function prepareCommentSend(input: {
     : 0;
   const inMessageOrder = [...current.values()].toSorted((a, b) => position(a) - position(b));
   const hasPicture = (record: VideoCommentContextRecord) =>
-    views?.get(record.commentId)?.comment.stillPath !== undefined;
+    views.get(record.commentId)?.comment.stillPath !== undefined;
   const withPicture = inMessageOrder.filter(hasPicture);
   const loaded = await Promise.all(
     withPicture.slice(0, pictureSlots).map(async (record) => ({

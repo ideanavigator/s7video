@@ -5,7 +5,11 @@ import type { ComposerContextRecord, KnownComposerContextRecord } from "@t3tools
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ChatImageAttachment } from "../../types";
-import { isChipOwnedImage, resolveVideoCommentImage } from "./TimelineUserMessageRow.logic";
+import {
+  isChipOwnedImage,
+  resolveVideoCommentImage,
+  videoCommentPictureIds,
+} from "./TimelineUserMessageRow.logic";
 
 const image = (id: string, name: string): ChatImageAttachment => ({
   type: "image",
@@ -60,9 +64,31 @@ describe("a sent comment's picture", () => {
     ).toBeNull();
   });
 
-  it("is not shown again as the message's own media", () => {
-    expect(isChipOwnedImage(image("a", "comment-c1.jpg"))).toBe(true);
-    expect(isChipOwnedImage(image("a", "preview-annotation-7.png"))).toBe(true);
-    expect(isChipOwnedImage(image("a", "holiday.jpg"))).toBe(false);
+  it("is not shown again as the message's own media, and only when a comment points at it", () => {
+    const recordsById = new Map<string, ComposerContextRecord>([
+      [comment.contextId, comment],
+      [imageRecord.contextId, imageRecord],
+    ]);
+    const owned = videoCommentPictureIds(recordsById);
+    expect([...owned]).toEqual(["attachment-9"]);
+    expect(isChipOwnedImage(image("attachment-9", "comment-c1.jpg"), owned)).toBe(true);
+    expect(isChipOwnedImage(image("a", "preview-annotation-7.png"), owned)).toBe(true);
+    expect(isChipOwnedImage(image("a", "holiday.jpg"), owned)).toBe(false);
+    // A picture the user attached under a comment picture's name is still the user's.
+    expect(isChipOwnedImage(image("attachment-2", "comment-c1.jpg"), owned)).toBe(false);
+    expect(isChipOwnedImage(image("attachment-2", "comment-zz.jpg"), owned)).toBe(false);
+  });
+
+  it("owns nothing for a comment sent as text or one whose image record is gone", () => {
+    const { stillContextId: _still, ...textOnly } = comment;
+    expect(
+      videoCommentPictureIds(
+        new Map<string, ComposerContextRecord>([
+          [textOnly.contextId, textOnly],
+          [imageRecord.contextId, imageRecord],
+        ]),
+      ).size,
+    ).toBe(0);
+    expect(videoCommentPictureIds(new Map([[comment.contextId as string, comment]])).size).toBe(0);
   });
 });

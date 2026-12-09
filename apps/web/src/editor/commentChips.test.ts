@@ -26,10 +26,12 @@ import {
   commentIdsInChat,
   commentIdsInQueue,
   type CommentPictureLoader,
+  commentsUncheckedToast,
   isVideoCommentRecord,
   prepareCommentSend,
   providerTakesCommentPictures,
   removeCommentFromChat,
+  sendTakesCommentPictures,
   syncCommentTags,
   unchangedCommentSend,
   videoCommentRecord,
@@ -280,6 +282,11 @@ describe("comments in the chat's queue", () => {
 });
 
 describe("sending comments", () => {
+  const checkedSend = async (input: Parameters<typeof prepareCommentSend>[0]) => {
+    const prepared = await prepareCommentSend(input);
+    if (prepared === null) throw new Error("the comments were not checked");
+    return prepared;
+  };
   const picture: CommentPictureLoader = async (record) => ({
     file: new File([new Uint8Array(8)], `comment-${record.commentId}.jpg`, { type: "image/jpeg" }),
     previewUrl: `data:image/jpeg;base64,${record.commentId}`,
@@ -296,7 +303,7 @@ describe("sending comments", () => {
     const records = recordsFor(views);
     // The tags were typed around: the last comment made is the first in the message.
     const inMessage = [records[11]!, ...records.slice(0, 11)];
-    const prepared = await prepareCommentSend({
+    const prepared = await checkedSend({
       prompt: promptFor(inMessage),
       records,
       comments: views,
@@ -358,7 +365,7 @@ describe("sending comments", () => {
   it("drops a comment cut before the send and says so; a moved one goes with both times", async () => {
     const made = [view("cut", 300, { note: "gone" }), view("moved", 300, { note: "still here" })];
     const records = recordsFor(made);
-    const prepared = await prepareCommentSend({
+    const prepared = await checkedSend({
       prompt: promptFor(records),
       records,
       comments: [
@@ -383,7 +390,7 @@ describe("sending comments", () => {
   it("does not send a comment that is already sent, fixed, dismissed or deleted", async () => {
     const made = ["sent", "resolved", "dismissed", "deleted", "open"].map((id) => view(id, 30));
     const records = recordsFor(made);
-    const prepared = await prepareCommentSend({
+    const prepared = await checkedSend({
       prompt: promptFor(records),
       records,
       comments: [
@@ -404,7 +411,7 @@ describe("sending comments", () => {
   it("sends a comment without a picture as text, and one whose picture can't be read", async () => {
     const views = [view("bare", 30, { picture: false }), view("broken", 60), view("fine", 90)];
     const records = recordsFor(views);
-    const prepared = await prepareCommentSend({
+    const prepared = await checkedSend({
       prompt: promptFor(records),
       records,
       comments: views,
@@ -428,7 +435,7 @@ describe("sending comments", () => {
     const views = [view("kept", 30), view("untagged", 60)];
     const records = recordsFor(views);
     const thread = threadContextRecord(threadRef, "Another chat");
-    const prepared = await prepareCommentSend({
+    const prepared = await checkedSend({
       prompt: promptFor([records[0]!]),
       records: [thread, ...records],
       comments: views,
@@ -440,10 +447,10 @@ describe("sending comments", () => {
     expect([...commentIdsInChat(prepared.records)]).toEqual(["kept"]);
   });
 
-  it("makes room for the message's own attachments, and sends text when the list can't be read", async () => {
+  it("makes room for the message's own attachments, and sends nothing when the list can't be read", async () => {
     const views = [view("a", 30), view("b", 60), view("c", 90)];
     const records = recordsFor(views);
-    const crowded = await prepareCommentSend({
+    const crowded = await checkedSend({
       prompt: promptFor(records),
       records,
       comments: views,
@@ -464,8 +471,9 @@ describe("sending comments", () => {
       pictures: true,
       loadPicture: picture,
     });
-    expect(unread.images).toHaveLength(0);
-    expect([...commentIdsInChat(unread.records)]).toEqual(["a", "b", "c"]);
+    // A tag might be of a comment cut or closed since it was shown: the send stops (AC-4).
+    expect(unread).toBeNull();
+    expect(commentsUncheckedToast().title).toBe("Couldn't check your comments");
   });
 
   it("gives pictures to Claude and Codex, and text to every other provider", () => {
@@ -475,10 +483,19 @@ describe("sending comments", () => {
     ).toEqual([false, false, false, false, false]);
   });
 
+  it("sends pictures to several models only when every one of them takes pictures", () => {
+    expect(sendTakesCommentPictures(["claudeAgent"])).toBe(true);
+    expect(sendTakesCommentPictures(["claudeAgent", "codex"])).toBe(true);
+    expect(sendTakesCommentPictures(["claudeAgent", "acpRegistry"])).toBe(false);
+    // A model whose provider is not known counts as text only.
+    expect(sendTakesCommentPictures(["codex", ""])).toBe(false);
+    expect(sendTakesCommentPictures([])).toBe(false);
+  });
+
   it("sends text only to a provider that takes no pictures", async () => {
     const views = [view("a", 30), view("b", 60)];
     const records = recordsFor(views);
-    const prepared = await prepareCommentSend({
+    const prepared = await checkedSend({
       prompt: promptFor(records),
       records,
       comments: views,

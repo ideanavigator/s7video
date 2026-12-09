@@ -623,9 +623,17 @@ export function useComposerSend(input: ComposerSendInput) {
         prompt: draftPromptForSend,
         records: sendCtx.extraContexts,
         attachmentCount: draftImages.length + composerFiles.length,
-        provider: sendCtx.selectedProvider,
+        providers:
+          multipleModelSelections === null
+            ? [sendCtx.selectedProvider]
+            : multipleModelSelections.map(
+                (selection) =>
+                  providerInstanceEntries.find((entry) => entry.instanceId === selection.instanceId)
+                    ?.driverKind ?? "",
+              ),
       });
-      // Null: this draft is already being sent. An edited prompt is no longer what was sent.
+      // Null: already being sent, or the comments could not be checked. An edited prompt is no
+      // longer what was sent.
       if (prepared === null || promptRef.current !== promptAtSend) return;
       commentSend = prepared;
     }

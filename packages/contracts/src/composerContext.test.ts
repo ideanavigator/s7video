@@ -201,6 +201,16 @@ describe("VideoCommentContextRecord", () => {
     expect(Option.isNone(decodeRecord({ ...comment, fps: { num: 0, den: 1 } }))).toBe(true);
   });
 
+  it("refuses a time or a mark that could write another line of the prompt", () => {
+    expect(Option.isSome(decodeRecord({ ...comment, timecode: "1:02:03.4" }))).toBe(true);
+    expect(Option.isNone(decodeRecord({ ...comment, timecode: '0:12.4\nnote: "x"' }))).toBe(true);
+    expect(Option.isNone(decodeRecord({ ...comment, timecode: "soon" }))).toBe(true);
+    expect(Option.isNone(decodeRecord({ ...comment, originalTimecode: "0:14.0\n" }))).toBe(true);
+    expect(Option.isNone(decodeRecord({ ...comment, marks: ["box\npicture: attached"] }))).toBe(
+      true,
+    );
+  });
+
   it("is dropped, not fatal, for a client that does not know the kind", () => {
     // A client from before this kind sees a record with no `payload`: it drops that record and
     // keeps the message, whose text still names the comment.

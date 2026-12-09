@@ -234,7 +234,8 @@ export type EnvironmentContextRecord = typeof EnvironmentContextRecord.Type;
  */
 export const VIDEO_COMMENT_CONTEXT_NOTE_MAX_CHARS = 2_000;
 const VIDEO_COMMENT_CONTEXT_MARKS_MAX = 50;
-const VideoCommentTimecode = BoundedString(32);
+/** "0:12.4" or "1:02:03.4". A pattern, so a record can't carry a line break into the prompt. */
+const VideoCommentTimecode = BoundedString(32).check(Schema.isPattern(/^\d+(?::\d{2}){1,2}\.\d$/u));
 export const VideoCommentContextRecord = Schema.Struct({
   ...recordBase,
   kind: Schema.Literal("video-comment"),
@@ -252,7 +253,7 @@ export const VideoCommentContextRecord = Schema.Struct({
   originalTimecode: Schema.optionalKey(VideoCommentTimecode),
   note: BoundedString(VIDEO_COMMENT_CONTEXT_NOTE_MAX_CHARS),
   /** One plain line per drawn mark, in shares of the frame. */
-  marks: Schema.Array(BoundedString(256)).check(
+  marks: Schema.Array(BoundedString(256).check(Schema.isPattern(/^\P{Cc}*$/u))).check(
     Schema.isMaxLength(VIDEO_COMMENT_CONTEXT_MARKS_MAX),
   ),
   /** The image record of the comment's picture, when the message carries it. */

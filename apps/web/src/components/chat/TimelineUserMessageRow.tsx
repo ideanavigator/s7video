@@ -92,6 +92,7 @@ import {
   resolvePreviewAnnotationImage,
   resolveVideoCommentImage,
   userMessageFileLabel,
+  videoCommentPictureIds,
 } from "./TimelineUserMessageRow.logic";
 
 // Drawn inside the media so dark screenshots keep an edge on the dark background.
@@ -483,7 +484,8 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const chippedAttachmentIds = new Set(
     attachmentReferences.map((reference) => reference.attachmentId),
   );
-  const regularImages = userImages.filter((image) => !isChipOwnedImage(image));
+  const commentPictureIds = videoCommentPictureIds(resolvedContext.recordsById);
+  const regularImages = userImages.filter((image) => !isChipOwnedImage(image, commentPictureIds));
   const unchippedFiles = otherUserFiles.filter((file) => !chippedAttachmentIds.has(file.id));
   // Images or videos sent without words show as media, not as a bubble around them.
   const mediaOnly =

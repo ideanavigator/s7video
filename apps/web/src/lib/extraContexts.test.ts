@@ -12,6 +12,7 @@ import {
   normalizeExtraContexts,
   reconcileExtraContextReferences,
   setExtraContexts,
+  unbindMissingCommentPictures,
 } from "./extraContexts";
 
 const environmentId = EnvironmentId.make("environment-local");
@@ -92,5 +93,48 @@ describe("extraContexts", () => {
     expect(draft).not.toHaveProperty("stillLeftOut");
     expect(draft).toMatchObject({ commentId: "c1", note: "cut this" });
     expect(draftExtraContext(record("one"))).toEqual(record("one"));
+  });
+
+  it("stops a comment naming a picture that an edit took out of the message", () => {
+    const comment = (id: string, stillContextId?: string) =>
+      ({
+        version: 1,
+        kind: "video-comment",
+        contextId: `video-comment_${id}`,
+        label: "0:12 cut this",
+        projectId: "project-1",
+        commentId: id,
+        timecode: "0:12.4",
+        timelineFrame: 372,
+        fps: { num: 30, den: 1 },
+        note: "cut this",
+        marks: [],
+        ...(stillContextId === undefined ? {} : { stillContextId }),
+      }) as unknown as ComposerContextRecord;
+    const picture = {
+      version: 1,
+      kind: "image",
+      contextId: "image_kept",
+      label: "comment-kept.jpg",
+      attachmentId: "attachment-1",
+      name: "comment-kept.jpg",
+      mimeType: "image/jpeg",
+      sizeBytes: 1,
+    } as unknown as ComposerContextRecord;
+    const kept = comment("kept", "image_kept");
+    const text = comment("text");
+    const other = record("one");
+    // "removed" pointed at an image record the edit dropped with its attachment.
+    const [first, second, third, fourth, fifth] = unbindMissingCommentPictures([
+      kept,
+      comment("removed", "image_removed"),
+      text,
+      picture,
+      other,
+    ]);
+    expect(first).toBe(kept);
+    expect(second).toEqual({ ...comment("removed"), stillLeftOut: true });
+    expect(second).not.toHaveProperty("stillContextId");
+    expect([third, fourth, fifth]).toEqual([text, picture, other]);
   });
 });

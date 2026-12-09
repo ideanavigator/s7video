@@ -24,8 +24,6 @@ export const videoCommentContextId = (commentId: string) =>
 
 /** The picture a message carries for a comment; its name is how the prompt points at it. */
 export const videoCommentPictureName = (commentId: string) => `comment-${commentId}.jpg`;
-export const isVideoCommentPictureName = (name: string) =>
-  /^comment-[A-Za-z0-9-]{1,64}\.jpg$/u.test(name);
 
 const clock = (wholeSeconds: number) => {
   const hours = Math.floor(wholeSeconds / 3600);
@@ -79,25 +77,29 @@ const rate = (fps: Rational) => {
   return Number.isInteger(value) ? String(value) : value.toFixed(2);
 };
 
+/** A field on one line: a line break or control character in it can't start another field. */
+const oneLine = (value: string) => value.replace(/[\s\p{Cc}]+/gu, " ").trim();
+
 /**
- * What the assistant reads for one comment. The note is the creator's instruction; it is put on
- * one line so nothing in it can pass for another field.
+ * What the assistant reads for one comment. The note is the creator's instruction. Every string
+ * a client sends is put on one line here, so nothing in it can pass for another field.
  */
 export function formatVideoCommentProviderPayload(record: VideoCommentContextRecord): string {
   const moved =
     record.originalTimecode === undefined
       ? ""
-      : `; was ${record.originalTimecode} when it was made`;
+      : `; was ${oneLine(record.originalTimecode)} when it was made`;
   const lines = [
     `comment: ${record.commentId}`,
-    `time: ${record.timecode} (frame ${record.timelineFrame} at ${rate(record.fps)} fps${moved})`,
+    `time: ${oneLine(record.timecode)} (frame ${record.timelineFrame} at ${rate(record.fps)} fps${moved})`,
   ];
   if (record.madeOnVersion !== undefined) lines.push(`made on: v${record.madeOnVersion}`);
-  lines.push(`note: ${JSON.stringify(record.note.replace(/\s+/gu, " ").trim())}`);
+  lines.push(`note: ${JSON.stringify(oneLine(record.note))}`);
+  const marks = record.marks.map(oneLine).filter((mark) => mark.length > 0);
   lines.push(
-    record.marks.length === 0
+    marks.length === 0
       ? "marks: none"
-      : `marks, as shares of the frame from its top left: ${record.marks.join("; ")}`,
+      : `marks, as shares of the frame from its top left: ${marks.join("; ")}`,
   );
   lines.push(
     record.stillContextId !== undefined

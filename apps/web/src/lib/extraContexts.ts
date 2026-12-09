@@ -132,3 +132,21 @@ export function draftExtraContext(record: ComposerContextRecord): ComposerContex
   const { stillContextId: _still, stillLeftOut: _leftOut, ...draft } = record;
   return draft;
 }
+
+/**
+ * A message's records after an edit took attachments out of it (a queued message): a comment
+ * whose picture is no longer among them says so, instead of naming a file that is not there.
+ */
+export function unbindMissingCommentPictures(
+  records: ReadonlyArray<ComposerContextRecord>,
+): ComposerContextRecord[] {
+  const images = new Set<string>(
+    records.filter((record) => record.kind === "image").map((record) => record.contextId),
+  );
+  return records.map((record) => {
+    if (record.kind !== "video-comment" || !("commentId" in record)) return record;
+    if (record.stillContextId === undefined || images.has(record.stillContextId)) return record;
+    const { stillContextId: _still, ...unbound } = record;
+    return { ...unbound, stillLeftOut: true };
+  });
+}

@@ -17,10 +17,11 @@ import { toastManager } from "../components/ui/toast";
 import { useAtomCommand } from "../state/use-atom-command";
 import {
   type CommentSend,
+  commentsUncheckedToast,
   cutTagsToast,
   isVideoCommentRecord,
   prepareCommentSend,
-  providerTakesCommentPictures,
+  sendTakesCommentPictures,
   unchangedCommentSend,
 } from "./commentChips";
 import { commentPictureJpeg } from "./commentPicture";
@@ -73,12 +74,16 @@ export function useCommentChipSend(input: {
     unchanged: unchangedCommentSend,
     needsPreparing: (records: ReadonlyArray<ComposerContextRecord>) =>
       records.some(isVideoCommentRecord),
-    /** Null while an earlier send of this draft is still being made ready. */
+    /**
+     * Null when nothing is to be sent: an earlier send of this draft is still being made ready,
+     * or the comment list could not be read (the creator is told).
+     */
     prepare: (send: {
       readonly prompt: string;
       readonly records: ReadonlyArray<ComposerContextRecord>;
       readonly attachmentCount: number;
-      readonly provider: string;
+      /** The provider of every model the message goes to. */
+      readonly providers: ReadonlyArray<string>;
     }): Promise<CommentSend | null> =>
       oncePerDraft(draftKey, async () => {
         const projectId =
@@ -89,11 +94,12 @@ export function useCommentChipSend(input: {
           prompt: send.prompt,
           records: send.records,
           attachmentCount: send.attachmentCount,
-          pictures: providerTakesCommentPictures(send.provider),
+          pictures: sendTakesCommentPictures(send.providers),
           comments: listed?._tag === "Success" ? listed.value.comments : null,
           loadPicture,
         });
-        if (prepared.cut > 0) toastManager.add(cutTagsToast(prepared.cut));
+        if (prepared === null) toastManager.add(commentsUncheckedToast());
+        else if (prepared.cut > 0) toastManager.add(cutTagsToast(prepared.cut));
         return prepared;
       }),
   };
