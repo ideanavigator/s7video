@@ -484,32 +484,47 @@ export function claudeLaunchArgDirectories(launchArgs?: string): ReadonlyArray<s
   return directories;
 }
 
-function parseSkillDisplayName(contents: string): string | undefined {
+function parseSkillInterface(contents: string): {
+  readonly displayName?: string;
+  readonly shortDescription?: string;
+} {
   let parsed: unknown;
   try {
     parsed = parseYamlDocument(contents);
   } catch {
-    return undefined;
+    return {};
   }
   const interfaceRecord =
     typeof parsed === "object" && parsed !== null
       ? (parsed as Record<string, unknown>).interface
       : undefined;
-  const value =
-    typeof interfaceRecord === "object" && interfaceRecord !== null
-      ? (interfaceRecord as Record<string, unknown>).display_name
-      : undefined;
-  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+  const text = (key: string) => {
+    const value =
+      typeof interfaceRecord === "object" && interfaceRecord !== null
+        ? (interfaceRecord as Record<string, unknown>)[key]
+        : undefined;
+    return typeof value === "string" && value.trim() ? value.trim() : undefined;
+  };
+  const displayName = text("display_name");
+  const shortDescription = text("short_description");
+  return {
+    ...(displayName === undefined ? {} : { displayName }),
+    ...(shortDescription === undefined ? {} : { shortDescription }),
+  };
 }
 
-/** The friendly name Codex also reads, from `agents/openai.yaml` (`interface.display_name`). */
-const readSkillDisplayName = Effect.fn("readSkillDisplayName")(function* (skillDir: string) {
+/**
+ * The friendly name and the menu line Codex also reads, from `agents/openai.yaml`
+ * (`interface.display_name`, `interface.short_description`). The menu line is for the person
+ * picking the skill; the model still gets the SKILL.md description (S7V-085).
+ */
+const readSkillInterface = Effect.fn("readSkillInterface")(function* (skillDir: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const contents = yield* fileSystem
     .readFileString(path.join(skillDir, "agents", "openai.yaml"))
     .pipe(Effect.orElseSucceed(() => undefined));
-  return contents === undefined ? undefined : parseSkillDisplayName(contents);
+  return contents === undefined ? {} : parseSkillInterface(contents);
 });
 
 /** Skill roots of plugin folders the app passes with `--plugin-dir` (s7video built-in skills). */
@@ -614,8 +629,8 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
         continue;
       }
 
-      const displayName =
-        root.scope === "system" ? yield* readSkillDisplayName(path.dirname(skillPath)) : undefined;
+      const { displayName, shortDescription } =
+        root.scope === "system" ? yield* readSkillInterface(path.dirname(skillPath)) : {};
       const override = root.prefix ? undefined : skillOverrides.get(name);
       const userInvocationOnly =
         (frontmatter.kind === "parsed" && frontmatter.userInvocationOnly === true) ||
@@ -629,6 +644,7 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
           ? { description: frontmatter.description }
           : {}),
         ...(displayName ? { displayName } : {}),
+        ...(shortDescription ? { shortDescription } : {}),
         ...(userInvocationOnly ? { userInvocationOnly: true } : {}),
         ...(frontmatter.kind === "parsed" && frontmatter.userInvocable === false
           ? { userInvocable: false }

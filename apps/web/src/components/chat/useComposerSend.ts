@@ -44,6 +44,7 @@ import {
 import { createModelSelection } from "@t3tools/shared/model";
 import { type SetStateAction, useLayoutEffect, useRef } from "react";
 import { useCommentChipSend } from "../../editor/commentChipSend";
+import { isCommentSkillWithoutComments, noCommentsToast } from "../../editor/commentSkills";
 import { flushSync } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -636,6 +637,12 @@ export function useComposerSend(input: ComposerSendInput) {
       // longer what was sent.
       if (prepared === null || promptRef.current !== promptAtSend) return;
       commentSend = prepared;
+    }
+    // s7video (S7V-085): a comment skill with no comment left in the message is held, so the
+    // creator does not pay a turn to hear there was nothing to work on.
+    if (isCommentSkillWithoutComments(commentSend.prompt, commentSend.records)) {
+      toastManager.add(noCommentsToast());
+      return;
     }
     const composerImages = [...draftImages, ...commentSend.images];
     const promptForSend = commentSend.prompt;

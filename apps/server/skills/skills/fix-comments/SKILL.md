@@ -37,7 +37,8 @@ message. If the message has none, say so and stop: never look for other comments
      not guess. Leave it open and ask about it in your reply.
 4. Make all the changes in this one reply, so they become one version. Do not export.
 5. After a comment's change went through, call `video_comment_resolve` with its id and a `note`
-   that says what you changed in plain words, one short line ("Trimmed the start by 1.2 s").
+   that says what you changed in plain words: one short line, 60 characters at most ("Trimmed
+   the start by 1.2 s"). The user reads it in a narrow row.
    Resolve only a comment you really fixed. Never resolve one you could not do, one whose tool
    call failed, or one you only have a question about: it stays open.
 6. Reply with one short line per comment, by its time: what you changed, or why it is still open

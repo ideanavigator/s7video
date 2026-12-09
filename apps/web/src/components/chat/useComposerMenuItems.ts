@@ -42,6 +42,7 @@ import {
   matchesPullRequestQuery,
   rankPullRequestMatches,
 } from "../pullRequest/pullRequestList.logic";
+import { commentSkillUnavailableText } from "../../editor/commentSkills";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
 import {
   searchSlashCommandItems,
@@ -73,6 +74,7 @@ export function useComposerMenuItems({
   showSkillsInSlashMenu,
   workspaceSkillsScanning,
   questionAttachmentTarget,
+  videoProject,
 }: {
   readonly composerTrigger: ComposerTrigger | null;
   readonly environmentId: EnvironmentId;
@@ -92,6 +94,8 @@ export function useComposerMenuItems({
   readonly showSkillsInSlashMenu: boolean;
   readonly workspaceSkillsScanning: boolean;
   readonly questionAttachmentTarget: DraftId | null;
+  /** s7video: the thread's project is a video project (S7V-085). */
+  readonly videoProject: boolean;
 }) {
   // Thread mentions rank by recency as of when the composer mounted.
   const [now] = useState(() => Date.now());
@@ -403,9 +407,13 @@ export function useComposerMenuItems({
         ? `No pull request matches ${composerTrigger.query}.`
         : "No pull requests found in this repository.";
     }
-    return composerTriggerKind === "path"
-      ? "No matching files or folders."
-      : "No matching command.";
+    if (composerTriggerKind === "path") return "No matching files or folders.";
+    // s7video (S7V-085): a comment skill this assistant does not get says where it works.
+    const unavailable =
+      videoProject && composerTrigger?.kind === "slash-command"
+        ? commentSkillUnavailableText(composerTrigger.query)
+        : null;
+    return unavailable ?? "No matching command.";
   })();
 
   return { items, isLoading, emptyState };

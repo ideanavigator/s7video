@@ -45,6 +45,7 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
 } from "@t3tools/contracts";
 import type { EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as Schema from "effect/Schema";
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
@@ -244,6 +245,7 @@ import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { isVideoAttachment, type SessionPhase, type Thread, type ThreadShell } from "../../types";
 import { type ComposerPromptHistoryPosition } from "./composerPromptHistory";
 import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
+import { useIsVideoProject } from "../../editor/editStore";
 import type {
   LatestProposedPlanState,
   PendingApproval,
@@ -1153,6 +1155,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerPreviewAnnotations.length === 0 &&
     composerReviewComments.length === 0;
   const linkedEnvironments = useLinkedEnvironments(environmentId);
+  // s7video (S7V-085): the / menu explains a comment skill the assistant does not get.
+  const videoProject = useIsVideoProject(
+    activeProjectId === null ? null : scopeProjectRef(environmentId, activeProjectId),
+  );
   const {
     items: composerMenuItems,
     isLoading: isComposerMenuLoading,
@@ -1176,6 +1182,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
     workspaceSkillsScanning,
     questionAttachmentTarget,
+    videoProject,
   });
 
   const composerMenuOpen = Boolean(composerTrigger);
