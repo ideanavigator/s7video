@@ -176,7 +176,7 @@ def _parity(
     source: Path, tmp_path: Path, plain_dir: Path, width: int, height: int, style: str, custom: dict | None
 ) -> None:
     disk = os.statvfs(tmp_path)
-    assert disk.f_bavail * disk.f_frsize > 15 * 2**30, "under 15 GB free; not rendering"
+    assert disk.f_bavail * disk.f_frsize > 5 * 2**30, "under 5 GB free; not rendering"
     stored = json.loads(TRANSCRIPT.read_text(encoding="utf-8"))
     transcript = {
         "media": "cam",

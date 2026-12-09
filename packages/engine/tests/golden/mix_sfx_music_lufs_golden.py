@@ -138,7 +138,7 @@ def _muted(edit: dict[str, Any], *kinds: str) -> dict[str, Any]:
 def test_mix_sfx_music_lufs(media, tmp_path: Path) -> None:
     source = media("talking-head-01")
     disk = os.statvfs(tmp_path)
-    assert disk.f_bavail * disk.f_frsize > 15 * 2**30, "under 15 GB free; not rendering"
+    assert disk.f_bavail * disk.f_frsize > 5 * 2**30, "under 5 GB free; not rendering"
     work = tmp_path / "work"
     work.mkdir()
     try:

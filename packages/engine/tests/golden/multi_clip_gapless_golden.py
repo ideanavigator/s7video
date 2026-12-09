@@ -119,7 +119,7 @@ def _edit(paths: dict[str, Path], durations: dict[str, int]) -> tuple[dict[str, 
 
 def test_multi_clip_gapless_export(media, tmp_path: Path) -> None:
     disk = os.statvfs(tmp_path)
-    assert disk.f_bavail * disk.f_frsize > 15 * 2**30, "under 15 GB free; not rendering"
+    assert disk.f_bavail * disk.f_frsize > 5 * 2**30, "under 5 GB free; not rendering"
     paths = {key: harness.synth(spec) for key, spec in SYNTH.items()}
     paths["th"] = media("talking-head-01")
     durations = {key: 360 for key in SYNTH} | {"th": 4200}

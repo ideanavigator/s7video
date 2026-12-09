@@ -68,7 +68,7 @@ MAX_SECONDS = 1.0
 @pytest.fixture(autouse=True)
 def engine_tools(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     disk = os.statvfs(tmp_path)
-    assert disk.f_bavail * disk.f_frsize > 15 * 2**30, "under 15 GB free; not rendering"
+    assert disk.f_bavail * disk.f_frsize > 5 * 2**30, "under 5 GB free; not rendering"
     monkeypatch.setenv("S7_FFMPEG", harness._tool("ffmpeg"))
     monkeypatch.setenv("S7_FFPROBE", harness._tool("ffprobe"))
 

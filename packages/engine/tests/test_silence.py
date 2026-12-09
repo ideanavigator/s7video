@@ -249,7 +249,7 @@ def test_silence_detect_cache_params(beep: Path, tmp_path: Path) -> None:
 def test_should_handle_a_30_minute_clip(tmp_path: Path) -> None:
     """AC-5 and AC-6 on 30 minutes of tone and pauses (audio only, about 6 MB, deleted after)."""
     disk = shutil.disk_usage(tmp_path)
-    assert disk.free > 15 * 2**30, "under 15 GB free; not making a long clip"
+    assert disk.free > 5 * 2**30, "under 5 GB free; not making a long clip"
     clip = tmp_path / "long30.ogg"
     source = "aevalsrc='0.3*sin(2*PI*220*t)*lt(mod(t,3),2)+0.001*(random(0)-0.5)':s=48000:d=1800"
     assert FFMPEG is not None

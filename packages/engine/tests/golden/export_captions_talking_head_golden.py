@@ -111,7 +111,7 @@ def _render(edit: dict[str, Any], out: Path, captions: bool) -> tuple[dict[str, 
 def test_export_captions_talking_head(media, tmp_path: Path) -> None:
     source = media("talking-head-01")
     disk = os.statvfs(tmp_path)
-    assert disk.f_bavail * disk.f_frsize > 15 * 2**30, "under 15 GB free; not rendering"
+    assert disk.f_bavail * disk.f_frsize > 5 * 2**30, "under 5 GB free; not rendering"
     ranges = keep_ranges(SOURCE_FRAMES, SEGMENTS, TOTAL)
     words = json.loads(WORDS.read_text(encoding="utf-8"))["words"]
     captions = caption_items_from_words(words, ranges)

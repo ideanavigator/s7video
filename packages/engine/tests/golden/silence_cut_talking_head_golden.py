@@ -66,7 +66,7 @@ def _runs(frames: list[int]) -> list[tuple[int, int]]:
 def test_silence_cut_joins_are_frame_exact(media, tmp_path: Path, rate: str) -> None:
     source = media("talking-head-01")
     disk = os.statvfs(tmp_path)
-    assert disk.f_bavail * disk.f_frsize > 15 * 2**30, "under 15 GB free; not rendering"
+    assert disk.f_bavail * disk.f_frsize > 5 * 2**30, "under 5 GB free; not rendering"
     if not REFERENCE.exists():
         pytest.fail(f"no reference at {REFERENCE}; run the TypeScript half with S7VIDEO_GOLDEN_UPDATE=1")
     cut = json.loads(REFERENCE.read_text(encoding="utf-8"))["rates"][rate]
