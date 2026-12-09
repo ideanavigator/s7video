@@ -100,11 +100,12 @@ two scripts check a built app; copy it out of the DMG first, as a user would get
   the WebSocket RPC. It passes when the engine log names the bundled Python and FFmpeg (S7V-016), no
   file inside the app changed and no `~/.cache/huggingface` appeared; it stops the app by its own
   PID. `--ffmpeg-dir DIR` passes another ffmpeg and ffprobe instead of the bundled ones.
+  `--models-from DIR` clones an `HF_HOME` holding the speech model into the temp data folder, and
+  the default profile must then be ready. `--keep` keeps the scratch folder.
 - `packages/engine/ffmpeg/check.sh <app>/Contents/Resources/ffmpeg [--render]` checks the FFmpeg
   helper as it ships: links, signatures, no build-Mac paths, licence texts and the LGPL sources in
   `sources/`; `--render` also encodes a captioned test clip. The DMG build runs it on every Apple
-  Silicon app. `--models-from DIR` clones an `HF_HOME` holding the speech model into the temp
-  data folder, and the default profile must then be ready. `--keep` keeps the scratch folder.
+  Silicon app.
 
 ## Providers and cost
 
