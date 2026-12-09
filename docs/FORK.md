@@ -828,3 +828,28 @@ user's `~/.codex`. These upstream files differ:
   `ServerConfig` joins the Codex usage reader's requirements.
 - `apps/server/src/project/AgentSessionScanner.ts`: the import scan skips managed Codex accounts;
   their sessions are this app's own threads. A "Use existing CLI" account still offers `~/.codex`.
+
+## Packaging groundwork: upstream tests and shared files (S7V-110)
+
+The Sprint 06 cards (S7V-111 to S7V-114, S7V-016) also added cases to these upstream test files,
+so an upstream merge may conflict there:
+
+- `scripts/lib/cli-external-packages.test.ts` (S7V-111): `undici` stays a staged runtime external.
+- `scripts/build-desktop-artifact.test.ts` (S7V-111, S7V-112, S7V-016): the Rust pin, the engine
+  runtime and FFmpeg extra resources, the macOS minimum, and the refusal of Intel and universal
+  Mac builds.
+- `apps/desktop/src/backend/DesktopBackendConfiguration.test.ts` (S7V-112, S7V-016): the
+  `S7VIDEO_PACKAGED`, `S7VIDEO_PYTHON`, `S7VIDEO_ENGINE_DIR`, `S7VIDEO_FFMPEG` and
+  `S7VIDEO_FFPROBE` variables when packaged, and none of them in dev.
+- `apps/server/src/provider/CodexInstallation.test.ts`, `apps/server/src/project/AgentSessionScanner.test.ts`
+  and `apps/server/src/usage/UsageService.test.ts` (S7V-113): the probe `CODEX_HOME`, and managed
+  Codex accounts read from the data folder.
+- `apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts`,
+  `apps/server/src/textGeneration/ClaudeTextGeneration.test.ts` and its fake CLI
+  `apps/server/src/textGeneration/testing/ClaudeTextGeneration.fixture.mjs` (S7V-114): the
+  `DEVELOPER_DIR` a process gets when it starts.
+
+Shared upstream files with additive edits: the root `package.json` (the `build:engine-runtime`,
+`build:ffmpeg-helper` and `smoke:packaged-engine` scripts), `third-party-licenses.config.json` (the
+Python runtime and FFmpeg helper notices) and `CONTRIBUTING.md` (the bzip2 and SQLite blessing row
+of the licence table).
