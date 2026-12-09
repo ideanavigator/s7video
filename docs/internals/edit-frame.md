@@ -86,9 +86,10 @@ lossless comparison tells frames apart.
 long side, and prunes to the newest 200.
 
 - **The key is what the pixels depend on** (`frameKeyParts`): canvas, frame rate, the source
-  frame under the frame with its clip and zoom, whether that clip's sound is heard anywhere on
-  the track (the export reads the sound then, which on MPEG-TS and MPEG-PS can move the frame it
-  draws), and the caption tracks. A cut or trim elsewhere
+  frame under the frame with its clip and zoom, whether the sound of that clip's input is heard
+  (the export reads the sound when an item of the same input is unmuted, which on MPEG-TS and
+  MPEG-PS can move the frame it draws; a clip used out of source order has one input per in-order
+  run, as `assign_inputs` opens it), and the caption tracks. A cut or trim elsewhere
   keeps the picture. With no caption items the transcripts caption the edit and are placed
   through every cut, so then the whole video track is in the key.
 - **Two refusals are in the key:** a frame past the end of the edit, and a second video track or

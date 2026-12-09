@@ -294,6 +294,43 @@ describe("EditFrameService (S7V-082)", () => {
     ),
   );
 
+  it.effect("redraws when an item of the same input is unmuted, in a clip used out of order", () =>
+    withFrames(({ projectId, edits, frames }) =>
+      Effect.gen(function* () {
+        // The export opens the clip again when an item goes back in the source: "a" is one input,
+        // "b" and "c" another. Only a heard item of the same input makes it read the sound.
+        yield* apply(edits, projectId, [
+          { _tag: "putMedia", media },
+          {
+            _tag: "addTrack",
+            track: {
+              kind: "video",
+              id: "V1",
+              items: [
+                { id: "a", media: "cam", start: 0, duration: 60, in: 300 },
+                { id: "b", media: "cam", start: 60, duration: 60, in: 0, muted: true },
+                { id: "c", media: "cam", start: 120, duration: 60, in: 100, muted: true },
+              ],
+            },
+          },
+        ]);
+        const drawn = (frame: number) =>
+          frames.render(projectId, frame).pipe(Effect.map((still) => noteOf(still.pngBase64)));
+        assert.strictEqual(yield* drawn(70), "render 1");
+        // "a" is another input, so muting it leaves the picture under "b" as it was.
+        yield* apply(edits, projectId, [
+          { _tag: "setItemProps", itemId: "a", props: { muted: true } },
+        ]);
+        assert.strictEqual(yield* drawn(70), "render 1");
+        // "c" shares "b"'s input: once it is heard the export reads that input's sound.
+        yield* apply(edits, projectId, [
+          { _tag: "setItemProps", itemId: "c", props: { muted: false } },
+        ]);
+        assert.strictEqual(yield* drawn(70), "render 2");
+      }),
+    ),
+  );
+
   it.effect("with no caption items, sends the transcripts and follows every cut", () =>
     withFrames(({ projectId, root, calls, frames, edits }) =>
       Effect.gen(function* () {

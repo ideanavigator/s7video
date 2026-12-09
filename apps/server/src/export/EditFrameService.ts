@@ -62,6 +62,38 @@ type FrameTranscripts = ReadonlyArray<{
   }>;
 }>;
 
+/** What decides which of a clip's inputs an item is drawn from, and whether it is heard. */
+interface PlacedClip {
+  readonly id: string;
+  readonly media: string;
+  readonly start: number;
+  readonly duration: number;
+  readonly in?: number;
+  readonly muted?: boolean;
+}
+
+/**
+ * Whether the export reads the sound of the input `item` is drawn from. As the engine's
+ * `assign_inputs` does, a clip is opened again when an item goes back in the source, so the items
+ * of one clip split into runs in source order, and only an unmuted item of the same run counts.
+ */
+const inputIsHeard = (items: ReadonlyArray<PlacedClip>, item: PlacedClip): boolean => {
+  let reach = 0;
+  let run: Array<PlacedClip> = [];
+  let found: ReadonlyArray<PlacedClip> | undefined;
+  for (const entry of items.toSorted((left, right) => left.start - right.start)) {
+    if (entry.media !== item.media) continue;
+    if (run.length > 0 && (entry.in ?? 0) < reach) {
+      if (found !== undefined) break;
+      run = [];
+    }
+    run.push(entry);
+    reach = (entry.in ?? 0) + entry.duration;
+    if (entry.id === item.id) found = run;
+  }
+  return (found ?? []).some((entry) => entry.muted !== true);
+};
+
 /**
  * Everything the frame's pixels depend on: the canvas, the source frame under it with its zoom,
  * and the captions. A cut, trim or move elsewhere leaves it as it was. Transcript captions (an
@@ -97,11 +129,10 @@ const frameKeyParts = (
             zoom: item.zoom ?? null,
             rampFrame: item.zoom === undefined ? 0 : Math.min(into, item.zoom.rampFrames),
             media: media ?? null,
-            // The export reads a clip's sound when one of its items is heard, and on MPEG-TS and
-            // MPEG-PS that moves which source frame it draws, so a mute or unmute redraws.
-            heard:
-              videoTracks[0]?.muted !== true &&
-              items.some((entry) => entry.media === item.media && entry.muted !== true),
+            // The export reads a clip's sound when one item of the same input is heard, and on
+            // MPEG-TS and MPEG-PS that moves which source frame it draws, so a mute or unmute
+            // redraws.
+            heard: videoTracks[0]?.muted !== true && inputIsHeard(items, item),
           },
     // What the export refuses to draw is refused here too, never served from an older picture.
     otherTracks: [
