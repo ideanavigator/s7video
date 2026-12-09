@@ -31,9 +31,13 @@ import {
   createBuildConfig,
   renderLinuxMetainfo,
   MAC_ENTITLEMENTS,
+  assertMacEngineRuntimeArch,
+  EngineRuntimeArchError,
+  resourceMonitorRustFlags,
   UnsupportedDesktopBuildArchitectureError,
   packWindowsServerAsar,
   preflightWindowsDesktopBuild,
+  RESOURCE_MONITOR_RUST_TOOLCHAIN,
   resolveMergedStageDependencies,
   resolveBuildOptions,
   stageWslRuntimeArchive,
@@ -515,6 +519,80 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  it("maps the build Mac's home out of the resource monitor's embedded paths (S7V-112)", () => {
+    assert.equal(
+      resourceMonitorRustFlags({}, "/Users/some one"),
+      "--remap-path-prefix=/Users/some one=~",
+    );
+    assert.equal(
+      resourceMonitorRustFlags({ RUSTFLAGS: "-C  target-cpu=native" }, "/Users/a"),
+      ["-C", "target-cpu=native", "--remap-path-prefix=/Users/a=~"].join("\u001f"),
+    );
+    // Cargo prefers the encoded form, so it is extended as is.
+    assert.equal(
+      resourceMonitorRustFlags(
+        { CARGO_ENCODED_RUSTFLAGS: ["-C", "debuginfo=0"].join("\u001f"), RUSTFLAGS: "-x" },
+        "/Users/a",
+      ),
+      ["-C", "debuginfo=0", "--remap-path-prefix=/Users/a=~"].join("\u001f"),
+    );
+  });
+
+  it.effect("refuses an Intel or universal Mac build before building anything (S7V-112)", () =>
+    Effect.gen(function* () {
+      for (const arch of ["x64", "universal"] as const) {
+        const error = yield* assertMacEngineRuntimeArch("mac", arch).pipe(Effect.flip);
+        assert.instanceOf(error, EngineRuntimeArchError);
+        assert.include(error.message, "Apple Silicon only");
+      }
+      yield* assertMacEngineRuntimeArch("mac", "arm64");
+      yield* assertMacEngineRuntimeArch("linux", "x64");
+      yield* assertMacEngineRuntimeArch("win", "x64");
+    }),
+  );
+
+  it.effect("ships the engine runtime on Mac only, for macOS 14 or later (S7V-112)", () =>
+    Effect.gen(function* () {
+      const mac = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "0.0.33",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      assert.deepInclude(mac.extraResources as ReadonlyArray<unknown>, {
+        from: "engine-runtime/python",
+        to: "python",
+      });
+      assert.deepInclude(mac.extraResources as ReadonlyArray<unknown>, {
+        from: "engine-runtime/engine",
+        to: "engine",
+      });
+      // The LGPL FFmpeg helper and its sources, beside app.asar, not inside it (S7V-016).
+      assert.deepInclude(mac.extraResources as ReadonlyArray<unknown>, {
+        from: "engine-runtime/ffmpeg",
+        to: "ffmpeg",
+      });
+      assert.equal((mac.mac as { minimumSystemVersion: string }).minimumSystemVersion, "14.0");
+      assert.include(mac.files as ReadonlyArray<string>, "!engine-runtime/**/*");
+      const linux = yield* createBuildConfig(
+        "linux",
+        "AppImage",
+        "0.0.33",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      assert.notDeepInclude(linux.extraResources as ReadonlyArray<unknown>, {
+        from: "engine-runtime/python",
+        to: "python",
+      });
+    }),
+  );
+
   it("renders Linux metadata from the brand config", () => {
     const metainfo = renderLinuxMetainfo();
     assert.include(metainfo, "<id>app.s7video.desktop</id>");
@@ -708,10 +786,17 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-windows-preflight-" });
         const pythonPath = path.join(tempDir, "python.exe");
         yield* fs.writeFileString(pythonPath, "python");
+        const rustcWorkingDirectories: Array<string | undefined> = [];
         const spawner = Layer.succeed(
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make((command) => {
-            const childProcess = command as unknown as { readonly command: string };
+            const childProcess = command as unknown as {
+              readonly command: string;
+              readonly options: { readonly cwd?: string };
+            };
+            if (childProcess.command === "rustc") {
+              rustcWorkingDirectories.push(childProcess.options.cwd);
+            }
             const fails =
               childProcess.command === "rustc" ||
               childProcess.command === "powershell.exe" ||
@@ -738,8 +823,27 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.deepStrictEqual(error.missing, ["rust", "python", "msvc"]);
         assert.equal(error.rustTarget, "x86_64-pc-windows-msvc");
         assert.include(error.message, "Visual Studio Build Tools components");
+        // The target check and its hint use the resource monitor's pinned toolchain.
+        assert.deepStrictEqual(rustcWorkingDirectories, [
+          path.resolve(import.meta.dirname, "../native/resource-monitor"),
+        ]);
+        assert.include(
+          error.message,
+          `rustup target add --toolchain ${RESOURCE_MONITOR_RUST_TOOLCHAIN} x86_64-pc-windows-msvc`,
+        );
       }),
     ),
+  );
+
+  it.effect("pins the resource monitor to the toolchain the preflight names", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const toolchainFile = yield* fs.readFileString(
+        path.resolve(import.meta.dirname, "../native/resource-monitor/rust-toolchain.toml"),
+      );
+      assert.include(toolchainFile, `channel = "${RESOURCE_MONITOR_RUST_TOOLCHAIN}"`);
+    }),
   );
 
   it.effect("does not require MSVC when reusing a prebuilt Windows resource monitor", () =>

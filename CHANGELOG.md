@@ -99,6 +99,13 @@ from; the per-ticket entries and how this file is compiled are in
 - The assistant notices captions already in your video and asks first, shows the caption looks in
   the chat, and changes colour, size and position when you describe them. The caption buttons
   above the player are gone. (S7V-099)
+- Sign in with your ChatGPT account inside s7video, and the assistant edits with Codex. The app
+  downloads Codex 0.170.0 into its own data folder and keeps Codex's files there too, never in
+  `~/.codex`. (S7V-113)
+- The Mac app carries its own video engine, so transcription, silence cuts and captions work with
+  nothing else installed. It needs macOS 14 or later. (S7V-112)
+- Shared builds of s7video bring their own video engine for exports and burned-in captions, built
+  from published sources, so nothing else needs installing. (S7V-016)
 
 ### Changed
 
@@ -134,6 +141,10 @@ from; the per-ticket entries and how this file is compiled are in
   T3 Code is still credited in About. (S7V-100)
 - For developers: `docs/FORK.md` now names every upstream T3 Code file the Sprint 05 cards
   changed, including four it had missed: the video eval cases' README and three tests. (S7V-088)
+- The Mac installer builds again, and the app it holds brings its own video engine, Python and
+  FFmpeg, signs in to ChatGPT for Codex, and no longer opens Apple's "install developer tools"
+  window. The installer is not signed yet; the signed one comes with the first shared build.
+  (S7V-110)
 
 ### Removed
 
@@ -214,6 +225,10 @@ from; the per-ticket entries and how this file is compiled are in
   with its own captions to a captioned edit, the assistant says it left that clip alone. The
   "files for editors are ready" row is still there after a reload, with Show in Finder in the
   desktop app, and elsewhere names the folder the files are in and copies its location. (S7V-109)
+- Building the Mac installer works again: a package the server needs was left out when unused
+  providers were removed. (S7V-111)
+- On a Mac without Apple's coding tools, chatting no longer opens a window asking to install
+  them. (S7V-114)
 
 ### Security
 

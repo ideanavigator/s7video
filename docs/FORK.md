@@ -19,18 +19,18 @@ be read in that single diff.
 
 ## Removed in S7V-002
 
-| Removed                                                                                                                                                                                                 | Why                                                                                                                                   |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/mobile`, `apps/marketing`                                                                                                                                                                         | s7video is a Mac desktop app; no phone client or marketing site.                                                                      |
-| `packages/provider-{cursor,fx,grok,muse,opencode,pi}`                                                                                                                                                   | Not needed; Cursor and Muse also pulled proprietary or extra SDKs (`@cursor/sdk`, `@muse-code/sdk`). Re-add per provider if wanted.   |
-| `packages/source-control-{github,gitlab,bitbucket,azure-devops,forgejo,gitcafe}`                                                                                                                        | No code-hosting integrations. Local git (checkpoints, diffs, worktrees) does not depend on them.                                      |
-| `packages/secret-provider-onepassword`                                                                                                                                                                  | No external secret stores; the 1Password settings dialog went with it.                                                                |
-| `.repos/` (vendored alchemy-effect and effect-smol, ~21,800 files, 205 MB) and `sync:repos`                                                                                                             | Read-only reference copies, never imported.                                                                                           |
-| `@cursor/sdk`, `@muse-code/sdk`, `@opencode-ai/sdk` in `apps/server`; Cursor binary staging in `scripts/build-desktop-artifact.ts`, `scripts/lib/cli-external-packages.ts`, `publicHoistPattern`        | Only used by the removed providers.                                                                                                   |
-| Mobile scripts (`mobile-*`, `export-android-icons`, `screenshots:mobile`, `lint:mobile`, ...), mobile CI workflows, `mirror-play-apk.cjs`, the `test-t3-mobile` agent skill, the About → Mobile app row | Only served the mobile app.                                                                                                           |
-| Mobile-only `pnpm-workspace.yaml` entries (catalog, overrides, patches, `allowBuilds`, release-age exclusions) and their `patches/*.patch` files                                                        | No longer in the dependency graph.                                                                                                    |
-| Provider replay fixtures, testkits and tests for the removed providers                                                                                                                                  | Exercised removed code only. Some generic ACP adapter and usage tests that were written with Grok, Pi or Muse helpers went with them. |
-| Tests that exercised GitHub, GitLab, Bitbucket, Azure DevOps, Forgejo or GitCafe behaviour (URL parsing, PR linking and sync, host secrets, forks, stacks) in server, client-runtime, web and evals     | With no host registered they fail or wait forever (`PullRequestSyncReactor.test.ts` hung). Generic cases in the same files stay.      |
+| Removed                                                                                                                                                                                                 | Why                                                                                                                                                                                                           |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/mobile`, `apps/marketing`                                                                                                                                                                         | s7video is a Mac desktop app; no phone client or marketing site.                                                                                                                                              |
+| `packages/provider-{cursor,fx,grok,muse,opencode,pi}`                                                                                                                                                   | Not needed; Cursor and Muse also pulled proprietary or extra SDKs (`@cursor/sdk`, `@muse-code/sdk`). Re-add per provider if wanted.                                                                           |
+| `packages/source-control-{github,gitlab,bitbucket,azure-devops,forgejo,gitcafe}`                                                                                                                        | No code-hosting integrations. Local git (checkpoints, diffs, worktrees) does not depend on them.                                                                                                              |
+| `packages/secret-provider-onepassword`                                                                                                                                                                  | No external secret stores; the 1Password settings dialog went with it.                                                                                                                                        |
+| `.repos/` (vendored alchemy-effect and effect-smol, ~21,800 files, 205 MB) and `sync:repos`                                                                                                             | Read-only reference copies, never imported.                                                                                                                                                                   |
+| `@cursor/sdk`, `@muse-code/sdk`, `@opencode-ai/sdk` in `apps/server`; Cursor binary staging in `scripts/build-desktop-artifact.ts`, `scripts/lib/cli-external-packages.ts`, `publicHoistPattern`        | Only used by the removed providers, except `undici` in the Cursor list in `cli-external-packages.ts`: the server needs it, and S7V-111 keeps it staged ([details](#packaged-builds-after-the-strip-s7v-111)). |
+| Mobile scripts (`mobile-*`, `export-android-icons`, `screenshots:mobile`, `lint:mobile`, ...), mobile CI workflows, `mirror-play-apk.cjs`, the `test-t3-mobile` agent skill, the About → Mobile app row | Only served the mobile app.                                                                                                                                                                                   |
+| Mobile-only `pnpm-workspace.yaml` entries (catalog, overrides, patches, `allowBuilds`, release-age exclusions) and their `patches/*.patch` files                                                        | No longer in the dependency graph.                                                                                                                                                                            |
+| Provider replay fixtures, testkits and tests for the removed providers                                                                                                                                  | Exercised removed code only. Some generic ACP adapter and usage tests that were written with Grok, Pi or Muse helpers went with them.                                                                         |
+| Tests that exercised GitHub, GitLab, Bitbucket, Azure DevOps, Forgejo or GitCafe behaviour (URL parsing, PR linking and sync, host secrets, forks, stacks) in server, client-runtime, web and evals     | With no host registered they fail or wait forever (`PullRequestSyncReactor.test.ts` hung). Generic cases in the same files stay.                                                                              |
 
 Wiring that changed rather than disappeared:
 
@@ -304,14 +304,35 @@ starting either opens the "install command line developer tools" dialog. s7video
   server sends a new config snapshot, so the git UI appears without a restart.
 - **iOS Simulators.** `/usr/bin/xcrun` is a stub as well, so the iOS platform counts as available
   only when the probe finds a real developer folder (`LocalDeviceHost.platformReason`).
-- **Not covered.** The agent CLIs run git themselves: Claude Code runs `git ls-files` in the project
-  folder when it starts. On a clean Mac that is Apple's stub. A follow-up ticket handles it.
+- **The agents' own git (S7V-114).** The agent CLIs run git themselves: Claude Code runs
+  `git ls-files` in the project folder when it starts, and an agent's shell can run `git` or
+  `python3`, which are stubs too. While `SystemGit` finds no git, `AgentDeveloperDir`
+  (`apps/server/src/vcs/AgentDeveloperDir.ts`) sets the server's `DEVELOPER_DIR` to the empty
+  folder `<data folder>/empty-developer-dir`, so every stub a child starts fails at once with
+  "xcrun: error" and no dialog. It is set in the server's own environment because the providers,
+  the terminal and the ACP runtime each build theirs from it; it runs before the provider layers.
+  Provider instances keep a copy of that environment until their settings change (always with an
+  instance's own variables or a managed policy), so these spawns take `DEVELOPER_DIR` from
+  `AgentDeveloperDir.forSpawn` each time they start a process: the Claude session
+  (`ClaudeAdapterV2.ts`), `makeClaudeEnvironment` (Claude's status and capability probes, and the
+  terminal's Claude environment), Claude and Codex text generation, the Codex app-server
+  (`CodexAdapterV2.ts`) and Antigravity sessions (`AntigravityDriver.ts`). When the tools appear,
+  the next process started gets the user's own value; one already running keeps its environment
+  until its session restarts. A value set in an instance's own environment settings is left
+  alone. ACP registry agents with their own variables or under a managed policy, and the other
+  providers' short status probes, keep their copy until s7video restarts: the ACP registry
+  adapter lives in a package that cannot reach the server's service. With the tools installed
+  nothing changes, so the assistant's shell keeps git.
+  Codex 0.170 looks for git only in fixed folders (Homebrew, the developer folders) and starts
+  none without them.
 - **Upstream files touched:** `shell.ts`, `processRunner.ts`, `GitVcsDriver.ts`,
   `GitVcsDriverCore.ts`, `VcsDriverRegistry.ts`, `VcsStatusBroadcaster.ts`,
   `serverRuntimeStartup.ts`, `SourceControlDiscovery.ts`, `WorkspaceEntries.ts`,
   `ProjectCloneTracker.ts`, `ws.ts`, `server.ts`, `contracts/src/server.ts`, the error mapping in
   `AcpSessionRuntime.ts`, `externalLauncher.ts`, `CodexAdapterV2.ts`, `CodexProvider.ts` and the two
   text-generation files, and in the web `ChatView.tsx`, `DiffPanel.tsx` and `GitActionsControl.tsx`.
+  S7V-114 adds a line or two to `server.ts`, `ClaudeAdapterV2.ts`, `CodexAdapterV2.ts`,
+  `ClaudeHome.ts`, `ClaudeTextGeneration.ts`, `CodexTextGeneration.ts` and `AntigravityDriver.ts`.
 
 ## HEIC decoding (S7V-014)
 
@@ -331,8 +352,62 @@ stdio (ADR-004). It is new code, so upstream merges do not touch it; the upstrea
 small additions to `config.ts` (`engineLogsDir`, `engineModelsDir`), `server.ts` (the layer),
 `ws.ts`, the RPC contracts and their scope and metric maps (`engine.jobs.subscribe`,
 `engine.jobs.cancel`). Development uses the developer's `uv` and FFmpeg (Homebrew's FFmpeg is GPL
-and is never bundled); shipping a Python runtime and an LGPL FFmpeg is release work (S7V-016).
-`pnpm licenses:check` also scans `packages/engine/uv.lock`.
+and is never bundled). The Mac app ships its own Python and engine (S7V-112, below) and an LGPL
+FFmpeg (S7V-016). `pnpm licenses:check` also scans `packages/engine/uv.lock`.
+
+## Bundled engine runtime (S7V-112)
+
+The Mac app carries `Contents/Resources/python` (python-build-standalone CPython 3.12 with the
+engine's locked runtime wheels) and `Contents/Resources/engine` (the engine source, schema, fonts
+and locks). `scripts/build-engine-runtime.ts` builds both from `packages/engine/runtime/runtime.lock.json`
+and `packages/engine/uv.lock`; a `.pth` file in the runtime's `site-packages` puts `engine/src` on
+the path. A packaged server runs `python3.12 -I -B -m s7engine` with no uv and searches no install
+folder for Python, uv or FFmpeg (`apps/server/src/engine/enginePaths.ts`); dev keeps `uv run`.
+
+- Wheels are picked for the lock's `macosMinimum` (14.0), not the build Mac's macOS: uv on macOS 26
+  otherwise takes MLX's `macosx_26_0` wheel, which needs macOS 26.2. The build fails if any Mach-O in
+  the runtime, or later in the whole `.app`, needs a newer macOS, or links anything outside the app,
+  `/usr/lib` and `/System`. `mac.minimumSystemVersion` comes from the same lock, so an older Mac gets
+  macOS's own "needs a newer version of macOS" message.
+- `.pyc` files are compiled at build time as `unchecked-hash`, so the read-only bundle never
+  recompiles and `-B` stops any write into it.
+- Upstream files with small edits: `scripts/build-desktop-artifact.ts` (the `engine-runtime`
+  staging, `MAC_EXTRA_RESOURCES`, `mac.minimumSystemVersion`, the packaged-app check) and
+  `apps/desktop/src/backend/DesktopBackendConfiguration.ts` (`S7VIDEO_PACKAGED`, `S7VIDEO_PYTHON`
+  and `S7VIDEO_ENGINE_DIR` when packaged).
+
+## LGPL FFmpeg helper (S7V-016)
+
+Packaged Mac builds ship their own FFmpeg in `Contents/Resources/ffmpeg/`: `bin/ffmpeg`,
+`bin/ffprobe`, `lib/*.dylib`, `LICENSES/`, `SOURCES.md`, and `sources/` with the exact source
+tarballs, FFmpeg's signature, `SHA256SUMS` and the recipe, which runs from a copy of that folder.
+The LGPL is met by running FFmpeg as separate programs with dynamically linked libraries and
+shipping those exact sources inside the app (about 39 MB); there is no setting to choose another
+FFmpeg (PO, 2026-11-18).
+
+- `packages/engine/ffmpeg/build.sh` builds it from the pinned sources in `versions.lock`: FFmpeg
+  (LGPL-2.1-or-later, VideoToolbox, AudioToolbox), libass with CoreText fonts and no fontconfig,
+  FreeType, FriBidi, HarfBuzz, zimg, and dav1d (FFmpeg's own AV1 decoder needs hardware M1 and M2
+  Macs lack). It needs only Xcode tools and uv; meson, ninja, pkgconf and PGPy come from
+  `build-tools.txt`, pinned by sha256. FFmpeg's tarball must be signed by the primary key of the
+  release key kept in `keys/` (pinned by sha256). It installs under the fixed prefix
+  `/s7video-ffmpeg` through `DESTDIR`, so no folder of the build Mac is built in, and builds one
+  at a time per cache, under the same `mkdir` lock protocol as `scripts/lib/cache-lock.ts`.
+  `--sources-archive FILE.tar.gz` writes `sources/`, `SOURCES.md` and `LICENSES/` as one archive;
+  publishing it beside the DMG is S7V-011's.
+- `check.sh` checks a built or packaged helper: links, rpaths, minimum macOS, signatures, no
+  build-Mac paths in any file, licence texts, sources and features. The DMG build runs it on the
+  staged copy and on each packaged app's `Resources/ffmpeg`.
+- The upstream files changed: `scripts/build-desktop-artifact.ts` (`stageFfmpegHelper`, which runs
+  `scripts/build-ffmpeg-helper.ts` under the cache lock into `engine-runtime/ffmpeg`, the `ffmpeg`
+  extra resource beside S7V-112's, and the check in `checkMacBundledEngine`) and
+  `apps/desktop/src/backend/DesktopBackendConfiguration.ts` (`S7VIDEO_PACKAGED`, `S7VIDEO_FFMPEG`,
+  `S7VIDEO_FFPROBE`). With `S7VIDEO_PACKAGED=1` the server's `resolveEngineTools` takes FFmpeg and
+  ffprobe only from those variables, never from Homebrew or other install folders, and a missing
+  one tells the user to reinstall the app.
+- `pnpm licenses:check` checks `versions.lock` (LGPL only for dynamically linked helper libraries,
+  WTFPL only for zimg, build tools matching `build-tools.txt`) and, when this recipe's helper is
+  built, its `ffmpeg -buildconf`.
 
 ## Video agent tools (S7V-023)
 
@@ -637,6 +712,17 @@ main checkout keeps the shared `s7video-dev` profile, and packaged builds ignore
 - `app/DesktopUserData.ts`: `resolveUserDataPath` uses that folder for an unpackaged dev app, and
   the branded profile folder otherwise.
 
+## Packaged builds after the strip (S7V-111)
+
+S7V-002 removed upstream's Cursor runtime-dependency list from
+`scripts/lib/cli-external-packages.ts`. That list was the only rule that staged `undici` into the
+packaged server, which `apps/server/src/outboundHttp.ts` loads with `createRequire`, so the DMG
+build failed its self-containment check. `undici` is now in `CLI_RUNTIME_EXTERNAL_PREFIXES`.
+
+- `native/resource-monitor/rust-toolchain.toml` (new) pins Rust 1.95.0, which `sysinfo` 0.39 needs.
+- `scripts/build-desktop-artifact.ts`: `stageResourceMonitor` runs `cargo build` from the crate
+  folder instead of the repo root, so rustup applies that pin.
+
 ## Licensing (S7V-004)
 
 `LICENSE` is T3 Code's MIT licence with a second line, `Copyright (c) 2026 s7video contributors`.
@@ -714,3 +800,64 @@ dependencies (`@legendapp/list`, `morphicons`) on its own. That added 26 package
 lock did not have (Expo config and modules, `noxcturnal` and its platform binaries, `xcode`). All are
 MIT except `xcode` (Apache-2.0), so all are on the licence allowlist, and none is bundled at runtime.
 The list is in the planning repo at `evidence/S7V-002/lockfile-delta.tsv`.
+
+## Managed Codex for ChatGPT (S7V-113)
+
+"Continue with ChatGPT" keeps T3 Code's managed Codex: it downloads a pinned release into
+`<data folder>/tools/codex/<version>/` and signs in through the browser. Nothing it runs uses the
+user's `~/.codex`. These upstream files differ:
+
+- `apps/server/src/provider/CodexInstallation.ts`: the pin is Codex 0.170.0 on every platform, from
+  the release's own sizes and SHA-256 digests. s7video's video tools need 0.159 or later. The
+  install checks (`codex --version`, `codex app-server --help`, for the managed copy and a Codex on
+  `PATH`) run with `CODEX_HOME=<data folder>/tools/.codex-probe-home`, because Codex 0.170 writes
+  `CODEX_HOME/tmp/arg0-macos/` (by default `~/.codex`) even for `--version`.
+- `apps/server/src/provider/model-manifest.json`: 0.159 is the supported floor; 0.156 to 0.158 are
+  `graceful`. So the managed install no longer reuses a Codex 0.156 to 0.158 found on `PATH`, and an
+  older managed copy is replaced by the pin. An upstream pin bump must stay at 0.159 or later.
+- `apps/server/src/provider/CodexManagedHome.ts`: **this changes upstream behaviour.** When the
+  account's settings name no `CODEX_HOME` path, every managed account keeps Codex's state
+  (sessions, databases, logs, skills) in `<data folder>/userdata/providers/codex-home` (`dev/`
+  instead of `userdata/` in development), not the user's `~/.codex`. Extra accounts keep their
+  private shadow home beside it, and the shared folders it links to are created there too, so a
+  person's own Codex config doesn't change how s7video's assistant behaves. "Use existing CLI"
+  still uses `~/.codex` (or `CODEX_HOME`). Managed threads started before this change live in
+  `~/.codex` and can't be resumed.
+- `apps/server/src/provider/Drivers/codexUsage.ts` and `Drivers/CodexDriver.ts`: the Usage page
+  reads managed accounts' sessions from that same folder (`resolveManagedCodexHomeLayout`), so
+  `ServerConfig` joins the Codex usage reader's requirements.
+- `apps/server/src/project/AgentSessionScanner.ts`: the import scan skips managed Codex accounts;
+  their sessions are this app's own threads. A "Use existing CLI" account still offers `~/.codex`.
+
+## Packaging groundwork: upstream tests and shared files (S7V-110)
+
+The Sprint 06 cards (S7V-111 to S7V-114, S7V-016) also added cases to these upstream test files,
+so an upstream merge may conflict there:
+
+- `scripts/lib/cli-external-packages.test.ts` (S7V-111): `undici` stays a staged runtime external.
+- `scripts/build-desktop-artifact.test.ts` (S7V-111, S7V-112, S7V-016): the Rust pin, the engine
+  runtime and FFmpeg extra resources, the macOS minimum, and the refusal of Intel and universal
+  Mac builds.
+- `apps/desktop/src/backend/DesktopBackendConfiguration.test.ts` (S7V-112, S7V-016): the
+  `S7VIDEO_PACKAGED`, `S7VIDEO_PYTHON`, `S7VIDEO_ENGINE_DIR`, `S7VIDEO_FFMPEG` and
+  `S7VIDEO_FFPROBE` variables when packaged, and none of them in dev.
+- `apps/server/src/provider/CodexInstallation.test.ts`, `apps/server/src/project/AgentSessionScanner.test.ts`
+  and `apps/server/src/usage/UsageService.test.ts` (S7V-113): the probe `CODEX_HOME`, and managed
+  Codex accounts read from the data folder.
+- `apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts`,
+  `apps/server/src/textGeneration/ClaudeTextGeneration.test.ts` and its fake CLI
+  `apps/server/src/textGeneration/testing/ClaudeTextGeneration.fixture.mjs` (S7V-114): the
+  `DEVELOPER_DIR` a process gets when it starts.
+
+Shared upstream files with additive edits: the root `package.json` (the `build:engine-runtime`,
+`build:ffmpeg-helper` and `smoke:packaged-engine` scripts), `third-party-licenses.config.json` (the
+Python runtime and FFmpeg helper notices) and `CONTRIBUTING.md` (the bzip2 and SQLite blessing row
+of the licence table).
+
+Upstream docs pages the cards edited:
+
+- `docs/user/providers-codex.md` (S7V-113): the managed Codex and where it keeps its files.
+- `docs/operations/development.md` (S7V-111, S7V-112, S7V-016): the macOS DMG prerequisites, the
+  pinned Rust toolchain, and the engine runtime and FFmpeg helper build steps.
+- `docs/internals/open-source-licenses.md` (S7V-112, S7V-016): how the bundled Python and the
+  FFmpeg helper are checked and where their licence texts ship.

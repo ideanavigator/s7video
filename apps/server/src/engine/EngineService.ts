@@ -47,9 +47,10 @@ import * as ServerConfig from "../config.ts";
 import * as EngineJobs from "./EngineJobs.ts";
 import * as EngineProcess from "./EngineProcess.ts";
 import {
-  engineCommandArgs,
+  engineCommand,
   engineEnvironment,
   huggingFaceCacheDirs,
+  isPackagedServer,
   resolveEngineProjectDir,
   resolveEngineTools,
 } from "./enginePaths.ts";
@@ -207,8 +208,7 @@ const make = Effect.fn("EngineService.make")(function* (options: EngineServiceOp
     const scope = yield* Scope.fork(serviceScope);
     const startedAt = yield* Clock.currentTimeMillis;
     const running = yield* EngineProcess.start({
-      uv: tools.uv,
-      args: engineCommandArgs(projectDir),
+      ...engineCommand(tools, projectDir),
       cwd: projectDir,
       env: engineEnvironment({
         tools,
@@ -221,6 +221,7 @@ const make = Effect.fn("EngineService.make")(function* (options: EngineServiceOp
         huggingFaceCacheDirs: huggingFaceCacheDirs(env, homeDir, config.engineModelsDir),
       }),
       logFile: path.join(config.engineLogsDir, "engine.log"),
+      packaged: isPackagedServer(env),
       startTimeout: options.startTimeout ?? START_TIMEOUT,
       onProgress: (progress) => {
         const jobId = progress.jobId as EngineJobId;

@@ -20,6 +20,7 @@ import rootPackageJson from "../package.json" with { type: "json" };
 import desktopPackageJson from "../apps/desktop/package.json" with { type: "json" };
 import gnomeCaptureBundle from "../apps/desktop/gnome-extension/bundle.json" with { type: "json" };
 import serverPackageJson from "../apps/server/package.json" with { type: "json" };
+import engineRuntimeLock from "../packages/engine/runtime/runtime.lock.json" with { type: "json" };
 
 import {
   ReleasePackageManifestError,
@@ -92,6 +93,9 @@ type StageWorkspaceConfig = typeof StageWorkspaceConfig.Type;
 const RepoRoot = Effect.service(Path.Path).pipe(
   Effect.flatMap((path) => path.fromFileUrl(new URL("..", import.meta.url))),
 );
+const RESOURCE_MONITOR_CRATE_DIR = "native/resource-monitor";
+/** The channel in native/resource-monitor/rust-toolchain.toml. */
+export const RESOURCE_MONITOR_RUST_TOOLCHAIN = "1.95.0";
 const encodeJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeReleasePackageManifest = Schema.decodeEffect(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
@@ -326,7 +330,10 @@ export class LinuxDesktopBuildPrerequisitesMissingError extends Schema.TaggedErr
         ? ["On Ubuntu/Debian, install them with:", `  sudo apt-get install ${packages.join(" ")}`]
         : []),
       ...(this.missing.includes("rust-target")
-        ? ["Add the requested Rust target with:", `  rustup target add ${this.rustTarget}`]
+        ? [
+            "Add the requested Rust target with:",
+            `  rustup target add --toolchain ${RESOURCE_MONITOR_RUST_TOOLCHAIN} ${this.rustTarget}`,
+          ]
         : []),
       "",
       "For other distributions, see docs/operations/development.md#linux-appimage-prerequisites.",
@@ -364,7 +371,7 @@ export class MacDesktopBuildPrerequisitesMissingError extends Schema.TaggedError
       "Install Apple's build tools with:",
       "  xcode-select --install",
       "Install Rust from https://rustup.rs, then add the requested target(s):",
-      `  rustup target add ${this.rustTargets.join(" ")}`,
+      `  rustup target add --toolchain ${RESOURCE_MONITOR_RUST_TOOLCHAIN} ${this.rustTargets.join(" ")}`,
       "",
       "Then rerun the desktop artifact command.",
     ].join("\n");
@@ -399,7 +406,7 @@ export class WindowsDesktopBuildPrerequisitesMissingError extends Schema.TaggedE
       details,
       "",
       "Install Rust from https://rustup.rs and add the requested target:",
-      `  rustup target add ${this.rustTarget}`,
+      `  rustup target add --toolchain ${RESOURCE_MONITOR_RUST_TOOLCHAIN} ${this.rustTarget}`,
       "Install Python 3 and the Visual Studio Build Tools components listed in",
       "docs/operations/development.md#windows-installer-prerequisites.",
       "",
@@ -927,6 +934,9 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   // Shipped once, as the `skills` extra resource (S7V-048).
   "!apps/server/skills",
   "!apps/server/skills/**/*",
+  // Shipped once, as the `python` and `engine` extra resources (S7V-112).
+  "!engine-runtime",
+  "!engine-runtime/**/*",
 ] as const;
 // Windows terminal helpers cannot run on macOS and slow signing and notarization.
 export const MAC_FILE_EXCLUSIONS = [
@@ -1023,6 +1033,17 @@ export const DESKTOP_EXTRA_RESOURCES = [
     to: "skills",
   },
 ] as const;
+/** Where `scripts/build-engine-runtime.ts --out` stages the runtime, inside the stage app dir. */
+export const ENGINE_RUNTIME_STAGE_DIR = "engine-runtime";
+// The video engine and its Python runtime (S7V-112): Apple Silicon only, outside app.asar.
+export const MAC_EXTRA_RESOURCES = [
+  { from: `${ENGINE_RUNTIME_STAGE_DIR}/python`, to: "python" },
+  { from: `${ENGINE_RUNTIME_STAGE_DIR}/engine`, to: "engine" },
+  // The LGPL FFmpeg helper with its sources (S7V-016): separate programs and dylibs.
+  { from: `${ENGINE_RUNTIME_STAGE_DIR}/ffmpeg`, to: "ffmpeg" },
+] as const;
+/** The bundled runtime's wheels are chosen for this macOS; older Macs get macOS's own message. */
+export const MAC_MINIMUM_SYSTEM_VERSION = engineRuntimeLock.macosMinimum;
 export const LINUX_CAPTURE_EXTRA_RESOURCES = [
   {
     from: "apps/desktop/prod-resources/hyprland-capture",
@@ -1499,8 +1520,12 @@ const desktopBuildProbeSucceeds = Effect.fn("desktopBuildProbeSucceeds")(functio
 
 const rustTargetIsInstalled = Effect.fn("rustTargetIsInstalled")(function* (target: string) {
   const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  // Probe from the crate so rustup checks the toolchain its rust-toolchain.toml pins.
   const result = yield* spawnAndCollectOutput(
-    ChildProcess.make("rustc", ["--print", "target-libdir", "--target", target]),
+    ChildProcess.make("rustc", ["--print", "target-libdir", "--target", target], {
+      cwd: path.join(yield* RepoRoot, RESOURCE_MONITOR_CRATE_DIR),
+    }),
   ).pipe(Effect.orElseSucceed(() => null));
   if (result === null || result.exitCode !== 0) return false;
 
@@ -1938,6 +1963,22 @@ export const stageLinuxCaptureHelper = Effect.fn("stageLinuxCaptureHelper")(func
   }
 });
 
+/**
+ * Rust embeds source paths (panic locations, the cargo registry under ~/.cargo) in the binary, so
+ * an unmapped build ships the build Mac's home folder and user name (S7V-112). Keeps any flags
+ * already set; `CARGO_ENCODED_RUSTFLAGS` takes a home folder with spaces.
+ */
+export function resourceMonitorRustFlags(
+  env: Readonly<Record<string, string | undefined>>,
+  homeDir: string,
+): string {
+  const existing =
+    env.CARGO_ENCODED_RUSTFLAGS !== undefined
+      ? env.CARGO_ENCODED_RUSTFLAGS.split("\u001f")
+      : (env.RUSTFLAGS?.split(/\s+/u) ?? []);
+  return [...existing.filter(Boolean), `--remap-path-prefix=${homeDir}=~`].join("\u001f");
+}
+
 export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* (input: {
   readonly repoRoot: string;
   readonly stageResourcesDir: string;
@@ -1947,13 +1988,17 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const manifestPath = path.join(input.repoRoot, "native/resource-monitor/Cargo.toml");
+  const manifestPath = path.join(input.repoRoot, RESOURCE_MONITOR_CRATE_DIR, "Cargo.toml");
   const executableName = resourceMonitorExecutableName(input.platform);
   const rustTargets = resolveResourceMonitorRustTargets(input.platform, input.arch);
   const reuseResourceMonitor = yield* Config.Boolean("T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR").pipe(
     Config.withDefault(false),
   );
   const builtBinaries: string[] = [];
+  const rustFlags = resourceMonitorRustFlags(
+    yield* HostProcess.Environment,
+    yield* HostProcess.HomeDirectory,
+  );
 
   for (const rustTarget of rustTargets) {
     if (!reuseResourceMonitor) {
@@ -1967,9 +2012,12 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
         rustTarget,
       ]);
       yield* runCommand(
+        // rustup reads rust-toolchain.toml from the working folder, not from --manifest-path.
         ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-          cwd: input.repoRoot,
+          cwd: path.dirname(manifestPath),
           shell: spawnCommand.shell,
+          env: { CARGO_ENCODED_RUSTFLAGS: rustFlags },
+          extendEnv: true,
         }),
         {
           label: `cargo build resource monitor (${rustTarget})`,
@@ -2018,6 +2066,114 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
 
   if (input.platform !== "win") {
     yield* fs.chmod(destinationPath, 0o755);
+  }
+});
+
+export class EngineRuntimeArchError extends Schema.TaggedError<EngineRuntimeArchError>()(
+  "EngineRuntimeArchError",
+  { arch: Schema.String },
+) {
+  override get message(): string {
+    return `The video engine's Python runtime is Apple Silicon only; a mac ${this.arch} build cannot bundle it (S7V-112).`;
+  }
+}
+
+/** A Mac build bundles the Apple Silicon engine runtime; refuse other arches before building. */
+export const assertMacEngineRuntimeArch = Effect.fn("assertMacEngineRuntimeArch")(function* (
+  platform: typeof BuildPlatform.Type,
+  arch: typeof BuildArch.Type,
+) {
+  if (platform === "mac" && arch !== "arm64") {
+    return yield* new EngineRuntimeArchError({ arch });
+  }
+});
+
+/** Builds (or reuses the cached) engine runtime and stages it for `MAC_EXTRA_RESOURCES`. */
+export const stageEngineRuntime = Effect.fn("stageEngineRuntime")(function* (input: {
+  readonly repoRoot: string;
+  readonly outDir: string;
+  readonly verbose: boolean;
+}) {
+  const path = yield* Path.Path;
+  yield* runCommand(
+    ChildProcess.make(
+      process.execPath,
+      [path.join(input.repoRoot, "scripts/build-engine-runtime.ts"), "--out", input.outDir],
+      { cwd: input.repoRoot },
+    ),
+    { label: "build the engine runtime (scripts/build-engine-runtime.ts)", verbose: input.verbose },
+  );
+});
+
+/**
+ * Builds (or reuses the cached) LGPL FFmpeg helper into `<outDir>/ffmpeg` for `MAC_EXTRA_RESOURCES`,
+ * under the helper cache's lock, and checks the staged copy (S7V-016).
+ */
+export const stageFfmpegHelper = Effect.fn("stageFfmpegHelper")(function* (input: {
+  readonly repoRoot: string;
+  readonly outDir: string;
+  readonly verbose: boolean;
+}) {
+  const path = yield* Path.Path;
+  yield* runCommand(
+    ChildProcess.make(
+      process.execPath,
+      [
+        path.join(input.repoRoot, "scripts/build-ffmpeg-helper.ts"),
+        "--out",
+        path.join(input.outDir, "ffmpeg"),
+      ],
+      { cwd: input.repoRoot },
+    ),
+    {
+      label: "build the LGPL FFmpeg helper (scripts/build-ffmpeg-helper.ts)",
+      verbose: input.verbose,
+    },
+  );
+});
+
+/**
+ * Every packaged `.app`: Mach-O minimum macOS and links, Info.plist minimum, the engine imports,
+ * and the FFmpeg helper's own checks.
+ */
+export const checkMacBundledEngine = Effect.fn("checkMacBundledEngine")(function* (input: {
+  readonly repoRoot: string;
+  readonly stageDistDir: string;
+  readonly verbose: boolean;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  for (const entry of yield* fs.readDirectory(input.stageDistDir)) {
+    if (!entry.startsWith("mac")) continue;
+    const outputDir = path.join(input.stageDistDir, entry);
+    for (const app of yield* fs.readDirectory(outputDir).pipe(Effect.orElseSucceed(() => []))) {
+      if (!app.endsWith(".app")) continue;
+      yield* runCommand(
+        ChildProcess.make(
+          process.execPath,
+          [
+            path.join(input.repoRoot, "scripts/build-engine-runtime.ts"),
+            "--check-app",
+            path.join(outputDir, app),
+          ],
+          { cwd: input.repoRoot },
+        ),
+        { label: `check the bundled engine in ${app}`, verbose: input.verbose },
+      );
+      // The FFmpeg helper as it ships, with today's checker (S7V-016): links, signatures, no
+      // build-Mac paths, licences and sources; no test render.
+      yield* runCommand(
+        ChildProcess.make(
+          "bash",
+          [
+            path.join(input.repoRoot, "packages/engine/ffmpeg/check.sh"),
+            path.join(outputDir, app, "Contents/Resources/ffmpeg"),
+          ],
+          { cwd: input.repoRoot },
+        ),
+        { label: `check the FFmpeg helper in ${app}`, verbose: input.verbose },
+      );
+    }
   }
 });
 
@@ -2433,6 +2589,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       : {}),
     extraResources: [
       ...DESKTOP_EXTRA_RESOURCES,
+      ...(platform === "mac" ? MAC_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
@@ -2463,6 +2620,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       target: target === "dmg" ? [target, "zip"] : [target],
       icon: "icon.icns",
       category: "public.app-category.developer-tools",
+      minimumSystemVersion: MAC_MINIMUM_SYSTEM_VERSION,
       extendInfo: {
         // macOS 26 offers Messages/Mail codes in every text field unless opted out.
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
@@ -3196,6 +3354,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
   const hostPlatform = yield* HostProcess.Platform;
+  yield* assertMacEngineRuntimeArch(options.platform, options.arch);
   if (hostPlatform === "linux" && options.platform === "linux") {
     yield* preflightLinuxDesktopBuild(options.arch);
   }
@@ -3397,6 +3556,18 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     arch: options.arch,
     verbose: options.verbose,
   });
+  if (options.platform === "mac") {
+    yield* stageEngineRuntime({
+      repoRoot,
+      outDir: path.join(stageAppDir, ENGINE_RUNTIME_STAGE_DIR),
+      verbose: options.verbose,
+    });
+    yield* stageFfmpegHelper({
+      repoRoot,
+      outDir: path.join(stageAppDir, ENGINE_RUNTIME_STAGE_DIR),
+      verbose: options.verbose,
+    });
+  }
   if (options.platform === "linux") {
     for (const backend of ["kde", "hyprland"] as const)
       yield* stageLinuxCaptureHelper({
@@ -3644,6 +3815,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   // x64 builds on arm64 runners; the arm64 check covers the shared JS bundle.
   if (options.platform === "mac" && options.arch === "arm64" && hostPlatform === "darwin") {
     yield* validateMacPackagedPayload({ stageDistDir, verbose: options.verbose });
+    yield* checkMacBundledEngine({ repoRoot, stageDistDir, verbose: options.verbose });
   }
 
   const copiedArtifacts = yield* copyDesktopBuildArtifacts(

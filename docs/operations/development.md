@@ -273,23 +273,37 @@ The C toolchain, pkg-config, and libsecret headers are also needed for Linux des
 
 ### macOS DMG prerequisites
 
-Install the Xcode Command Line Tools with `xcode-select --install` and install Rust.
-For a cross-architecture or universal build, add the requested Rust targets:
+Install the Xcode Command Line Tools with `xcode-select --install`, install Rust with rustup, and
+install `uv` (`brew install uv`). The resource monitor pins Rust 1.95.0 in
+`native/resource-monitor/rust-toolchain.toml`; rustup installs that toolchain on the first build.
+The Apple Silicon DMG bundles the video engine and its Python runtime
+(`pnpm build:engine-runtime -- --out DIR` runs that step alone): the first build downloads the pinned
+python-build-standalone archives (about 80 MB) and the engine's wheels (about 200 MB) and caches the
+runtime in `~/Library/Caches/s7video-engine-runtime` (`S7VIDEO_ENGINE_RUNTIME_BUILD_DIR` moves it).
+It also bundles the LGPL FFmpeg helper (`pnpm build:ffmpeg-helper -- --out DIR` runs that step
+alone, through `packages/engine/ffmpeg/build.sh`): the first build downloads the pinned sources in
+`packages/engine/ffmpeg/versions.lock`, checks their hashes and FFmpeg's signature, compiles them
+in a few minutes with build tools `uv` installs from `build-tools.txt`, and caches the helper in
+`~/Library/Caches/s7video-ffmpeg` (`S7VIDEO_FFMPEG_BUILD_DIR` moves it). Homebrew's FFmpeg is never
+bundled.
+The installed app needs none of these tools. The runtime is Apple Silicon only, so an x64 or
+universal Mac build stops with a message saying so. For a cross-architecture build, add the
+requested Rust targets to the pinned toolchain:
 
 ```sh
-rustup target add aarch64-apple-darwin x86_64-apple-darwin
+rustup target add --toolchain 1.95.0 aarch64-apple-darwin x86_64-apple-darwin
 ```
 
 ### Windows installer prerequisites
 
 Install Rust, Python 3, and Visual Studio Build Tools with **Desktop development with C++**.
 Include the Windows SDK and the MSVC build tools and Spectre-mitigated libraries for the target
-architecture. Add its Rust target:
+architecture. Add its Rust target to the resource monitor's pinned toolchain:
 
 ```powershell
-rustup target add x86_64-pc-windows-msvc
+rustup target add --toolchain 1.95.0 x86_64-pc-windows-msvc
 # For an ARM64 installer:
-rustup target add aarch64-pc-windows-msvc
+rustup target add --toolchain 1.95.0 aarch64-pc-windows-msvc
 ```
 
 NSIS is downloaded by electron-builder. WSL support additionally needs the Linux CLI archive
