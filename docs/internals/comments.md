@@ -191,8 +191,8 @@ Each version's placements are cached by its object id, which never changes: 100 
   `comments.json`), leaves the comment `open` although the assistant has it. The creator sees
   "Not sent" and can add it to chat again; sending it again marks it, and nothing is duplicated
   in the store. So `sent` means "known to be delivered", and a delivered comment may still be
-  `open`: the assistant's comment tools (S7V-085) must not assume every comment they were sent
-  is `sent`.
+  `open`: the assistant's comment tools read the chat's messages for that case
+  ([below](#the-assistants-tools)).
 - **Both sides must be given the one `SentComments.layer` value** (`server.ts`, and
   `SentCommentsReactor.layerWithStore`). A layer build makes it once, which is what gives the
   orchestration and the reactor the same queue; a fresh or wrapped copy on either side leaves
@@ -202,11 +202,48 @@ Each version's placements are cached by its object id, which never changes: 100 
 - **An older client drops the record.** `UnknownContextRecord` needs a `payload`, so a client from
   before this kind keeps the message and its text and shows the tag as unavailable.
 
+## The assistant's tools
+
+Three video tools (S7V-085) call `apps/server/src/comments/AgentComments.ts` and nothing else:
+`video_comments` (list), `video_comment_picture` (one comment's picture) and
+`video_comment_resolve`. The first two read and work in plan mode; resolve refuses plan mode.
+
+- **Only what the creator sent.** A comment that was never sent, or was dismissed, is not listed,
+  shown or resolved, and the refusal says so. The store's file is still readable by an agent's own
+  shell (see "Locks and outside changes"); the tools are the supported way.
+- **"Sent" is the store's mark, or the chat's own messages.** Because the sent mark is
+  best-effort, a comment the store lists as `open` also counts when a user message of the calling
+  chat tags it and that message's reply has started (its run is past `queued` and `starting`). A
+  queued message does not count. Resolving such a comment first marks it sent in that message.
+  The messages are read only when an `open` comment has to be judged.
+- **A reopened comment must be sent again.** Reopening stamps `reopenedAt`; a message from before
+  it no longer counts, so the assistant cannot tick off again what the creator just reopened.
+- **A resolution names the reply, not a version.** It stores `{threadId, runId}`. "Fixed in vN" is
+  looked up on every read (`CommentView.fixedInVersion`): the newest version that reply made. The
+  edit's newest version would be wrong when the reply changed nothing, when the creator edited
+  while it ran, and when it resolved before it fixed. With no version from that reply, or for a
+  comment resolved by hand, the tab says "Resolved".
+- **The picture is found by the comment's id.** The agent names no file. A saved picture is sent
+  as it is stored (PNG, 960 px), after `soundPngSize` has checked every chunk's CRC and inflated
+  the pixel data: the store checks only the signature, and a picture a provider cannot decode
+  fails the whole reply. A comment with no sound picture gets its frame drawn through
+  [`edit.frame`](edit-frame.md) at the moment it plays now, and the result says the marks are not
+  on it. That is one attempt: far into an MPEG-TS or MPEG-PS clip it can take 25 s and fail, and
+  the failure tells the assistant to go on from the note.
+- **The picture reaches the model as MCP image content**, through the same registration as
+  `video_frame`. Claude Code and Codex are the MCP clients and pass it on themselves. Antigravity
+  and ACP agents get the same tools; whether their model sees an image from a tool depends on the
+  agent, and the text beside it (the marks in words) always arrives.
+
+`/fix-comments` and `/review-comments` are built-in skills (`apps/server/skills/skills/`). They
+are user-triggered like the others: the listing says "Use only if the user asks", and the bodies
+tell the assistant to work only on the comments in the message.
+
 ## States
 
 `open` → `sent` (`markSent`, server-side only, when a turn starts) → `resolved`, or `dismissed`.
-Only an open comment's note and drawing can change. The assistant can resolve only a sent comment.
-Reopening makes it `open` again, so it goes out with the next message.
+Only an open comment's note and drawing can change. The assistant can resolve only a comment the
+creator sent (above). Reopening makes it `open` again, so it goes out with the next message.
 
 `comments.subscribe` sends the list again after every change to the comments **or to the edit**,
 since an edit changes the places.

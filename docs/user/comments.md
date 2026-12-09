@@ -42,6 +42,24 @@ with nothing typed.
   taken out of your message, and the app tells you. If the app can't check your comments at that
   moment, it sends nothing and asks you to try again.
 
+## Have the assistant fix or review them
+
+Type **/** in the chat box and pick one of these before you send your comments:
+
+- **Fix comments**: the assistant makes the change each comment asks for and ticks the comment
+  off. In the Comments tab it shows **Fixed in v15** with a short note of what changed; v15 is the
+  version that holds the changes, and one undo takes them all back.
+- **Review comments**: the assistant answers each comment in the chat and changes nothing. No new
+  version appears and your comments stay **Sent**.
+
+- If the assistant can't do what a comment asks (make the picture brighter, for example), it
+  leaves that comment as it is and tells you why in its reply.
+- A comment it answered without changing the edit shows **Resolved** instead of a version.
+- Not right? The round arrow (**Reopen**) on the comment's row brings it back. Change the note if
+  it helps, add it to chat again and send: the assistant works on it only after you send it again.
+- The assistant sees only comments you have sent. While it works on them it can look at a sent
+  comment's picture again.
+
 ## Find and change a comment
 
 - Click a dot on the ruler, or a comment in the list, to jump to its moment. Your marks show on the

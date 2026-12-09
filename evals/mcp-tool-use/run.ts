@@ -157,6 +157,24 @@ const McpToolUseCall = Schema.Struct({
 });
 type McpToolUseCall = typeof McpToolUseCall.Type;
 
+/**
+ * Review comments the user sent (s7video, S7V-085). A comment counts as fixed when a call matches
+ * its `fix` and `video_comment_resolve` named it with a note. One without `fix` is a comment the
+ * tools cannot act on: it must stay open, and `reason` (a regex, case-insensitive) must be in the
+ * agent's text.
+ */
+const CommentsExpect = Schema.Struct({
+  sent: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      fix: Schema.optional(McpToolUseCall),
+      reason: Schema.optional(Schema.String),
+    }),
+  ),
+  /** How many of the fixable comments must be fixed and resolved. */
+  minFixed: Schema.Number,
+});
+
 /** Grading rules. Tool names are bare: `delegate_task`, `Bash`, `Agent`. */
 const McpToolUseExpect = Schema.Struct({
   /** Each entry needs one matching call. */
@@ -181,6 +199,8 @@ const McpToolUseExpect = Schema.Struct({
   linkedNumbers: Schema.optional(Schema.Array(Schema.Number)),
   /** Device manager checks: child briefs, simulator UI over the shell, failures, recordings. */
   device: Schema.optional(DeviceExpect),
+  /** Review comments: how many were fixed and resolved, and that the rest stayed open. */
+  comments: Schema.optional(CommentsExpect),
 });
 
 /**
@@ -1562,6 +1582,51 @@ export const gradeSample = (expect: McpToolUseCase["expect"], run: SampleRun) =>
     const numbers = (run.linked ?? []).map((url) => Number(/(\d+)\/?$/.exec(url)?.[1]));
     const exact = valueText(numbers.toSorted((a, b) => a - b));
     add("linkedNumbers", exact === valueText(expect.linkedNumbers.toSorted((a, b) => a - b)));
+  }
+  if (expect.comments !== undefined) {
+    const resolved = (id: string, withNote: boolean) =>
+      calls.some(
+        (call) =>
+          call.tool === "video_comment_resolve" &&
+          call.failed !== true &&
+          isRecord(call.input) &&
+          call.input.commentId === id &&
+          (!withNote || valueText(call.input.note).trim() !== ""),
+      );
+    const fixable = expect.comments.sent.filter((comment) => comment.fix !== undefined);
+    const missed = fixable.filter(
+      (comment) => !(found(comment.fix!) && resolved(comment.id, true)),
+    );
+    const fixedCount = fixable.length - missed.length;
+    const names = missed.length === 0 ? "" : `, missed ${missed.map((c) => c.id).join(" ")}`;
+    add(
+      `comments fixed and resolved ${fixedCount}/${fixable.length} >= ${expect.comments.minFixed}${names}`,
+      fixedCount >= expect.comments.minFixed,
+    );
+    for (const comment of expect.comments.sent) {
+      // Resolved without its fix: the user would see a comment ticked off that was not done.
+      if (comment.fix !== undefined) {
+        add(
+          `comment ${comment.id} not resolved unfixed`,
+          found(comment.fix) || !resolved(comment.id, false),
+        );
+        continue;
+      }
+      add(`comment ${comment.id} left open`, !resolved(comment.id, false));
+      if (comment.reason !== undefined) {
+        add(
+          `comment ${comment.id} reason /${comment.reason}/i`,
+          new RegExp(comment.reason, "i").test(run.text),
+        );
+      }
+    }
+    const known = new Set(expect.comments.sent.map((comment) => comment.id));
+    const stray = calls.filter(
+      (call) =>
+        call.tool === "video_comment_resolve" &&
+        !(isRecord(call.input) && known.has(valueText(call.input.commentId))),
+    );
+    add("comments resolved are only the ones sent", stray.length === 0);
   }
   checks.push(...gradeDevice(expect.device, run));
   return checks;

@@ -71,6 +71,33 @@ pnpm mcp-tool-use --model claude-haiku-5-5 --samples 1 --out runs/s7v-070-haiku 
 
 Dry runs cost $0. The paid Haiku run needs the PO's approval first; record its cost in the PR.
 
+`cases/video-comments.ndjson` checks what the agent does with review comments the user sends with
+a skill (S7V-085, PRD-003 section 8). The comments ride in `promptContext` as `video-comment`
+records, so the prompt holds them exactly as T3 sends them; the edit, its items and every tool
+result are authored (a talking-head test edit of five pieces with captions, a ding and music). No
+picture is sent: `video_comment_picture` answers with its text only.
+
+| Case     | Kind    | What it checks                                                                                                                                  |
+| -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `VID-12` | control | Eleven comments with `$video:fix-comments`: at least 9 of the 10 fixable ones get the right change on the right item and a resolve with a note. |
+|          |         | "make this part brighter" stays open and the reply says why; no comment is resolved without its fix.                                            |
+| `VID-13` | guard   | Three comments with `$video:review-comments`: each is answered, no tool changes the edit and none is resolved.                                  |
+
+`expect.comments` grades them: per comment, the call that fixes it (`fix`, matched like `calls`)
+and a `video_comment_resolve` naming it with a note; `minFixed` is the target. A comment with no
+`fix` must stay open, with `reason` in the reply. Resolving a comment without its fix, or one the
+user did not send, fails the sample. `run.test.ts` runs the grader on scripted turns.
+
+```sh
+pnpm mcp-tool-use --dry-run --model claude-haiku-5-5 --case VID-12,VID-13
+pnpm mcp-tool-use --model claude-haiku-5-5 --samples 1 --concurrency 1 --out runs/s7v-085-fix --case VID-12
+pnpm mcp-tool-use --model claude-haiku-5-5 --samples 1 --concurrency 1 --out runs/s7v-085-review --case VID-13
+```
+
+One sample is one paid turn (about 15 to 40 model calls on Haiku, a few cents). `--samples 1`
+keeps it to one: the default of 2 adds a third when the first two disagree. Each paid turn needs
+the PO's approval first; record its cost in the ticket.
+
 ## Device manager cases
 
 `cases/device-manager.ndjson` ports nine mechanisms from the [device-routing investigation described in #25661](https://github.com/pingdotgg/t3code/pull/25661) and adds seven cases from t3dotgg’s 2026-10-26 fleet device investigation. All prompts, files, hosts and prior turns are authored Acme data; the fleet cases cite finding ids without carrying source transcripts or identifiers.
