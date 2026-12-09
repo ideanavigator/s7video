@@ -23,6 +23,8 @@ export const CACHE_DIR = ".s7cache";
 const EXPORTS_DIR = "exports";
 /** The edit history's own store (S7V-051); `/*` in the whitelist keeps it out of git. */
 export const HISTORY_DIR = ".s7history";
+/** Review comments and their pictures (S7V-081): outside git and outside the history store. */
+export const COMMENTS_DIR = ".s7comments";
 
 /**
  * ADR-005's whitelist plus the scaffold's README and icon (PO, 2026-11-05). `/*` ignores the

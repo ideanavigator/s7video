@@ -23,6 +23,7 @@ import * as Schema from "effect/Schema";
 
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import {
+  COMMENTS_DIR,
   EDIT_FILE,
   HISTORY_DIR,
   isVideoProjectFolder,
@@ -484,10 +485,13 @@ export const make = Effect.gen(function* () {
   });
 
   // A video project's edit.json and project.json, and its history store, change only through the
-  // edit service, so S7V-054's outside-edit guard can trust the history (S7V-077).
+  // edit service, so S7V-054's outside-edit guard can trust the history (S7V-077). The comment
+  // store changes only through the comment service (S7V-081).
   const isEditControlPath = (absolutePath: string): Effect.Effect<boolean> => {
     const segments = absolutePath.split(path.sep).map(foldedName);
-    if (segments.includes(HISTORY_DIR)) return Effect.succeed(true);
+    if (segments.includes(HISTORY_DIR) || segments.includes(COMMENTS_DIR)) {
+      return Effect.succeed(true);
+    }
     if (!EDIT_CONTROL_FILES.has(segments.at(-1) ?? "")) return Effect.succeed(false);
     return isVideoProjectFolder(fileSystem)(path.dirname(absolutePath));
   };

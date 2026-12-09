@@ -57,6 +57,7 @@ source alone does not explain. Most code changes do not need an internal documen
 - [Voice input](./internals/voice-input.md)
 - [Media import](./internals/media-import.md)
 - [Edit history](./internals/edit-history.md)
+- [Review comments](./internals/comments.md)
 - [Timeline](./internals/timeline.md)
 - [Captions in the edit](./internals/captions.md)
 - [Sound effects, music and loudness](./internals/audio-mix.md)

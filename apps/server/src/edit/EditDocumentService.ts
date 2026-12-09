@@ -61,6 +61,13 @@ export interface FoundVersion {
   readonly alsoNamed?: number | undefined;
 }
 
+/** A saved version's edit, by the object that holds it. */
+export interface VersionEdit {
+  readonly n: number;
+  readonly objectId: string;
+  readonly document: Effect.Effect<EditDocument, EditUnavailableError>;
+}
+
 export class EditDocumentService extends Context.Service<
   EditDocumentService,
   {
@@ -113,6 +120,15 @@ export class EditDocumentService extends Context.Service<
       { readonly version: EditVersion; readonly document: EditDocument },
       EditUnavailableError
     >;
+    /**
+     * S7V-081: runs `use` with the versions, newest first, under the project's lock. Each names
+     * its edit's object (its content never changes) and reads it on demand. Nothing is written;
+     * `use` must not call this service.
+     */
+    readonly withVersionEdits: <A>(
+      projectId: ProjectId,
+      use: (versions: ReadonlyArray<VersionEdit>) => Effect.Effect<A>,
+    ) => Effect.Effect<A, EditUnavailableError>;
     /** Sets or clears (null) a version's tag; a tag another version has is refused. */
     readonly tagVersion: (
       projectId: ProjectId,
@@ -730,6 +746,28 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const withVersionEdits: EditDocumentService["Service"]["withVersionEdits"] = (projectId, use) =>
+    withRoot(projectId, (root) =>
+      Effect.gen(function* () {
+        const all = yield* history.versions(root).pipe(Effect.mapError(historyError(projectId)));
+        return yield* use(
+          all.toReversed().map((record) => ({
+            n: record.n,
+            objectId: record.files[EditProjectLayout.EDIT_FILE],
+            document: history.versionText(root, record.n).pipe(
+              Effect.mapError(historyError(projectId)),
+              Effect.flatMap(
+                Option.match({
+                  onNone: () => Effect.fail(unknownVersion(projectId, record.n)),
+                  onSome: (found) => parseEdit(projectId, found.editJson),
+                }),
+              ),
+            ),
+          })),
+        );
+      }),
+    ).pipe(Effect.withSpan("EditDocumentService.withVersionEdits"));
+
   const tagVersion: EditDocumentService["Service"]["tagVersion"] = Effect.fn(
     "EditDocumentService.tagVersion",
   )(function* (projectId, n, tag) {
@@ -947,6 +985,7 @@ const make = Effect.gen(function* () {
     step,
     versions,
     versionDocument,
+    withVersionEdits,
     tagVersion,
     restoreVersion,
     findVersion,

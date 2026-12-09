@@ -157,6 +157,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.editSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.editVersions]: AuthOrchestrationReadScope,
   [WS_METHODS.editVersionGet]: AuthOrchestrationReadScope,
+  [WS_METHODS.commentsList]: AuthOrchestrationReadScope,
+  [WS_METHODS.commentsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.mediaList]: AuthOrchestrationReadScope,
   [WS_METHODS.mediaSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.shellOpenInEditor]: AuthOrchestrationOperateScope,

@@ -630,6 +630,23 @@ and `terminal.write` (a shell can write any file), as well as the agent's own fi
 not path-checked writes, and `.s7history/` is git-ignored, so they cannot be guarded by path. S7V-054
 already treats an `edit.json` change made through them as an outside edit.
 
+## Review comments (S7V-081)
+
+Comments live in each project's `.s7comments/` folder, outside the edit and its versions
+([review comments](internals/comments.md)). `projects.writeFile` refuses any path with a
+`.s7comments` segment, in the same check as `.s7history` above. Upstream files with small, additive
+edits:
+
+- `packages/contracts/src/rpc.ts`, `index.ts` and `clientRpcPermissions.ts`: the `comments.*` methods
+  and the operate scope for the six that write.
+- `packages/client-runtime/src/rpc/client.ts`: `comments.subscribe` is a subscription tag.
+- `apps/server/src/ws.ts`, `server.ts`, `auth/RpcAuthorization.ts` and
+  `observability/RpcInstrumentation.ts`: handlers, the service layer, read scope for list and
+  subscribe, and the `comments` trace label.
+- `apps/server/src/workspace/WorkspaceFileSystem.ts`: the `.s7comments` refusal.
+- `apps/server/src/ws.test.ts`, `auth/RpcAuthorization.test.ts` and
+  `workspace/WorkspaceFileSystem.test.ts`: the service mock and tests for the scopes and the refusal.
+
 ## Media data assets (S7V-035)
 
 The timeline's waveform peaks and filmstrip tiles are files the media service writes per clip. They

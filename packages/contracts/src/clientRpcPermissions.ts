@@ -85,6 +85,13 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // S7V-050: cleaning removes saved versions (undo history); "Not now" writes the history log.
   [WS_METHODS.editHistoryClean]: AuthOrchestrationOperateScope,
   [WS_METHODS.editHistoryDismiss]: AuthOrchestrationOperateScope,
+  // S7V-081: these rewrite the project's comments file; listing needs only read scope.
+  [WS_METHODS.commentsCreate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.commentsUpdate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.commentsRemove]: AuthOrchestrationOperateScope,
+  [WS_METHODS.commentsResolve]: AuthOrchestrationOperateScope,
+  [WS_METHODS.commentsReopen]: AuthOrchestrationOperateScope,
+  [WS_METHODS.commentsDismiss]: AuthOrchestrationOperateScope,
   // Transcription loads a 4-6 GB model; the download fetches 2.3-3.7 GB from Hugging Face.
   [WS_METHODS.transcribeRun]: AuthOrchestrationOperateScope,
   [WS_METHODS.transcribeModelsDownload]: AuthOrchestrationOperateScope,
