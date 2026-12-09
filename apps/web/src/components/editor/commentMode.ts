@@ -11,8 +11,10 @@ import {
   COMMENT_STILL_MAX_BYTES,
   type CommentShape,
   type CommentView,
+  type EditDocument,
   type ScopedProjectRef,
 } from "@t3tools/contracts";
+import { anchorTimelineOf, commentAnchorAt } from "@t3tools/shared/commentAnchors";
 import { useRef, useState } from "react";
 
 import { burnMarks, COMMENT_MARKS_MAX, type MarkTool } from "../../editor/commentMarks";
@@ -37,6 +39,9 @@ export interface CommentDraft {
 }
 
 export const SAVED_WITHOUT_PICTURE = "Comment saved without a picture";
+/** A comment needs a clip under it (the store's own rule); said at C, before anything is drawn. */
+export const NO_CLIP_TITLE = "There is no clip at this moment";
+export const NO_CLIP_TEXT = "Move to a moment with a clip, then comment there.";
 const SAVE_FAILED_TEXT = "Couldn't save the comment. Try again.";
 const STILL_BASE64_MAX = Math.ceil(COMMENT_STILL_MAX_BYTES / 3) * 4;
 
@@ -49,8 +54,8 @@ function markColour(): string {
 export function useCommentMode(input: {
   readonly projectRef: ScopedProjectRef;
   readonly projectKey: string;
-  /** The edit revision on screen, or null while the edit can't take a comment. */
-  readonly revision: number | null;
+  /** The edit on screen, or null while it can't take a comment. */
+  readonly edit: { readonly revision: number; readonly document: EditDocument } | null;
   readonly onSaved: (view: CommentView) => void;
   /** Comment mode ended, saved or not. */
   readonly onClosed: () => void;
@@ -62,7 +67,10 @@ export function useCommentMode(input: {
   const create = useAtomCommand(commentEnvironment.create, { reportFailure: false });
   // Only the newest picture request lands; leaving comment mode drops whatever is on its way.
   const request = useRef(0);
-  const latestRevision = useStableCallback(() => input.revision);
+  // One number per comment being written: a save that comes back after its comment was left
+  // (Esc, or a new comment started) changes nothing.
+  const opened = useRef(0);
+  const latestRevision = useStableCallback(() => input.edit?.revision ?? null);
 
   const change = (next: (current: CommentDraft) => CommentDraft) =>
     setDraft((current) => (current === null ? null : next(current)));
@@ -78,12 +86,18 @@ export function useCommentMode(input: {
     );
   };
 
-  const start = () => {
-    if (draft !== null || input.revision === null) return;
+  /** Starts a comment on the frame under the playhead; false when there is nothing to start. */
+  const start = (): boolean => {
+    if (draft !== null || input.edit === null) return false;
     const frame = requestPlayerPause(projectKey) ?? rememberedPlayerFrame(projectKey);
+    if (commentAnchorAt(anchorTimelineOf(input.edit.document), frame) === undefined) {
+      toastManager.add({ type: "info", title: NO_CLIP_TITLE, description: NO_CLIP_TEXT });
+      return false;
+    }
+    opened.current += 1;
     setDraft({
       frame,
-      baseRevision: input.revision,
+      baseRevision: input.edit.revision,
       still: { _tag: "loading" },
       shapes: [],
       tool: "box",
@@ -92,10 +106,12 @@ export function useCommentMode(input: {
       message: null,
     });
     void loadStill(frame);
+    return true;
   };
 
   const close = () => {
     request.current += 1;
+    opened.current += 1;
     setDraft(null);
     input.onClosed();
   };
@@ -106,10 +122,13 @@ export function useCommentMode(input: {
     if (current === null || current.saving || note === "") return;
     change((now) => ({ ...now, saving: true, message: null }));
     const { still } = current;
+    const mine = opened.current;
     const burned =
       still._tag === "ready"
         ? await burnMarks({ ...still, shapes: current.shapes, colour: markColour() })
         : null;
+    // Left while the picture was being made: nothing is saved.
+    if (mine !== opened.current) return;
     const stillPng = burned !== null && burned.length <= STILL_BASE64_MAX ? burned : undefined;
     const result = await create({
       environmentId,
@@ -122,6 +141,9 @@ export function useCommentMode(input: {
         ...(stillPng === undefined ? {} : { stillPng }),
       },
     });
+    // Left while the store was answering: a comment it already made is in the list, and the
+    // Editor stays where the creator took it.
+    if (mine !== opened.current) return;
     if (result._tag === "Failure") {
       const error = commentsErrorOf(squashAtomCommandFailure(result));
       const revision = latestRevision();

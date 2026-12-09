@@ -15,6 +15,8 @@ export function IconAction(props: {
   readonly disabled?: boolean | undefined;
   /** A tool that stays chosen (S7V-083); the ring is focus, the filled look is the choice. */
   readonly pressed?: boolean | undefined;
+  /** Where the tooltip opens; "top" for a row with something to read right under it. */
+  readonly tooltipSide?: "top" | "bottom" | undefined;
   /** For a list with one Tab stop: -1 on the rows that are not the current one. */
   readonly tabIndex?: number | undefined;
 }) {
@@ -24,7 +26,7 @@ export function IconAction(props: {
         render={
           <Button
             size="icon-sm"
-            variant={props.pressed === true ? "outline" : "ghost"}
+            variant={props.pressed === true ? "secondary" : "ghost"}
             aria-label={props.label}
             aria-pressed={props.pressed}
             disabled={props.disabled}
@@ -35,7 +37,7 @@ export function IconAction(props: {
           </Button>
         }
       />
-      <TooltipPopup side="bottom">
+      <TooltipPopup side={props.tooltipSide ?? "bottom"}>
         {props.shortcut === undefined ? props.label : `${props.label} (${props.shortcut})`}
       </TooltipPopup>
     </Tooltip>

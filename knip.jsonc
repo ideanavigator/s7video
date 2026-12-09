@@ -59,8 +59,6 @@
     "packages/source-control-core/src/server/pullRequestUtils.ts": ["exports"],
     "packages/source-control-core/src/shared/definition.ts": ["exports"],
     "packages/source-control-testing/src/TestSourceControlHost.ts": ["exports"],
-    // S7V-081: the comment atoms and commands; the Comments UI (S7V-083) is their first user and
-    // removes this line.
   },
   "workspaces": {
     ".": {

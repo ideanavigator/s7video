@@ -95,11 +95,14 @@ Each version's placements are cached by its object id, which never changes: 100 
 - **`comments.still` reads it back** as base64, from the real path with `openMediaFile` (no link
   followed) and only if it is a PNG; otherwise `no-picture`. The path comes from the id, never
   from the stored text.
-- **One colour, the same in both themes.** The marks are drawn in the theme's `--warning` orange
-  (the accent is darkened for white pages), so a saved picture does not depend on the theme that
-  made it. Shapes are stored as shares of the frame; one SVG path per mark draws it on screen and
-  into the picture (`apps/web/src/editor/commentMarks.ts`). Golden `comment-still-burn-in` pins the
-  burn-in.
+- **One colour, the same in both themes, over a dark edge.** The marks are drawn in the theme's
+  `--warning` orange (the accent is darkened for white pages), so a saved picture does not depend
+  on the theme that made it. Orange alone is about 2:1 on white and less on yellow, so each mark is
+  first stroked wider in 60% black (`MARK_EDGE_COLOUR`, `markEdgeWidth`), on screen and in the
+  picture alike. Shapes are stored as shares of the frame; one SVG path per mark draws it on
+  screen and into the picture (`apps/web/src/editor/commentMarks.ts`). Golden
+  `comment-still-burn-in` pins the burn-in, over the whole picture and inside each mark's own box:
+  a thin stroke is too small a share of the picture for the whole-picture mean to miss it.
 
 ## In the Editor
 
@@ -110,13 +113,30 @@ Each version's placements are cached by its object id, which never changes: 100 
 - **The picture gets the room.** The tabs, the notices and the export row are hidden, the timeline
   drops to its ruler and video row without saving its height, and for a picture that already fills
   the panel's width the panel is maximized and restored afterwards (only when comment mode did it).
+  `maximized` is kept per chat, so the Editor remembers which chat it widened and gives the room
+  back when the comment ends, is hidden, or the Editor closes or moves to another chat.
+- **Focus is part of the feature.** The chat types any plain key pressed outside
+  `[data-editor-keys]` into its input, so every control that goes away must hand focus on inside
+  the Editor: a tool picked with the mouse and a finished mark give it to the note; saving or
+  leaving gives it to the player's group (Space plays, C comments again); a row action gives it to
+  the row, and a delete to the next row or the empty line.
 - **The server works out the anchor.** The client sends the timeline frame and the edit revision
   it was showing. An `edit-changed` refusal re-reads the frame once in the new edit and keeps the
-  note and marks; a frame in a gap is refused with `no-clip`.
+  note and marks. A frame in a gap is refused with `no-clip`; the Editor applies the same rule
+  (`commentAnchorAt`) at C, so the creator is told before drawing, and the store's refusal is only
+  the fallback.
+- **A save answers only its own comment.** Each comment being written has a number; a save that
+  comes back after its comment was left changes nothing (no picture load, no second close). A
+  comment the store had already made by then stays in the list.
 - **Pins are buttons beside the ruler's slider, never inside it** (`TimelinePins.tsx`). The
   timeline controller's native pointer and key listeners skip `[data-timeline-pin]`, because a
   React `stopPropagation` would come too late to stop a scrub. Dismissed and cut comments have no
-  pin.
+  pin, and no pin shows while an older version or a clip plays. Pins are in timeline order, so the
+  arrow keys walk the ruler; comments on one frame sit 5 px apart with a shared tooltip.
+- **The speech model's notice folds for the tabs.** When that notice alone would leave the tabs no
+  row (a new project at 1180x760), it becomes an icon button beside Comment that opens the same
+  download dialog (`SpeechModelPrompt`'s `foldInto`). With any other notice up, S7V-101's rules
+  for notices apply unchanged.
 - **The tab's count** is the comments that are open or sent and still play somewhere.
 
 ## States

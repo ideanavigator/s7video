@@ -19,14 +19,13 @@ import {
   ArchiveIcon,
   CheckIcon,
   ImageOffIcon,
-  MessageSquareIcon,
   PencilIcon,
   RotateCcwIcon,
   Trash2Icon,
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
-import { useState, type KeyboardEvent } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { pngDataUrl } from "../../editor/commentMarks";
@@ -38,6 +37,7 @@ import {
   type ProjectCommentsState,
 } from "../../editor/commentStore";
 import { formatPlaybackClock } from "../../editor/editPlayback";
+import { cn } from "../../lib/utils";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Badge } from "../ui/badge";
@@ -49,12 +49,15 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { IconAction } from "./IconAction";
 
-export const COMMENTS_EMPTY_TEXT = "Pause the video and press C to leave a comment.";
+/** One line, so it reads whole in the one row the tabs often get (S7V-083 UX review). */
+export const COMMENTS_EMPTY_TEXT = "No comments yet. Pause the video and press C to leave one.";
+/** A line of the tab's own, in the room of one row. */
+const LINE_CLASS =
+  "flex min-h-15 shrink-0 items-center justify-center rounded-md px-2 text-center text-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
 /** One plain sentence for the list that started again after a damaged file was put aside. */
 export const COMMENTS_DAMAGED_TEXT =
   "Your earlier comments could not be read, so this list starts again; the old file is kept in the project folder.";
@@ -256,7 +259,8 @@ function CommentRow(
       role="listitem"
       data-comment={comment.id}
       data-shown={props.shown}
-      className="flex min-h-15 items-start gap-2 rounded-md px-2 py-1 hover:bg-accent data-[shown=true]:bg-muted/60"
+      // 60 px at most, whatever it holds, so a row is whole in the one row the tabs often get.
+      className="flex min-h-15 items-start gap-2 rounded-md px-2 py-0.5 hover:bg-accent data-[shown=true]:bg-muted/60"
       onFocus={props.onCurrent}
     >
       <CommentThumb
@@ -285,7 +289,7 @@ function CommentRow(
                 : `Go to ${name}: ${comment.note}. ${STATE_WORDS[comment.state]}${statusLine === null ? "" : `. ${statusLine}`}`
             }
             aria-current={props.shown ? "true" : undefined}
-            className="flex min-w-0 flex-1 cursor-pointer flex-col items-start gap-0.5 rounded-sm text-start outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            className="flex min-w-0 flex-1 cursor-pointer flex-col items-start rounded-sm text-start outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
             onClick={() => props.onShow(view)}
           >
             <span className="flex max-w-full items-center gap-1.5 text-sm">
@@ -296,7 +300,15 @@ function CommentRow(
                 {time === null ? "Cut" : STATE_WORDS[comment.state]}
               </Badge>
             </span>
-            <span className="line-clamp-2 max-w-full text-sm wrap-anywhere">{comment.note}</span>
+            {/* With a status line under it the note keeps to one line, so the row fits the tab. */}
+            <span
+              className={cn(
+                "max-w-full text-sm wrap-anywhere",
+                statusLine === null ? "line-clamp-2 leading-4.5" : "line-clamp-1",
+              )}
+            >
+              {comment.note}
+            </span>
             {statusLine === null ? null : (
               <span className="line-clamp-1 max-w-full text-xs text-muted-foreground">
                 {statusLine}
@@ -367,6 +379,28 @@ export function CommentsTab(props: {
     readonly view: CommentView;
     readonly url: string;
   } | null>(null);
+  const root = useRef<HTMLDivElement | null>(null);
+  // The row that takes focus once the list shows what an action did. An action unmounts the
+  // control that was pressed; without this focus falls to the page, and the next C or S is
+  // typed into the chat. After a delete (`gone`) it is the row that follows, or the empty line.
+  const focusNext = useRef<{ readonly row: string | null; readonly gone?: string } | null>(null);
+  const mainOf = (id: string) =>
+    root.current?.querySelector<HTMLElement>(`[data-comment="${id}"] [data-comment-main]`) ?? null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus, outside React, after the render that shows an action's result; it has no dependencies because the result arrives with a later snapshot
+  useLayoutEffect(() => {
+    const want = focusNext.current;
+    if (want === null || root.current === null) return;
+    if (want.gone !== undefined && mainOf(want.gone) !== null) return;
+    const target =
+      (want.row === null ? null : mainOf(want.row)) ??
+      (want.gone === undefined
+        ? null
+        : (root.current.querySelector<HTMLElement>("[data-comment-main]") ??
+          root.current.querySelector<HTMLElement>("[data-comments-empty]")));
+    if (target === null) return;
+    focusNext.current = null;
+    target.focus({ preventScroll: want.gone === undefined });
+  });
 
   if (state._tag === "loading") {
     return (
@@ -377,12 +411,9 @@ export function CommentsTab(props: {
   }
   if (state._tag === "unavailable") {
     return (
-      <Empty>
-        <EmptyHeader>
-          <EmptyTitle>Comments aren't available</EmptyTitle>
-          <EmptyDescription>{state.message}</EmptyDescription>
-        </EmptyHeader>
-      </Empty>
+      <p role="status" className={LINE_CLASS}>
+        {state.message}
+      </p>
     );
   }
 
@@ -401,6 +432,11 @@ export function CommentsTab(props: {
     environmentId,
     input: { projectId, commentId: view.comment.id },
   });
+  /** Back from the note's editor to the row it belongs to. */
+  const leaveNote = (view: CommentView) => {
+    focusNext.current = { row: view.comment.id };
+    setEditing(null);
+  };
   const saveNote = async (view: CommentView, note: string) => {
     const result = await update({
       environmentId,
@@ -410,9 +446,11 @@ export function CommentsTab(props: {
       failed("Couldn't save the note", squashAtomCommandFailure(result));
       return;
     }
-    setEditing(null);
+    leaveNote(view);
   };
   const run = async (command: typeof reopen, view: CommentView, title: string) => {
+    // The pressed button goes away with the comment's state; its row stays, and keeps focus.
+    mainOf(view.comment.id)?.focus({ preventScroll: true });
     const result = await command(input(view));
     if (result._tag === "Failure") failed(title, squashAtomCommandFailure(result));
   };
@@ -420,11 +458,15 @@ export function CommentsTab(props: {
     const confirmed =
       (await requestConfirmDialog(
         `Delete this comment? "${view.comment.note.slice(0, 80)}" Your edit is not changed.`,
-        { variant: "destructive" },
+        { variant: "destructive", confirmLabel: "Delete" },
       )) ?? false;
     if (!confirmed) return;
+    const at = comments.indexOf(view);
+    const neighbour = comments[at + 1] ?? comments[at - 1];
+    focusNext.current = { gone: view.comment.id, row: neighbour?.comment.id ?? null };
     const result = await remove(input(view));
     if (result._tag === "Failure") {
+      focusNext.current = null;
       failed("Couldn't delete the comment", squashAtomCommandFailure(result));
     }
   };
@@ -443,7 +485,7 @@ export function CommentsTab(props: {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div ref={root} className="flex h-full min-h-0 flex-col">
       {/* The warning scrolls with the rows, so it never takes the list's only row for good. */}
       <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
         {state.snapshot.warning === undefined ? null : (
@@ -453,15 +495,9 @@ export function CommentsTab(props: {
           </Alert>
         )}
         {comments.length === 0 ? (
-          <Empty>
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <MessageSquareIcon />
-              </EmptyMedia>
-              <EmptyTitle>No comments yet</EmptyTitle>
-              <EmptyDescription>{COMMENTS_EMPTY_TEXT}</EmptyDescription>
-            </EmptyHeader>
-          </Empty>
+          <p data-comments-empty tabIndex={-1} className={LINE_CLASS}>
+            {COMMENTS_EMPTY_TEXT}
+          </p>
         ) : (
           <div
             role="list"
@@ -482,7 +518,7 @@ export function CommentsTab(props: {
                 onShow={props.onShow}
                 onEdit={(target) => setEditing(target.comment.id)}
                 onSaveNote={(target, note) => void saveNote(target, note)}
-                onCancelEdit={() => setEditing(null)}
+                onCancelEdit={() => leaveNote(view)}
                 onReopen={(target) => void run(reopen, target, "Couldn't reopen the comment")}
                 onDismiss={(target) => void run(dismiss, target, "Couldn't dismiss the comment")}
                 onDelete={(target) => void deleteComment(target)}

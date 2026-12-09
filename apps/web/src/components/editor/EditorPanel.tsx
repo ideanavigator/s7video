@@ -6,7 +6,7 @@
  * it is imported (S7V-076). The panel belongs to a thread; the edit belongs to
  * the project, so every thread of a project shows the same edit.
  */
-import { scopedProjectKey } from "@t3tools/client-runtime/environment";
+import { scopedProjectKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   type CommentView,
@@ -44,7 +44,12 @@ import {
 
 import { useAssetUrlState } from "../../assets/assetUrls";
 import { useCommentCommand } from "../../editor/commentCommand";
-import { commentFrame, useProjectComments, waitingCommentCount } from "../../editor/commentStore";
+import {
+  commentFrame,
+  commentsInTimelineOrder,
+  useProjectComments,
+  waitingCommentCount,
+} from "../../editor/commentStore";
 import {
   editEnvironment,
   rememberedPlayerFrame,
@@ -177,6 +182,8 @@ function tabsMinPx(panelHeight: number, topPx: number, playerMinPx: number): num
 }
 
 const NOTICE_GAP_PX = 8;
+/** The speech model's one-line notice with its gap: the room the tabs get back when it folds. */
+const SPEECH_NOTICE_PX = 36 + NOTICE_GAP_PX;
 /** The "Show N more notices" line under the notices that fit, while they are closed. */
 const NOTICE_CUE_PX = 28;
 
@@ -803,6 +810,13 @@ function revealCommentRow(id: string) {
   );
 }
 
+/** Gives the chat back the room a wide picture's comment took from it (S7V-083). */
+function giveBackPanel(widened: { current: ScopedThreadRef | null }) {
+  const thread = widened.current;
+  widened.current = null;
+  if (thread !== null) useRightPanelStore.getState().setMaximized(thread, false);
+}
+
 /** The notice when the edit changed under a gesture (S7V-034 AC-7). */
 export const CHANGED_ELSEWHERE_NOTICE = "The assistant changed the edit; try again.";
 
@@ -910,8 +924,10 @@ export default function EditorPanel(props: {
   const actions = useAssetsActions(projectRef);
   const [tab, setTab] = useState<EditorTab>("versions");
   const [panelSize, setPanelSize] = useState<PanelSize | null>(null);
-  const observePanel = (element: HTMLDivElement | null) =>
-    element === null
+  const panelElement = useRef<HTMLDivElement | null>(null);
+  const observePanel = (element: HTMLDivElement | null) => {
+    panelElement.current = element;
+    return element === null
       ? undefined
       : observeResize(element, () =>
           setPanelSize((current) =>
@@ -920,8 +936,17 @@ export default function EditorPanel(props: {
               : { width: element.clientWidth, height: element.clientHeight },
           ),
         );
+  };
   // The header, the export row and the notices (S7V-101), and whether anything closable is up.
-  const [top, setTop] = useState({ px: 0, closable: false, aboveNoticesPx: 0 });
+  // `plainPx` is the block without its notices, and `otherNotices` whether one besides the speech
+  // model's is up; both read in the same pass, so they never disagree with each other.
+  const [top, setTop] = useState({
+    px: 0,
+    closable: false,
+    aboveNoticesPx: 0,
+    plainPx: 0,
+    otherNotices: false,
+  });
   const observeTop = (element: HTMLDivElement | null) =>
     element === null
       ? undefined
@@ -931,12 +956,24 @@ export default function EditorPanel(props: {
             .some((child) => child.getBoundingClientRect().height > 0);
           const group = element.querySelector<HTMLElement>("[data-testid=editor-notices-group]");
           const aboveNoticesPx = group === null ? 0 : group.offsetTop - element.offsetTop;
+          const rows = [...element.children].filter(
+            (child): child is HTMLElement =>
+              child instanceof HTMLElement && child !== group && child.offsetHeight > 0,
+          );
+          const plainPx =
+            rows.reduce((total, row) => total + row.offsetHeight, 0) +
+            Math.max(0, rows.length - 1) * GAP_PX;
+          const otherNotices = [
+            ...(group?.querySelectorAll<HTMLElement>("[data-notice]") ?? []),
+          ].some((notice) => notice.dataset.notice !== "speech-model" && notice.offsetHeight > 0);
           setTop((current) =>
             current.px === element.offsetHeight &&
             current.closable === closable &&
-            current.aboveNoticesPx === aboveNoticesPx
+            current.aboveNoticesPx === aboveNoticesPx &&
+            current.plainPx === plainPx &&
+            current.otherNotices === otherNotices
               ? current
-              : { px: element.offsetHeight, closable, aboveNoticesPx },
+              : { px: element.offsetHeight, closable, aboveNoticesPx, plainPx, otherNotices },
           );
         });
   const topPx = top.px;
@@ -1012,6 +1049,17 @@ export default function EditorPanel(props: {
       ? TAB_ROW_PX
       : tabsMinPx(panelSize.height, topPx, playerRoom.min);
   const tabsCollapsed = tabsMin < TAB_ROW_PX;
+  // The speech model's notice gives way before the tabs do (UX guide rule 3, S7V-083): when it
+  // alone keeps a row of the tabs from fitting, it folds into an icon beside Comment. Worked out
+  // from the top block without its notices, so folding does not change the answer; with another
+  // notice up, the notices keep their own rules (S7V-101).
+  const [speechSlot, setSpeechSlot] = useState<HTMLSpanElement | null>(null);
+  const speechFolds =
+    panelSize !== null &&
+    playerRoom !== null &&
+    !top.otherNotices &&
+    tabsMinPx(panelSize.height, top.plainPx + SPEECH_NOTICE_PX, playerRoom.min) < TAB_ROW_PX &&
+    tabsMinPx(panelSize.height, top.plainPx, playerRoom.min) >= TAB_ROW_PX;
   // The top block never takes the timeline's toolbar and ruler: past this, its notices scroll.
   // The notices take what the player's share and the timeline leave: closed, the timeline keeps
   // its video row; opened, only its toolbar and ruler. Whole notices only, the urgent one first.
@@ -1160,34 +1208,48 @@ export default function EditorPanel(props: {
       : null;
   const fps = edit._tag === "ready" ? edit.snapshot.document.fps : null;
   const [shownCommentId, setShownCommentId] = useState<string | null>(null);
-  // Whether comment mode widened the panel itself, so leaving it gives the chat its room back.
-  const widenedForComment = useRef(false);
+  // The chat whose panel comment mode widened, so its room is given back however the mode ends.
+  const widenedFor = useRef<ScopedThreadRef | null>(null);
+  const noteRef = useRef<HTMLTextAreaElement | null>(null);
   const commentMode = useCommentMode({
     projectRef,
     projectKey,
-    revision: commentPlan !== null && edit._tag === "ready" ? edit.snapshot.revision : null,
+    edit: commentPlan !== null && edit._tag === "ready" ? edit.snapshot : null,
     onSaved: (saved) => {
       setTab("comments");
       setShownCommentId(saved.comment.id);
       revealCommentRow(saved.comment.id);
     },
     onClosed: () => {
-      if (widenedForComment.current && props.threadRef !== undefined) {
-        useRightPanelStore.getState().setMaximized(props.threadRef, false);
-      }
-      widenedForComment.current = false;
-      // Focus stays in the Editor, so the next C or S is still the Editor's.
-      window.requestAnimationFrame(() =>
-        document
-          .querySelector<HTMLElement>("[data-testid=editor-comment]")
-          ?.focus({ preventScroll: true }),
-      );
+      // The keys go back to the player, so Space plays and C comments again (UX guide rule 12).
+      window.requestAnimationFrame(() => {
+        const panel = panelElement.current;
+        const target =
+          panel?.querySelector<HTMLElement>("[role=group][aria-label^=Player]") ??
+          panel?.querySelector<HTMLElement>("[data-testid=editor-comment]");
+        target?.focus({ preventScroll: true });
+      });
     },
   });
   const draft = commentPlan === null ? null : commentMode.draft;
   const commenting = draft !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the right panel's width is kept per chat outside this panel: a comment that ends, or is hidden because the edit can no longer take one, gives the room back
+  useEffect(() => {
+    if (!commenting) giveBackPanel(widenedFor);
+  }, [commenting]);
+  const threadKey = props.threadRef === undefined ? null : scopedThreadKey(props.threadRef);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the same room, given back when the Editor closes or moves to another chat while a comment is open
+  useEffect(
+    () => () => {
+      const widened = widenedFor.current;
+      if (widened !== null && scopedThreadKey(widened) === threadKey) giveBackPanel(widenedFor);
+    },
+    [threadKey],
+  );
   const startComment = () => {
     if (commentPlan === null || commentMode.draft !== null) return;
+    if (!commentMode.start()) return;
+    setShownCommentId(null);
     const { threadRef } = props;
     if (threadRef !== undefined && panelSize !== null) {
       // A picture that already fills the panel's width only grows when the panel does.
@@ -1206,12 +1268,10 @@ export default function EditorPanel(props: {
         threadRef,
       );
       if (fullWidthPx < roomPx && panel.maximized !== true) {
-        widenedForComment.current = true;
+        widenedFor.current = threadRef;
         useRightPanelStore.getState().setMaximized(threadRef, true);
       }
     }
-    setShownCommentId(null);
-    commentMode.start();
   };
   const canStartComment = commentPlan !== null && !commenting;
   const offerComment = useStableCallback(startComment);
@@ -1253,8 +1313,15 @@ export default function EditorPanel(props: {
           size={draft.still._tag === "ready" ? draft.still : commentPlan.canvas}
           shapes={draft.shapes}
           tool={draft.tool}
-          onAdd={commentMode.addShape}
-          onFull={commentMode.refuseShape}
+          // A finished mark hands the keys back to the note: draw, then type.
+          onAdd={(shape) => {
+            commentMode.addShape(shape);
+            noteRef.current?.focus({ preventScroll: true });
+          }}
+          onFull={() => {
+            commentMode.refuseShape();
+            noteRef.current?.focus({ preventScroll: true });
+          }}
         />
       ) : shownComment !== undefined &&
         shownFrame !== null &&
@@ -1268,9 +1335,14 @@ export default function EditorPanel(props: {
         />
       ) : null,
   };
-  // One pin per comment that still plays somewhere; a dismissed one is only in the list.
+  // One pin per comment that still plays somewhere, along the timeline, so the arrow keys walk
+  // them in the order they sit; a dismissed one is only in the list. The pins are the main
+  // edit's: none while an older version or a clip plays.
+  const pinned = commentsInTimelineOrder(commentViews).filter(
+    (entry) => commentFrame(entry) !== null && entry.comment.state !== "dismissed",
+  );
   const pins =
-    fps === null
+    fps === null || commentPlan === null
       ? undefined
       : {
           shownId: shownComment?.comment.id ?? null,
@@ -1281,25 +1353,31 @@ export default function EditorPanel(props: {
             showComment(target);
             revealCommentRow(id);
           },
-          pins: commentViews.flatMap((entry) => {
-            const frame = commentFrame(entry);
-            return frame === null || entry.comment.state === "dismissed"
-              ? []
-              : [
-                  {
-                    id: entry.comment.id,
-                    frame,
-                    state: entry.comment.state,
-                    label: commentLabel(entry, fps),
-                  },
-                ];
+          pins: pinned.map((entry, index) => {
+            const frame = commentFrame(entry) ?? 0;
+            // Comments on one frame share a spot: each dot sits a little further right, and
+            // the tooltip says how many there are.
+            const together = pinned.filter((other) => commentFrame(other) === frame);
+            return {
+              id: entry.comment.id,
+              frame,
+              state: entry.comment.state,
+              label: commentLabel(entry, fps),
+              ...(together.length < 2
+                ? {}
+                : {
+                    stack: index - pinned.indexOf(together[0]!),
+                    tooltip: `${together.length} comments at ${formatPlaybackClock(frame, fps)}`,
+                  }),
+            };
           }),
         };
   const onEditorKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented) return;
     // A dialog opened from the Editor is elsewhere on the page; its keys are its own.
     if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
-    if (event.key === "Escape" && commenting) {
+    // Escape while an input method is composing only ends the composition; the comment stays.
+    if (event.key === "Escape" && commenting && !event.nativeEvent.isComposing) {
       event.preventDefault();
       commentMode.cancel();
       return;
@@ -1369,52 +1447,57 @@ export default function EditorPanel(props: {
               </>
             ) : null}
           </div>
-          {edit._tag === "ready" && playerShowsVideo ? (
-            <div className="flex min-w-0 items-center gap-2">
-              {/* Off, not gone, while an older version or a clip plays: its tooltip says why. */}
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      size="icon-sm"
-                      variant={commenting ? "outline" : "ghost"}
-                      data-testid="editor-comment"
-                      aria-label={
-                        commentPlan === null
-                          ? `${COMMENT_LABEL}. ${COMMENT_OFF_TEXT}.`
-                          : COMMENT_LABEL
-                      }
-                      aria-pressed={commenting}
-                      aria-disabled={commentPlan === null}
-                      onClick={() => (commenting ? commentMode.cancel() : startComment())}
-                    >
-                      <MessageSquarePlusIcon aria-hidden />
-                    </Button>
-                  }
-                />
-                <TooltipPopup side="bottom">
-                  {commentPlan === null ? COMMENT_OFF_TEXT : `${COMMENT_LABEL} (C)`}
-                </TooltipPopup>
-              </Tooltip>
-              {previewingVersion === null &&
-              (view._tag === "play-timeline" || (view._tag === "play" && view.mode === "edit")) ? (
-                <>
-                  {exportResult.playHidden === null ? null : (
-                    // The hidden export row's way back, so the latest export stays reachable.
-                    <IconAction label="Play the latest export" onClick={exportResult.playHidden}>
-                      <PlayIcon aria-hidden />
-                    </IconAction>
-                  )}
-                  <ExportButton
-                    projectRef={projectRef}
-                    projectExport={projectExport}
-                    started={startedExport}
-                    onStarted={setStartedExport}
+          <div className="flex min-w-0 items-center gap-2">
+            {/* Where the speech model's notice folds to when it would hide the tabs. */}
+            <span ref={setSpeechSlot} className="contents" data-testid="editor-folded-notices" />
+            {edit._tag === "ready" && playerShowsVideo ? (
+              <>
+                {/* Off, not gone, while an older version or a clip plays: its tooltip says why. */}
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        size="icon-sm"
+                        variant={commenting ? "secondary" : "ghost"}
+                        data-testid="editor-comment"
+                        aria-label={
+                          commentPlan === null
+                            ? `${COMMENT_LABEL}. ${COMMENT_OFF_TEXT}.`
+                            : COMMENT_LABEL
+                        }
+                        aria-pressed={commenting}
+                        aria-disabled={commentPlan === null}
+                        onClick={() => (commenting ? commentMode.cancel() : startComment())}
+                      >
+                        <MessageSquarePlusIcon aria-hidden />
+                      </Button>
+                    }
                   />
-                </>
-              ) : null}
-            </div>
-          ) : null}
+                  <TooltipPopup side="bottom">
+                    {commentPlan === null ? COMMENT_OFF_TEXT : `${COMMENT_LABEL} (C)`}
+                  </TooltipPopup>
+                </Tooltip>
+                {previewingVersion === null &&
+                (view._tag === "play-timeline" ||
+                  (view._tag === "play" && view.mode === "edit")) ? (
+                  <>
+                    {exportResult.playHidden === null ? null : (
+                      // The hidden export row's way back, so the latest export stays reachable.
+                      <IconAction label="Play the latest export" onClick={exportResult.playHidden}>
+                        <PlayIcon aria-hidden />
+                      </IconAction>
+                    )}
+                    <ExportButton
+                      projectRef={projectRef}
+                      projectExport={projectExport}
+                      started={startedExport}
+                      onStarted={setStartedExport}
+                    />
+                  </>
+                ) : null}
+              </>
+            ) : null}
+          </div>
         </div>
         {exportResult.row}
         {/*
@@ -1425,8 +1508,9 @@ export default function EditorPanel(props: {
         <div
           className="flex flex-col [&:not(:has([data-notice]:not(:empty)))]:hidden"
           data-testid="editor-notices-group"
-          onFocus={() => {
-            focusInNotices.current = true;
+          onFocus={(event) => {
+            // A folded notice's button is this group's child in React only, not on the page.
+            if (event.currentTarget.contains(event.target)) focusInNotices.current = true;
           }}
           onBlur={(event) => {
             // A notice or button that goes away blurs with nowhere to go: focus is still "here".
@@ -1473,7 +1557,10 @@ export default function EditorPanel(props: {
                   className="outline-none empty:hidden"
                   inert={noticeOutOfView("speech-model")}
                 >
-                  <SpeechModelPrompt projectRef={projectRef} />
+                  <SpeechModelPrompt
+                    projectRef={projectRef}
+                    foldInto={speechFolds && !commenting ? speechSlot : null}
+                  />
                 </div>
               </div>
             </div>
@@ -1547,6 +1634,9 @@ export default function EditorPanel(props: {
           message={draft.message}
           onSave={commentMode.save}
           onCancel={commentMode.cancel}
+          onNoteElement={(element) => {
+            noteRef.current = element;
+          }}
         />
       ) : null}
       <div

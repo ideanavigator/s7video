@@ -666,6 +666,10 @@ small, additive edits:
   `threadRef`, so comment mode can widen the panel for a wide picture and give the room back.
 - `apps/web/src/components/chat/useChatShortcuts.browser.test.tsx`: the S7V-101 test now presses
   C as well as S.
+- `apps/web/src/components/CommandPalette.browser.test.tsx`: one test for the palette entry.
+- `packages/contracts/src/ipc.ts`, `apps/web/src/confirmDialog.ts` and
+  `apps/web/src/components/ConfirmDialogHost.tsx`: `ConfirmDialogOptions.confirmLabel`, so the
+  themed dialog's button can say "Delete" instead of "Confirm". Without it the button is as before.
 
 ## Media data assets (S7V-035)
 

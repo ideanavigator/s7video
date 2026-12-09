@@ -234,7 +234,11 @@ export function MultiClipPlayer(props: MultiClipPlayerProps) {
           ) : null}
         </CanvasFrame>
       </div>
-      <div className="flex items-center gap-1 px-1" inert={props.frozen}>
+      <div
+        // Waiting, and looking it, like the timeline (S7V-083).
+        className={cn("flex items-center gap-1 px-1", props.frozen && "opacity-60")}
+        inert={props.frozen}
+      >
         <Button
           size="icon-xs"
           variant="ghost"

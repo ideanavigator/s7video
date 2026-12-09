@@ -15,7 +15,7 @@ import {
   Undo2Icon,
   XIcon,
 } from "lucide-react";
-import { useId, type KeyboardEvent } from "react";
+import { useId, useRef, type KeyboardEvent } from "react";
 
 import { COMMENT_MARKS_MAX, type MarkTool } from "../../editor/commentMarks";
 import { Spinner } from "../ui/spinner";
@@ -30,9 +30,9 @@ const TOOLS: ReadonlyArray<{
   readonly label: string;
   readonly icon: typeof SquareIcon;
 }> = [
-  { id: "box", label: "Box", icon: SquareIcon },
-  { id: "arrow", label: "Arrow", icon: MoveUpRightIcon },
-  { id: "pen", label: "Pen", icon: PencilIcon },
+  { id: "box", label: "Draw a box", icon: SquareIcon },
+  { id: "arrow", label: "Draw an arrow", icon: MoveUpRightIcon },
+  { id: "pen", label: "Draw freehand", icon: PencilIcon },
 ];
 
 export function CommentBar(props: {
@@ -52,7 +52,10 @@ export function CommentBar(props: {
   readonly message: string | null;
   readonly onSave: () => void;
   readonly onCancel: () => void;
+  /** The note's field, so a finished mark can hand the keys back to it. */
+  readonly onNoteElement: (element: HTMLTextAreaElement | null) => void;
 }) {
+  const note = useRef<HTMLTextAreaElement | null>(null);
   const noteId = useId();
   const messageId = useId();
   const trimmed = props.note.trim();
@@ -64,11 +67,21 @@ export function CommentBar(props: {
   return (
     <div className="flex shrink-0 flex-col gap-1.5" data-testid="comment-bar">
       <div className="flex min-h-7 items-center gap-1">
-        <div role="toolbar" aria-label="Marks" className="flex items-center gap-1">
+        <div
+          role="toolbar"
+          aria-label="Marks"
+          className="flex items-center gap-1"
+          // A tool picked with the mouse is followed by typing: the note takes the keys back.
+          // Picked from the keyboard (no pointer, `detail` 0), focus stays on the tool.
+          onClick={(event) => {
+            if (event.detail > 0) note.current?.focus({ preventScroll: true });
+          }}
+        >
           {TOOLS.map((tool) => (
             <IconAction
               key={tool.id}
               label={tool.label}
+              tooltipSide="top"
               pressed={props.canDraw && props.tool === tool.id}
               disabled={!props.canDraw}
               onClick={() => props.onTool(tool.id)}
@@ -77,10 +90,20 @@ export function CommentBar(props: {
             </IconAction>
           ))}
           <span aria-hidden className="mx-1 h-4 w-px bg-border" />
-          <IconAction label="Undo last mark" disabled={props.marks === 0} onClick={props.onUndo}>
+          <IconAction
+            label="Undo last mark"
+            tooltipSide="top"
+            disabled={props.marks === 0}
+            onClick={props.onUndo}
+          >
             <Undo2Icon aria-hidden />
           </IconAction>
-          <IconAction label="Clear marks" disabled={props.marks === 0} onClick={props.onClear}>
+          <IconAction
+            label="Clear marks"
+            tooltipSide="top"
+            disabled={props.marks === 0}
+            onClick={props.onClear}
+          >
             <EraserIcon aria-hidden />
           </IconAction>
         </div>
@@ -91,12 +114,13 @@ export function CommentBar(props: {
         </span>
         <div className="ms-auto flex shrink-0 items-center gap-1">
           {props.saving ? <Spinner aria-label="Saving the comment" /> : null}
-          <IconAction label="Cancel" shortcut="Esc" onClick={props.onCancel}>
+          <IconAction label="Cancel" shortcut="Esc" tooltipSide="top" onClick={props.onCancel}>
             <XIcon aria-hidden />
           </IconAction>
           <IconAction
             label="Save comment"
             shortcut="Enter"
+            tooltipSide="top"
             disabled={trimmed === "" || props.saving}
             onClick={props.onSave}
           >
@@ -109,6 +133,10 @@ export function CommentBar(props: {
       </label>
       <div className="relative">
         <textarea
+          ref={(element) => {
+            note.current = element;
+            props.onNoteElement(element);
+          }}
           id={noteId}
           value={props.note}
           maxLength={COMMENT_NOTE_MAX}

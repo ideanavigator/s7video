@@ -19,7 +19,14 @@ export interface TimelinePin {
   readonly state: CommentState;
   /** What a screen reader says: "Comment at 0:12: cut this look-away". */
   readonly label: string;
+  /** Its place among the comments on the same frame, from 0; each dot sits a little further right. */
+  readonly stack?: number | undefined;
+  /** What the tooltip says for comments that share a frame: "2 comments at 0:10". */
+  readonly tooltip?: string | undefined;
 }
+
+/** How far the dot of each further comment on one frame sits from the one before. */
+const STACK_STEP_PX = 5;
 
 const PIN_COLOUR: Record<CommentState, string> = {
   open: "bg-primary",
@@ -66,7 +73,12 @@ export function TimelinePins(props: {
                 aria-label={pin.label}
                 tabIndex={pin.id === tabStop ? 0 : -1}
                 className="group pointer-events-auto absolute -top-px flex h-6 w-6 -translate-x-1/2 cursor-pointer items-end justify-center rounded-sm pb-0.5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-                style={{ left: spanX(pin.frame, props.durationFrames) }}
+                style={{
+                  left: spanX(pin.frame, props.durationFrames),
+                  marginLeft: (pin.stack ?? 0) * STACK_STEP_PX,
+                  // The first comment of a frame takes the press on its spot.
+                  zIndex: pin.stack === 0 ? 1 : undefined,
+                }}
                 onClick={() => props.onPin(pin.id)}
                 onKeyDown={(event) => onKeyDown(event, index)}
               >
@@ -81,7 +93,7 @@ export function TimelinePins(props: {
               </button>
             }
           />
-          <TooltipPopup side="top">{pin.label}</TooltipPopup>
+          <TooltipPopup side="top">{pin.tooltip ?? pin.label}</TooltipPopup>
         </Tooltip>
       ))}
     </div>

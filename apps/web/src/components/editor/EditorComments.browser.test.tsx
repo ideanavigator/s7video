@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 s7video contributors
 // SPDX-License-Identifier: MIT
 /** S7V-083: comment mode, the ruler's pins and the Comments tab in the Editor, with RPC mocks. */
-import { scopedProjectKey } from "@t3tools/client-runtime/environment";
+import { scopedProjectKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   CommentAnnotation,
   type CommentId,
@@ -12,10 +12,14 @@ import {
   EnvironmentId,
   type MediaAsset,
   ProjectId,
+  type ScopedThreadRef,
+  ThreadId,
+  type TranscribeModelsStatus,
   commentStillPath,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
+import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -34,6 +38,12 @@ const state = vi.hoisted(() => ({
   edit: { _tag: "loading" } as ProjectEditState,
   library: { _tag: "loading" } as MediaLibraryState,
   comments: { _tag: "loading" } as ProjectCommentsState,
+  speech: null as TranscribeModelsStatus | null,
+}));
+/** Holds the next burn-in until the test lets it go; `last` settles when that burn has. */
+const burn = vi.hoisted(() => ({
+  hold: null as Promise<void> | null,
+  last: Promise.resolve() as Promise<unknown>,
 }));
 const commands = vi.hoisted(() => ({
   frameStill: vi.fn(),
@@ -63,8 +73,22 @@ vi.mock(import("../../editor/editStore"), async (importOriginal) => ({
   useTranscriptionJobs: () => ({ transcribe: null, download: null }),
   useProjectVersions: () => ({ _tag: "loading" }) as never,
   useCaptionStills: () => ({ _tag: "none" }) as never,
-  useSpeechModelStatus: () => null,
+  useSpeechModelStatus: () => state.speech,
 }));
+vi.mock(import("../../editor/commentMarks"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    burnMarks: (input: Parameters<typeof actual.burnMarks>[0]) => {
+      const { hold } = burn;
+      burn.hold = null;
+      const burned =
+        hold === null ? actual.burnMarks(input) : hold.then(() => actual.burnMarks(input));
+      burn.last = burned;
+      return burned;
+    },
+  };
+});
 vi.mock(import("../../editor/commentStore"), async (importOriginal) => ({
   ...(await importOriginal()),
   useProjectComments: () => state.comments,
@@ -108,12 +132,19 @@ vi.mock(import("../../assets/assetUrls"), () => ({
 
 import "../../index.css";
 
+import { useCommentCommand } from "../../editor/commentCommand";
+import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { shouldTypeToFocusComposer } from "../chat/composerFocusRedirect";
 import { NOTE_PLACEHOLDER } from "./CommentBar";
 import { STILL_FAILED_TEXT, STILL_LOADING_TEXT } from "./CommentLayer";
-import { SAVED_WITHOUT_PICTURE } from "./commentMode";
+import { NO_CLIP_TEXT, NO_CLIP_TITLE, SAVED_WITHOUT_PICTURE } from "./commentMode";
 import { COMMENTS_DAMAGED_TEXT, COMMENTS_EMPTY_TEXT } from "./CommentsTab";
 import EditorPanel, { COMMENT_OFF_TEXT } from "./EditorPanel";
+import { SPEECH_MODEL_FOLDED, SPEECH_MODEL_PROMPT } from "./SpeechModelPrompt";
+
+const BOX = "Draw a box";
+const ARROW = "Draw an arrow";
+const PEN = "Draw freehand";
 
 const SHOTS = "../../../../../test-results/S7V-083";
 const FPS = { num: 30, den: 1 };
@@ -191,6 +222,33 @@ const syntheticStill = (canvas: Canvas) => {
   context.fillRect(width * 0.3, height * 0.25, width * 0.4, height * 0.45);
   context.fillStyle = "rgb(250, 250, 250)";
   context.fillRect(width * 0.15, height * 0.8, width * 0.7, height * 0.06);
+  // Yellow, where a flat orange mark is hardest to see.
+  context.fillStyle = "rgb(250, 210, 40)";
+  context.fillRect(width * 0.05, height * 0.05, width * 0.3, height * 0.1);
+  return {
+    pngBase64: element.toDataURL("image/png").slice("data:image/png;base64,".length),
+    width,
+    height,
+  };
+};
+
+/** Footage that is nearly all light: white, yellow and a warm skin tone. */
+const lightStill = (canvas: Canvas) => {
+  const scale = 960 / Math.max(canvas.width, canvas.height);
+  const width = Math.round(canvas.width * scale);
+  const height = Math.round(canvas.height * scale);
+  const element = document.createElement("canvas");
+  element.width = width;
+  element.height = height;
+  const context = element.getContext("2d")!;
+  context.fillStyle = "rgb(250, 250, 250)";
+  context.fillRect(0, 0, width, height);
+  context.fillStyle = "rgb(250, 210, 40)";
+  context.fillRect(0, height * 0.05, width, height * 0.2);
+  context.fillStyle = "rgb(254, 154, 0)";
+  context.fillRect(0, height * 0.75, width, height * 0.2);
+  context.fillStyle = "rgb(230, 190, 160)";
+  context.fillRect(width * 0.3, height * 0.3, width * 0.4, height * 0.4);
   return {
     pngBase64: element.toDataURL("image/png").slice("data:image/png;base64,".length),
     width,
@@ -268,6 +326,8 @@ const reset = (canvas?: Canvas) => {
   confirm.request.mockClear();
   setEdit(canvas);
   setComments([]);
+  state.speech = null;
+  burn.hold = null;
   useEditPlayerStore.getState().setSource(projectKey, { kind: "edit" });
   commands.frameStill.mockImplementation(async () => success(syntheticStill(canvas ?? PORTRAIT)));
   commands.still.mockImplementation(async () =>
@@ -279,29 +339,56 @@ const reset = (canvas?: Canvas) => {
   );
 };
 
-const panel = () => <EditorPanel environmentId={environmentId} projectId={projectId} />;
+const threadA = scopeThreadRef(environmentId, ThreadId.make("thread-a"));
+const threadB = scopeThreadRef(environmentId, ThreadId.make("thread-b"));
+const maximized = (thread: ScopedThreadRef) =>
+  selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, thread).maximized === true;
 
-/** The app at its window size, as `EditorPanel.browser.test.tsx` lays it out (S7V-076). */
-const layout = () =>
-  render(
+/**
+ * The app at its window size, as `EditorPanel.browser.test.tsx` lays it out (S7V-076). With a
+ * chat (`thread`), the panel takes the chat column's room while that chat's panel is maximized,
+ * as the app does.
+ */
+function Stage(props: {
+  readonly thread?: ScopedThreadRef | undefined;
+  readonly children: ReactNode;
+}) {
+  const { thread } = props;
+  const wide = useRightPanelStore(
+    (store) =>
+      thread !== undefined &&
+      selectThreadRightPanelState(store.byThreadKey, thread).maximized === true,
+  );
+  return (
     <div className="flex h-screen w-screen bg-background text-foreground">
       <div className="w-[255px] shrink-0 border-r text-sm text-muted-foreground">
         Sidebar (stand-in)
       </div>
       <div className="flex min-w-0 flex-1">
-        <div className="flex min-w-0 flex-1 items-center justify-center border-r text-sm text-muted-foreground">
-          Chat column (stand-in)
-        </div>
-        <div className="flex h-full flex-col" style={{ width: "60%" }}>
+        {wide ? null : (
+          <div className="flex min-w-0 flex-1 items-center justify-center border-r text-sm text-muted-foreground">
+            Chat column (stand-in)
+          </div>
+        )}
+        <div className="flex h-full flex-col" style={{ width: wide ? "100%" : "60%" }}>
           <div className="flex h-[52px] shrink-0 items-center border-b px-3 text-sm text-muted-foreground">
             Panel tabs (stand-in)
           </div>
-          <div className="min-h-0 flex-1">{panel()}</div>
+          <div className="min-h-0 flex-1">{props.children}</div>
         </div>
       </div>
-    </div>,
-    { router: false },
+    </div>
   );
+}
+
+/** A new panel element each time, so a rerender reads the mocked stores again. */
+const stage = (thread?: ScopedThreadRef) => (
+  <Stage thread={thread}>
+    <EditorPanel environmentId={environmentId} projectId={projectId} threadRef={thread} />
+  </Stage>
+);
+
+const layout = (thread?: ScopedThreadRef) => render(stage(thread), { router: false });
 
 const commentButton = () => page.getByTestId("editor-comment");
 const layer = () => document.querySelector<HTMLElement>("[data-testid=comment-layer]")!;
@@ -309,10 +396,27 @@ const note = () => page.getByRole("textbox", { name: "Comment", exact: true });
 const marks = () =>
   [...layer().querySelectorAll("[data-mark]")].map((mark) => mark.getAttribute("data-mark"));
 const picture = () => document.querySelector<HTMLElement>("[data-canvas]")!.getBoundingClientRect();
+const player = () => document.querySelector<HTMLElement>("[role=group][aria-label^=Player]")!;
+const commentRow = (entry: CommentView) =>
+  document.querySelector<HTMLElement>(`[data-comment="${entry.comment.id}"]`)!;
+const mainOf = (entry: CommentView) =>
+  commentRow(entry).querySelector<HTMLElement>("[data-comment-main]");
+const withState = (entry: CommentView, next: CommentState): CommentView => ({
+  ...entry,
+  comment: { ...entry.comment, state: next },
+});
+/** A request the test answers when it chooses. */
+const deferred = <A,>() => {
+  let resolve!: (value: A) => void;
+  const promise = new Promise<A>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+};
 
 /** Presses C with focus on the player, as after a pause. */
 const pressC = async () => {
-  await act(() => document.querySelector<HTMLElement>("[role=group][aria-label^=Player]")!.focus());
+  await act(() => player().focus());
   await userEvent.keyboard("c");
 };
 
@@ -359,6 +463,24 @@ const pixelOf = async (pngBase64: string, x: number, y: number) => {
   return { r: r!, g: g!, b: b!, width: canvas.width, height: canvas.height };
 };
 
+/** How bright the saved picture is down a column, around a share `y` of the frame. */
+const brightnessDown = async (pngBase64: string, x: number, y: number, reach: number) => {
+  const image = new Image();
+  image.src = `data:image/png;base64,${pngBase64}`;
+  await image.decode();
+  const canvas = document.createElement("canvas");
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  const context = canvas.getContext("2d")!;
+  context.drawImage(image, 0, 0);
+  const top = Math.round(y * canvas.height) - reach;
+  const { data } = context.getImageData(Math.round(x * canvas.width), top, 1, reach * 2 + 1);
+  return Array.from({ length: reach * 2 + 1 }, (_, row) => {
+    const at = row * 4;
+    return Math.round((data[at]! + data[at + 1]! + data[at + 2]!) / 3);
+  });
+};
+
 const theme = (name: "dark" | "light") => {
   document.documentElement.classList.toggle("dark", name === "dark");
   return { [Symbol.dispose]: () => document.documentElement.classList.remove("dark") };
@@ -380,16 +502,19 @@ describe("Editor comments", () => {
     await expect.element(screen.getByTestId("comment-still")).toBeVisible();
     await expect.element(screen.getByText("Comment at 0:12")).toBeVisible();
     const tools = screen.getByRole("toolbar", { name: "Marks" });
-    for (const name of ["Box", "Arrow", "Pen", "Undo last mark", "Clear marks"]) {
+    for (const name of [BOX, ARROW, PEN, "Undo last mark", "Clear marks"]) {
       await expect.element(tools.getByRole("button", { name, exact: true })).toBeVisible();
     }
     await expect
-      .element(tools.getByRole("button", { name: "Box" }))
+      .element(tools.getByRole("button", { name: BOX }))
       .toHaveAttribute("aria-pressed", "true");
-    // The player holds its frame: its own controls wait, and the tabs make room.
-    expect(
-      screen.getByRole("button", { name: "Play", exact: true }).element().closest("[inert]"),
-    ).not.toBeNull();
+    // The player holds its frame: its own controls wait, and look it, and the tabs make room.
+    const controls = screen
+      .getByRole("button", { name: "Play", exact: true })
+      .element()
+      .closest("[inert]");
+    expect(controls).not.toBeNull();
+    expect(getComputedStyle(controls!).opacity).toBe("0.6");
     expect(screen.getByRole("tablist", { name: "Editor views" }).query()).toBeNull();
     await expect.element(screen.getByPlaceholder(NOTE_PLACEHOLDER)).toBeVisible();
 
@@ -401,10 +526,28 @@ describe("Editor comments", () => {
     await expect.element(screen.getByRole("tablist", { name: "Editor views" })).toBeVisible();
     expect(document.querySelector("[data-testid=comment-bar]")).toBeNull();
     expect(commands.create).not.toHaveBeenCalled();
-    // Focus stays in the Editor, so the next C is the Editor's again.
-    await expect.element(commentButton()).toHaveFocus();
+    // The keys go back to the player, so the next C is the Editor's again.
+    await expect.poll(() => document.activeElement).toBe(player());
     await userEvent.keyboard("c");
     await expect.element(note()).toHaveValue("");
+
+    // Escape that only ends an input method's composition leaves the comment as it is.
+    await userEvent.keyboard("ni");
+    await act(() =>
+      note()
+        .element()
+        .dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Escape",
+            isComposing: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        ),
+    );
+    await expect.element(note()).toHaveValue("ni");
+    await userEvent.keyboard("{Escape}");
+    expect(document.querySelector("[data-testid=comment-bar]")).toBeNull();
   });
 
   it("keeps plain C and S in the Editor: the chat's type-to-focus leaves them alone", async () => {
@@ -443,15 +586,30 @@ describe("Editor comments", () => {
     await expect.element(screen.getByTestId("comment-still")).toBeVisible();
 
     await dragOnPicture([0.2, 0.1], [0.6, 0.3]);
-    await screen.getByRole("button", { name: "Arrow", exact: true }).click();
+    // Picking a tool, drawing and undoing with the mouse all hand the keys back to the note.
+    await screen.getByRole("button", { name: ARROW, exact: true }).click();
+    await expect.element(note()).toHaveFocus();
+    await expect
+      .element(screen.getByRole("button", { name: ARROW, exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
+    await act(() => (document.activeElement as HTMLElement).blur());
     await dragOnPicture([0.9, 0.9], [0.5, 0.6]);
-    await screen.getByRole("button", { name: "Pen", exact: true }).click();
+    await expect.element(note()).toHaveFocus();
+    await screen.getByRole("button", { name: PEN, exact: true }).click();
     await dragOnPicture([0.1, 0.7], [0.3, 0.75]);
     expect(marks()).toEqual(["box", "arrow", "pen"]);
     await screen.getByRole("button", { name: "Undo last mark" }).click();
     expect(marks()).toEqual(["box", "arrow"]);
+    await expect.element(note()).toHaveFocus();
+    // From the keyboard a tool keeps focus, so the next Tab goes on along the toolbar.
+    const boxTool = screen.getByRole("button", { name: BOX, exact: true });
+    await act(() => (boxTool.element() as HTMLElement).focus());
+    await userEvent.keyboard("{Enter}");
+    await expect.element(boxTool).toHaveAttribute("aria-pressed", "true");
+    await expect.element(boxTool).toHaveFocus();
+    await act(() => (note().element() as HTMLElement).focus());
 
-    await note().fill("make this brighter");
+    await userEvent.keyboard("make this brighter");
     // Shift+Enter is a new line; Enter saves.
     await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
     expect(commands.create).not.toHaveBeenCalled();
@@ -496,6 +654,14 @@ describe("Editor comments", () => {
     probe.fillRect(0, 0, 1, 1);
     const [r, g, b] = probe.getImageData(0, 0, 1, 1).data;
     expect([edge.r, edge.g, edge.b]).toEqual([r, g, b]);
+    // A dark edge runs along both sides of the colour, darker than the frame it is on.
+    const down = await brightnessDown(input.stillPng, 0.4, 0.1, 12);
+    const bright = down.findIndex((value) => value > 120);
+    const lastBright = down.findLastIndex((value) => value > 120);
+    const frame = Math.round((40 + 60 + 90) / 3);
+    expect(bright).toBeGreaterThan(0);
+    expect(Math.min(...down.slice(0, bright))).toBeLessThan(frame - 20);
+    expect(Math.min(...down.slice(lastBright + 1))).toBeLessThan(frame - 20);
 
     // Back to the edit, on the Comments tab; nothing was asked of the edit.
     await expect
@@ -503,6 +669,14 @@ describe("Editor comments", () => {
       .toHaveAttribute("aria-selected", "true");
     expect(document.querySelector("[data-testid=comment-bar]")).toBeNull();
     expect(toasts.add).not.toHaveBeenCalled();
+    // The keys are the player's again: Space plays, it does not start another comment, and the
+    // Comment button's tooltip is not left over the picture.
+    await expect.poll(() => document.activeElement).toBe(player());
+    expect(page.getByText("Comment on this moment (C)").query()).toBeNull();
+    await userEvent.keyboard(" ");
+    await expect.element(screen.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+    expect(document.querySelector("[data-testid=comment-bar]")).toBeNull();
+    await userEvent.keyboard(" ");
   });
 
   it("gives the same marks at 1180 and at 1440 wide", async () => {
@@ -560,7 +734,7 @@ describe("Editor comments", () => {
     await using screen = await layout();
     await commentButton().click();
     await expect.element(screen.getByText(STILL_FAILED_TEXT)).toBeVisible();
-    for (const name of ["Box", "Arrow", "Pen"]) {
+    for (const name of [BOX, ARROW, PEN]) {
       await expect.element(screen.getByRole("button", { name, exact: true })).toBeDisabled();
     }
     await note().fill("too dark here");
@@ -582,7 +756,7 @@ describe("Editor comments", () => {
     await using screen = await layout();
     await commentButton().click();
     await expect.element(screen.getByText(STILL_LOADING_TEXT)).toBeVisible();
-    await expect.element(screen.getByRole("button", { name: "Box", exact: true })).toBeDisabled();
+    await expect.element(screen.getByRole("button", { name: BOX, exact: true })).toBeDisabled();
     await note().fill("the music is too loud");
     await screen.getByRole("button", { name: "Save comment" }).click();
     await vi.waitFor(() => expect(commands.create).toHaveBeenCalledTimes(1));
@@ -592,24 +766,40 @@ describe("Editor comments", () => {
     await vi.waitFor(() => expect(document.querySelector("[data-testid=comment-bar]")).toBeNull());
   });
 
-  it("keeps the note when the server refuses: a gap, then an edit that moved on", async () => {
+  it("says at C that a gap has no clip to comment on, before anything is drawn", async () => {
+    reset();
+    await using _screen = await layout();
+    // Frame 460 is in the gap between the two clips.
+    await act(() => requestPlayerSeek(projectKey, 460));
+    await pressC();
+    expect(toasts.add).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        title: NO_CLIP_TITLE,
+        description: NO_CLIP_TEXT,
+      }),
+    );
+    expect(document.querySelector("[data-testid=comment-bar]")).toBeNull();
+    expect(commands.frameStill).not.toHaveBeenCalled();
+    // On a clip the same key starts the comment.
+    await act(() => requestPlayerSeek(projectKey, 480));
+    await userEvent.keyboard("c");
+    await expect.element(note()).toHaveFocus();
+  });
+
+  it("keeps the note when the store refuses: no clip after all, then an edit that moved on", async () => {
     await page.viewport(1440, 900);
     reset();
     await using screen = await layout();
-    // Frame 460 is in the gap between the two clips.
-    await act(() => requestPlayerSeek(projectKey, 460));
+    await act(() => requestPlayerSeek(projectKey, 90));
     await commentButton().click();
     await expect.element(screen.getByTestId("comment-still")).toBeVisible();
-    commands.create.mockResolvedValueOnce(
-      refused("no-clip", "There is no clip at this moment to comment on."),
-    );
+    const noClip =
+      "There is no clip at this moment. Move to a moment with a clip and comment there.";
+    commands.create.mockResolvedValueOnce(refused("no-clip", noClip));
     await note().fill("add a clip here");
     await userEvent.keyboard("{Enter}");
-    await expect
-      .element(screen.getByText("There is no clip at this moment to comment on."))
-      .toBeVisible();
+    await expect.element(screen.getByText(noClip)).toBeVisible();
     await expect.element(note()).toHaveValue("add a clip here");
-    expect(commands.create.mock.calls[0]![0]).toMatchObject({ input: { timelineFrame: 460 } });
 
     // The assistant changes the edit meanwhile: the frame is read again, once, in the new edit.
     commands.create.mockResolvedValueOnce(
@@ -619,24 +809,7 @@ describe("Editor comments", () => {
       ),
     );
     setEdit(PORTRAIT, 8);
-    await screen.rerender(
-      <div className="flex h-screen w-screen bg-background text-foreground">
-        <div className="w-[255px] shrink-0 border-r text-sm text-muted-foreground">
-          Sidebar (stand-in)
-        </div>
-        <div className="flex min-w-0 flex-1">
-          <div className="flex min-w-0 flex-1 items-center justify-center border-r text-sm text-muted-foreground">
-            Chat column (stand-in)
-          </div>
-          <div className="flex h-full flex-col" style={{ width: "60%" }}>
-            <div className="flex h-[52px] shrink-0 items-center border-b px-3 text-sm text-muted-foreground">
-              Panel tabs (stand-in)
-            </div>
-            <div className="min-h-0 flex-1">{panel()}</div>
-          </div>
-        </div>
-      </div>,
-    );
+    await screen.rerender(stage());
     await userEvent.keyboard("{Enter}");
     await expect
       .element(screen.getByText(/The edit changed while you were writing/u))
@@ -649,8 +822,67 @@ describe("Editor comments", () => {
     });
   });
 
+  it("drops a save that comes back after its comment was left", async () => {
+    reset();
+    await using screen = await layout();
+    await act(() => requestPlayerSeek(projectKey, 90));
+    await pressC();
+    await expect.element(screen.getByTestId("comment-still")).toBeVisible();
+
+    // Esc while the picture is being made: nothing is saved.
+    const picture = deferred<void>();
+    burn.hold = picture.promise;
+    await userEvent.keyboard("too dark{Enter}");
+    await expect.element(screen.getByRole("status", { name: "Saving the comment" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    expect(document.querySelector("[data-testid=comment-bar]")).toBeNull();
+    await act(async () => {
+      picture.resolve();
+      await burn.last;
+    });
+    expect(commands.create).not.toHaveBeenCalled();
+
+    // Esc while the store answers, and a new comment begun elsewhere: the old save's refusal
+    // must not read the old frame into the new comment, nor its success close it.
+    for (const answer of [
+      refused("edit-changed", "The edit changed while you were writing."),
+      success(view({ frame: 90 })),
+    ]) {
+      commands.create.mockReset();
+      const store = deferred<typeof answer>();
+      commands.create.mockReturnValueOnce(store.promise);
+      await act(() => requestPlayerSeek(projectKey, 90));
+      await pressC();
+      await expect.element(screen.getByTestId("comment-still")).toBeVisible();
+      await userEvent.keyboard("old note{Enter}");
+      await vi.waitFor(() => expect(commands.create).toHaveBeenCalledTimes(1));
+      await userEvent.keyboard("{Escape}");
+      await act(() => requestPlayerSeek(projectKey, 200));
+      await pressC();
+      await expect.element(screen.getByTestId("comment-still")).toBeVisible();
+      await userEvent.keyboard("new note");
+      const stills = commands.frameStill.mock.calls.length;
+      await act(async () => {
+        store.resolve(answer);
+        await store.promise;
+      });
+      expect(commands.frameStill).toHaveBeenCalledTimes(stills);
+      expect(commands.frameStill.mock.lastCall![0]).toMatchObject({
+        input: { timelineFrame: 200 },
+      });
+      await expect.element(note()).toHaveValue("new note");
+      await expect.element(screen.getByText("Comment at 0:06")).toBeVisible();
+      expect(screen.getByText(/The edit changed/u).query()).toBeNull();
+      await userEvent.keyboard("{Escape}");
+      await expect
+        .element(screen.getByRole("tab", { name: "Versions" }))
+        .toHaveAttribute("aria-selected", "true");
+    }
+  });
+
   it("turns Comment off, with the reason, while a version or a clip from Media plays", async () => {
     reset();
+    setComments([view({ frame: 360 })]);
     const ready = state.edit as Extract<ProjectEditState, { _tag: "ready" }>;
     for (const source of [
       { kind: "version", n: 3, document: ready.snapshot.document },
@@ -669,6 +901,10 @@ describe("Editor comments", () => {
       await pressC();
       expect(document.querySelector("[data-testid=comment-bar]")).toBeNull();
       expect(commands.frameStill).not.toHaveBeenCalled();
+      // The palette's "Add comment at playhead" is not offered, and the main edit's pins are
+      // not laid over another timeline.
+      expect(useCommentCommand.getState().start).toBeNull();
+      expect(document.querySelector("[data-timeline-pin]")).toBeNull();
       // The way back is the one the Editor already has.
       await expect
         .element(
@@ -812,15 +1048,289 @@ describe("Editor comments", () => {
       await act(() => requestPlayerSeek(projectKey, 420));
       expect(screen.getByRole("img", { name: /^Marks of the comment/u }).query()).toBeNull();
 
-      // Arrow keys walk the pins in the order they sit on the ruler.
-      await act(() => (pin.element() as HTMLElement).focus());
-      await userEvent.keyboard("{ArrowRight}");
-      expect(document.activeElement?.getAttribute("aria-label")).toBe(
+      // Arrow keys walk the pins in the order they sit on the ruler, whatever order they were
+      // made in.
+      const first = pins.getByRole("button", { name: "Comment at 0:05: trim the start" });
+      await act(() => (first.element() as HTMLElement).focus());
+      const walked: Array<string | null> = [];
+      for (const key of ["{ArrowRight}", "{ArrowRight}", "{ArrowRight}", "{ArrowLeft}"]) {
+        await userEvent.keyboard(key);
+        walked.push(document.activeElement?.getAttribute("aria-label") ?? null);
+      }
+      expect(walked).toEqual([
+        "Comment at 0:12: cut this look-away",
         "Comment at 0:20: caption too small",
-      );
+        "Comment at 0:20: caption too small",
+        "Comment at 0:12: cut this look-away",
+      ]);
       expect(seeks).toEqual([360, 420]);
     } finally {
       stop();
+    }
+  });
+
+  it("keeps focus in the list after a row's action, so the next C is still the Editor's", async () => {
+    reset();
+    const early = view({ frame: 150, note: "trim the start" });
+    const late = view({ frame: 360, note: "cut this look-away" });
+    setComments([early, late]);
+    for (const command of [commands.update, commands.remove, commands.reopen, commands.dismiss]) {
+      command.mockResolvedValue(success(early));
+    }
+    await using screen = await layout();
+    await screen.getByRole("tab", { name: "Comments (2)" }).click();
+    /** The store's answer arrives as a new list. */
+    const listBecomes = async (comments: ReadonlyArray<CommentView>) => {
+      setComments(comments);
+      await screen.rerender(stage());
+    };
+    /** C from where focus is: comment mode opens, and Esc leaves it. */
+    const cStartsAComment = async () => {
+      await userEvent.keyboard("c");
+      await expect.element(note()).toHaveFocus();
+      await userEvent.keyboard("{Escape}");
+      expect(document.querySelector("[data-testid=comment-bar]")).toBeNull();
+    };
+
+    // Dismiss and Reopen take their own button away: the row keeps focus.
+    await screen.getByRole("button", { name: "Dismiss comment at 0:05" }).click();
+    await vi.waitFor(() => expect(commands.dismiss).toHaveBeenCalledTimes(1));
+    await listBecomes([withState(early, "dismissed"), late]);
+    expect(screen.getByRole("button", { name: "Dismiss comment at 0:05" }).query()).toBeNull();
+    expect(document.activeElement).toBe(mainOf(early));
+    await cStartsAComment();
+    await screen.getByRole("button", { name: "Reopen comment at 0:05" }).click();
+    await vi.waitFor(() => expect(commands.reopen).toHaveBeenCalledTimes(1));
+    await listBecomes([early, late]);
+    expect(document.activeElement).toBe(mainOf(early));
+
+    // The note's editor gives focus back to its row, saved or left.
+    await screen.getByRole("button", { name: "Edit comment at 0:05" }).click();
+    await userEvent.keyboard("{Escape}");
+    expect(document.activeElement).toBe(mainOf(early));
+    await screen.getByRole("button", { name: "Edit comment at 0:05" }).click();
+    await userEvent.keyboard("trim two seconds{Enter}");
+    await vi.waitFor(() => expect(commands.update).toHaveBeenCalledTimes(1));
+    await expect.poll(() => document.activeElement).toBe(mainOf(early));
+    await userEvent.keyboard("s");
+    expect(document.activeElement).toBe(mainOf(early));
+
+    // Delete moves focus to the row that follows, and from the last row to the empty line.
+    await screen.getByRole("button", { name: "Delete comment at 0:05" }).click();
+    await vi.waitFor(() => expect(commands.remove).toHaveBeenCalledTimes(1));
+    await listBecomes([late]);
+    expect(document.activeElement).toBe(mainOf(late));
+    await cStartsAComment();
+    await screen.getByRole("tab", { name: "Comments (1)" }).click();
+    await screen.getByRole("button", { name: "Delete comment at 0:12" }).click();
+    await vi.waitFor(() => expect(commands.remove).toHaveBeenCalledTimes(2));
+    await listBecomes([]);
+    expect(document.activeElement).toBe(document.querySelector("[data-comments-empty]"));
+    await cStartsAComment();
+  });
+
+  it("shows comments that share a frame as two dots, and says how many on the pin", async () => {
+    reset();
+    const one = view({ frame: 300, note: "first" });
+    const two = view({ frame: 300, note: "second" });
+    setComments([view({ frame: 600, note: "later" }), two, one]);
+    await using screen = await layout();
+    const pins = screen.getByRole("group", { name: "Comments on the timeline" });
+    await expect.element(pins).toBeInTheDocument();
+    const buttons = () => pins.getByRole("button").elements() as HTMLElement[];
+    expect(buttons().map((pin) => pin.getAttribute("aria-label"))).toEqual([
+      "Comment at 0:10: first",
+      "Comment at 0:10: second",
+      "Comment at 0:20: later",
+    ]);
+    const [left, right] = buttons().map((pin) => pin.getBoundingClientRect());
+    expect(right!.left - left!.left).toBe(5);
+    // The spot is the first comment's; the second keeps the sliver its dot adds on the right.
+    const under = (x: number) =>
+      document
+        .elementFromPoint(x, left!.top + left!.height / 2)
+        ?.closest("[data-timeline-pin]")
+        ?.getAttribute("aria-label");
+    expect(under(left!.left + 12)).toBe("Comment at 0:10: first");
+    expect(under(right!.right - 2)).toBe("Comment at 0:10: second");
+    const first = pins.getByRole("button", { name: "Comment at 0:10: first" });
+    await first.hover();
+    await expect.element(page.getByText("2 comments at 0:10")).toBeVisible();
+    await first.click();
+    expect(commentRow(one).getAttribute("data-shown")).toBe("true");
+    expect(commentRow(two).getAttribute("data-shown")).toBe("false");
+  });
+
+  it("fits a comment's row in the tab's one row, with or without a status line", async () => {
+    await page.viewport(1180, 760);
+    reset();
+    const long = "this caption is too small to read on a phone and it sits over the speaker's face";
+    setComments([
+      view({ frame: 30, note: long }),
+      view({ frame: 150, note: long, state: "resolved", fixed: { version: 15, note: long } }),
+      view({ frame: { cutIn: 16 }, note: long }),
+    ]);
+    await using screen = await layout();
+    await screen.getByRole("tab", { name: /^Comments/u }).click();
+    await expect.element(screen.getByRole("list", { name: "Comments" })).toBeVisible();
+    const rows = [...document.querySelectorAll<HTMLElement>("[data-comment]")];
+    expect(rows).toHaveLength(3);
+    for (const row of rows) expect(row.getBoundingClientRect().height).toBeLessThanOrEqual(60);
+  });
+
+  it("gives the chat its room back however a wide picture's comment ends", async () => {
+    await page.viewport(1180, 760);
+    reset(LANDSCAPE);
+    // The Editor is open in both chats' panels, as it is whenever this panel is on screen.
+    for (const thread of [threadA, threadB]) {
+      useRightPanelStore.getState().openEditor(thread, projectId);
+    }
+    const start = async () => {
+      await commentButton().click();
+      await expect.element(page.getByTestId("comment-still")).toBeVisible();
+    };
+    {
+      await using screen = await layout(threadA);
+      await expect.element(commentButton()).toBeVisible();
+      await expect
+        .poll(
+          () =>
+            document.querySelector<HTMLElement>("[data-testid=editor-player-area]")!.style
+              .minHeight,
+        )
+        .not.toBe("");
+      const narrow = picture().width;
+      // Saved or left: the panel widens for the picture, then goes back.
+      await start();
+      expect(maximized(threadA)).toBe(true);
+      await expect.poll(() => picture().width).toBeGreaterThan(narrow);
+      await userEvent.keyboard("{Escape}");
+      await expect.poll(() => maximized(threadA)).toBe(false);
+      await expect.poll(() => picture().width).toBeCloseTo(narrow, 0);
+      await start();
+      await note().fill("crop tighter");
+      await userEvent.keyboard("{Enter}");
+      await vi.waitFor(() => expect(commands.create).toHaveBeenCalledTimes(1));
+      await expect.poll(() => maximized(threadA)).toBe(false);
+
+      // The Editor moves to another chat with the comment open.
+      await start();
+      expect(maximized(threadA)).toBe(true);
+      await screen.rerender(stage(threadB));
+      expect(maximized(threadA)).toBe(false);
+      expect(maximized(threadB)).toBe(false);
+      await userEvent.keyboard("{Escape}");
+
+      // The comment is hidden because the edit can no longer take one.
+      await screen.rerender(stage(threadA));
+      await start();
+      expect(maximized(threadA)).toBe(true);
+      const ready = state.edit as Extract<ProjectEditState, { _tag: "ready" }>;
+      await act(() =>
+        useEditPlayerStore
+          .getState()
+          .setSource(projectKey, { kind: "version", n: 3, document: ready.snapshot.document }),
+      );
+      await expect.poll(() => maximized(threadA)).toBe(false);
+      await act(() => useEditPlayerStore.getState().setSource(projectKey, { kind: "edit" }));
+      await userEvent.keyboard("{Escape}");
+
+      // The Editor closes with the comment open.
+      await start();
+      expect(maximized(threadA)).toBe(true);
+    }
+    expect(maximized(threadA)).toBe(false);
+
+    // A panel the creator widened themselves stays wide.
+    useRightPanelStore.getState().setMaximized(threadA, true);
+    {
+      await using _screen = await layout(threadA);
+      await start();
+      await userEvent.keyboard("{Escape}");
+      expect(document.querySelector("[data-testid=comment-bar]")).toBeNull();
+    }
+    expect(maximized(threadA)).toBe(true);
+    useRightPanelStore.getState().setMaximized(threadA, false);
+  });
+
+  it("offers the palette's Add comment at playhead while the edit can take a comment", async () => {
+    reset();
+    expect(useCommentCommand.getState().start).toBeNull();
+    {
+      await using screen = await layout();
+      await expect.element(commentButton()).toBeVisible();
+      await act(() => requestPlayerSeek(projectKey, 372));
+      const { start } = useCommentCommand.getState();
+      expect(start).not.toBeNull();
+      await act(() => start!());
+      await expect.element(screen.getByText("Comment at 0:12")).toBeVisible();
+      await expect.element(note()).toHaveFocus();
+      // Not offered a second time while one is being written.
+      expect(useCommentCommand.getState().start).toBeNull();
+    }
+    expect(useCommentCommand.getState().start).toBeNull();
+  });
+
+  it("folds the speech model's notice into an icon when it would hide the tabs", async () => {
+    reset();
+    state.speech = {
+      profiles: {
+        default: { sizeBytes: 3_744_329_895, downloadedBytes: 0, ready: false },
+        light: { sizeBytes: 2_287_244_626, downloadedBytes: 0, ready: false },
+      },
+      recommended: "default",
+      consent: "unasked",
+      loadedProfile: null,
+    } as TranscribeModelsStatus;
+    const within = (inner: Element, outer: Element) => {
+      const a = inner.getBoundingClientRect();
+      const b = outer.getBoundingClientRect();
+      return a.height > 0 && a.top >= b.top - 0.5 && a.bottom <= b.bottom + 0.5;
+    };
+    const tabRoom = () => document.querySelector<HTMLElement>("[data-testid=editor-tab-room]")!;
+
+    // At the smallest window the notice's line would leave the tabs no row: it folds.
+    await page.viewport(1180, 760);
+    {
+      await using screen = await layout();
+      const folded = screen.getByRole("button", { name: SPEECH_MODEL_FOLDED });
+      await expect.element(folded).toBeVisible();
+      expect(screen.getByRole("region", { name: "Speech model" }).query()).toBeNull();
+      expect(document.querySelector("[data-testid=editor-tabs-hint]")).toBeNull();
+      // Beside Comment, in the header.
+      expect(
+        folded.element().compareDocumentPosition(commentButton().element()) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).not.toBe(0);
+      // A saved comment is shown: its row is whole in the tab's room, under the picture.
+      await pressC();
+      await expect.element(screen.getByTestId("comment-still")).toBeVisible();
+      expect(screen.getByRole("button", { name: SPEECH_MODEL_FOLDED }).query()).toBeNull();
+      const saved = view({ frame: 0, note: "make this brighter" });
+      commands.create.mockResolvedValueOnce(success(saved));
+      await userEvent.keyboard("make this brighter{Enter}");
+      await vi.waitFor(() => expect(commands.create).toHaveBeenCalledTimes(1));
+      setComments([saved]);
+      await screen.rerender(stage());
+      await expect
+        .element(screen.getByRole("tab", { name: "Comments (1)" }))
+        .toHaveAttribute("aria-selected", "true");
+      await expect.poll(() => within(commentRow(saved), tabRoom())).toBe(true);
+      await expect.element(folded).toBeVisible();
+      // The notice's action is one press away, with "Not now" in the same dialog.
+      await folded.click();
+      await expect.element(page.getByRole("dialog")).toBeVisible();
+      await expect.element(page.getByRole("button", { name: "Not now" })).toBeVisible();
+    }
+
+    // With room for both, the notice stays a line and the tabs keep their row.
+    await page.viewport(1440, 1100);
+    {
+      await using screen = await layout();
+      await expect.element(screen.getByText(SPEECH_MODEL_PROMPT)).toBeVisible();
+      await expect.element(screen.getByRole("region", { name: "Speech model" })).toBeVisible();
+      expect(screen.getByRole("button", { name: SPEECH_MODEL_FOLDED }).query()).toBeNull();
+      expect(tabRoom().hidden).toBe(false);
     }
   });
 
@@ -931,7 +1441,10 @@ describe("Editor comments", () => {
         input: { projectId, commentId: open.comment.id },
       }),
     );
-    expect(confirm.request).toHaveBeenCalledTimes(1);
+    expect(confirm.request).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("Delete this comment?"),
+      { variant: "destructive", confirmLabel: "Delete" },
+    );
     await row(fixed).getByRole("button", { name: "Reopen comment at 0:05" }).click();
     await row(sent).getByRole("button", { name: "Dismiss comment at 0:20" }).click();
     await vi.waitFor(() => {
@@ -953,9 +1466,32 @@ describe("Editor comments", () => {
     await screen.getByRole("tab", { name: "Comments", exact: true }).click();
     await expect.element(screen.getByText(COMMENTS_EMPTY_TEXT)).toBeVisible();
     await expect.element(screen.getByText(COMMENTS_DAMAGED_TEXT)).toBeVisible();
+    await screen.unmount();
+
+    // With no comments the one sentence is read whole in the one row the tabs get.
+    for (const [w, h] of [
+      [1180, 760],
+      [1440, 900],
+    ] as const) {
+      await page.viewport(w, h);
+      setComments([]);
+      await using empty = await layout();
+      await empty.getByRole("tab", { name: "Comments", exact: true }).click();
+      const line = empty.getByText(COMMENTS_EMPTY_TEXT);
+      await expect.element(line).toBeVisible();
+      expect(COMMENTS_EMPTY_TEXT).toBe(
+        "No comments yet. Pause the video and press C to leave one.",
+      );
+      const room = document.querySelector("[data-testid=editor-tab-room]")!.getBoundingClientRect();
+      const text = document.createRange();
+      text.selectNodeContents(line.element());
+      const box = text.getBoundingClientRect();
+      expect(box.top).toBeGreaterThanOrEqual(room.top);
+      expect(box.bottom).toBeLessThanOrEqual(room.bottom);
+    }
+    await page.viewport(1440, 900);
     // Four tabs fit the panel on one line, with a two-digit count.
     setComments(Array.from({ length: 120 }, (_, index) => view({ frame: index * 5 })));
-    await screen.rerender(null);
     await using crowded = await layout();
     const tabs = crowded.getByRole("tablist", { name: "Editor views" }).getByRole("tab").elements();
     expect(tabs.map((tab) => tab.textContent)).toEqual([
@@ -976,6 +1512,14 @@ describe("Editor comments", () => {
       ["dark", 1180, 760],
       ["light", 1180, 760],
     ] as const;
+    /** The dialog has finished fading in, so the screenshot shows it as the viewer sees it. */
+    const dialogSettled = () =>
+      expect
+        .poll(() => {
+          const dialog = document.querySelector("[role=dialog]");
+          return dialog === null ? null : getComputedStyle(dialog).opacity;
+        })
+        .toBe("1");
     const several = () => {
       setComments([
         view({
@@ -1009,15 +1553,27 @@ describe("Editor comments", () => {
         await page.screenshot({ path: `${SHOTS}/02-comment-mode-empty-${name}-${w}.png` });
         await dragOnPicture([0.3, 0.25], [0.7, 0.7]);
         await page.screenshot({ path: `${SHOTS}/03-comment-mode-box-${name}-${w}.png` });
-        await screen.getByRole("button", { name: "Arrow", exact: true }).click();
+        await screen.getByRole("button", { name: ARROW, exact: true }).click();
         await dragOnPicture([0.9, 0.95], [0.72, 0.84]);
         await page.screenshot({ path: `${SHOTS}/04-comment-mode-arrow-${name}-${w}.png` });
-        await screen.getByRole("button", { name: "Pen", exact: true }).click();
+        await screen.getByRole("button", { name: PEN, exact: true }).click();
         await dragOnPicture([0.1, 0.1], [0.25, 0.12]);
         await note().fill("make this brighter");
         await page.screenshot({ path: `${SHOTS}/05-comment-mode-pen-and-note-${name}-${w}.png` });
-        await userEvent.keyboard("{Escape}");
+        await screen.getByRole("button", { name: BOX, exact: true }).hover();
+        await expect.element(page.getByText(BOX, { exact: true })).toBeVisible();
+        await page.screenshot({ path: `${SHOTS}/05b-tool-tooltip-above-${name}-${w}.png` });
+      },
+    );
 
+    it.each(sizes)(
+      "comment mode while the picture is slow, and without one (%s, %i)",
+      async (name, w, h) => {
+        await page.viewport(w, h);
+        using _theme = theme(name);
+        reset();
+        several();
+        await using screen = await layout();
         commands.frameStill.mockImplementation(() => new Promise(() => {}));
         await commentButton().click();
         await expect.element(screen.getByText(STILL_LOADING_TEXT)).toBeVisible();
@@ -1089,6 +1645,7 @@ describe("Editor comments", () => {
       await expect
         .element(page.getByRole("img", { name: /^The frame of the comment/u }))
         .toBeVisible();
+      await dialogSettled();
       await page.screenshot({ path: `${SHOTS}/12-comment-picture-full-size-${name}-${w}.png` });
       await userEvent.keyboard("{Escape}");
       await screen.unmount();
@@ -1099,6 +1656,109 @@ describe("Editor comments", () => {
       await expect.element(damaged.getByText(COMMENTS_DAMAGED_TEXT)).toBeVisible();
       await page.screenshot({ path: `${SHOTS}/13-comments-damaged-file-warning-${name}-${w}.png` });
     });
+
+    it.each(sizes)(
+      "marks on light and yellow footage, live and saved (%s, %i)",
+      async (name, w, h) => {
+        await page.viewport(w, h);
+        using _theme = theme(name);
+        reset();
+        commands.frameStill.mockImplementation(async () => success(lightStill(PORTRAIT)));
+        const saved = view({ frame: 0, note: "the logo is cut off" });
+        let burned = "";
+        commands.create.mockImplementation(
+          async ({ input }: { readonly input: { readonly stillPng: string } }) => {
+            burned = input.stillPng;
+            return success(saved);
+          },
+        );
+        commands.still.mockImplementation(async () => success({ pngBase64: burned }));
+        await using screen = await layout();
+        await commentButton().click();
+        await expect.element(screen.getByTestId("comment-still")).toBeVisible();
+        // A box on white and skin, a pen stroke along the yellow, an arrow into the orange.
+        await dragOnPicture([0.2, 0.28], [0.8, 0.72]);
+        await screen.getByRole("button", { name: PEN, exact: true }).click();
+        await dragOnPicture([0.1, 0.12], [0.9, 0.16]);
+        await screen.getByRole("button", { name: ARROW, exact: true }).click();
+        await dragOnPicture([0.85, 0.72], [0.5, 0.85]);
+        await userEvent.keyboard("the logo is cut off");
+        await page.screenshot({ path: `${SHOTS}/15-marks-on-light-footage-${name}-${w}.png` });
+        await userEvent.keyboard("{Enter}");
+        await vi.waitFor(() => expect(burned).not.toBe(""));
+        setComments([saved]);
+        await screen.rerender(stage());
+        await screen
+          .getByRole("button", { name: /^Show the picture of the comment at 0:00/u })
+          .click();
+        await expect
+          .element(page.getByRole("img", { name: /^The frame of the comment/u }))
+          .toBeVisible();
+        await dialogSettled();
+        await page.screenshot({ path: `${SHOTS}/16-saved-picture-dark-edge-${name}-${w}.png` });
+        await userEvent.keyboard("{Escape}");
+      },
+    );
+
+    it.each(sizes)("two comments on one frame (%s, %i)", async (name, w, h) => {
+      await page.viewport(w, h);
+      using _theme = theme(name);
+      reset();
+      setComments([
+        view({ frame: 300, note: "make this brighter" }),
+        view({ frame: 300, note: "and crop the left edge" }),
+        view({ frame: 600, note: "caption too small", state: "sent" }),
+      ]);
+      await using screen = await layout();
+      const pins = screen.getByRole("group", { name: "Comments on the timeline" });
+      await pins.getByRole("button", { name: "Comment at 0:10: make this brighter" }).hover();
+      await expect.element(page.getByText("2 comments at 0:10")).toBeVisible();
+      await page.screenshot({ path: `${SHOTS}/17-two-comments-one-frame-${name}-${w}.png` });
+    });
+
+    it.each(sizes)(
+      "a saved comment beside the folded speech notice (%s, %i)",
+      async (name, w, h) => {
+        await page.viewport(w, h);
+        using _theme = theme(name);
+        reset();
+        state.speech = {
+          profiles: {
+            default: { sizeBytes: 3_744_329_895, downloadedBytes: 0, ready: false },
+            light: { sizeBytes: 2_287_244_626, downloadedBytes: 0, ready: false },
+          },
+          recommended: "default",
+          consent: "unasked",
+          loadedProfile: null,
+        } as TranscribeModelsStatus;
+        const saved = view({
+          frame: 0,
+          note: "make this brighter",
+          annotation: [{ _tag: "box", x: 0.3, y: 0.25, w: 0.4, h: 0.45 }],
+        });
+        commands.create.mockResolvedValueOnce(success(saved));
+        await using screen = await layout();
+        await page.screenshot({ path: `${SHOTS}/18a-speech-notice-${name}-${w}.png` });
+        await pressC();
+        await expect.element(screen.getByTestId("comment-still")).toBeVisible();
+        await dragOnPicture([0.3, 0.25], [0.7, 0.7]);
+        await userEvent.keyboard("make this brighter{Enter}");
+        await vi.waitFor(() => expect(commands.create).toHaveBeenCalledTimes(1));
+        setComments([saved]);
+        await screen.rerender(stage());
+        await expect.element(screen.getByText("make this brighter")).toBeVisible();
+        await expect.poll(() => document.activeElement).toBe(player());
+        await page.screenshot({
+          path: `${SHOTS}/18b-saved-comment-notice-folded-${name}-${w}.png`,
+        });
+        const folded = screen.getByRole("button", { name: SPEECH_MODEL_FOLDED });
+        if (folded.query() !== null) {
+          await folded.hover();
+          await expect.element(page.getByText(SPEECH_MODEL_FOLDED)).toBeVisible();
+          await page.screenshot({ path: `${SHOTS}/18c-folded-notice-tooltip-${name}-${w}.png` });
+        }
+      },
+    );
 
     it.each(sizes)("Comment off while an older version plays (%s, %i)", async (name, w, h) => {
       await page.viewport(w, h);

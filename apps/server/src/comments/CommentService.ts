@@ -584,7 +584,7 @@ const make = Effect.gen(function* () {
             return yield* failure(
               projectId,
               "no-clip",
-              "There is no clip at this moment to comment on.",
+              "There is no clip at this moment. Move to a moment with a clip and comment there.",
             );
           }
           // Written before the list names it, so a listed picture always exists; a comment
