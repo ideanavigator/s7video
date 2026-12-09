@@ -171,7 +171,7 @@ const make = Effect.gen(function* () {
     if (comment.state !== "open") return undefined;
     const delivery = delivered.get(comment.id);
     // A reopened comment goes out again with the creator's next message, not before.
-    return delivery !== undefined && delivery.at >= (comment.reopenedAt ?? 0)
+    return delivery !== undefined && delivery.at > (comment.reopenedAt ?? -1)
       ? delivery
       : undefined;
   };

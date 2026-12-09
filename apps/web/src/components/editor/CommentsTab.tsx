@@ -96,19 +96,30 @@ const nameOf = (view: CommentView, fps: EditRational) => {
 export const commentLabel = (view: CommentView, fps: EditRational) =>
   `${nameOf(view, fps).replace(/^c/, "C")}: ${view.comment.note}`;
 
-/** The line under a row's note: who fixed it and in which version, or that its moment is gone. */
+/**
+ * The line under a row's note: the assistant's note and the version its reply made, or that the
+ * moment is gone. "Fixed in vN" needs a version from the reply that resolved it (S7V-085); a
+ * comment resolved with no change to the edit, or by hand, is "Resolved".
+ */
 function statusLineOf(view: CommentView): string | null {
   const { comment, place } = view;
-  if ("cut" in place) {
+  if ("cut" in place && comment.state !== "resolved") {
     return place.cutInVersion === undefined
       ? "This moment was cut"
       : `This moment was cut in v${place.cutInVersion}`;
   }
   if (comment.state !== "resolved" || comment.resolution === undefined) return null;
-  const { version, note } = comment.resolution;
-  const fixed = version === undefined ? "Fixed" : `Fixed in v${version}`;
+  const { note } = comment.resolution;
+  if (view.fixedInVersion === undefined) return note === "" ? null : `Resolved · ${note}`;
+  const fixed = `Fixed in v${view.fixedInVersion}`;
   return note === "" ? fixed : `${fixed} · ${note}`;
 }
+
+/** The word on a row's badge. */
+const stateWordsOf = (view: CommentView) =>
+  view.comment.state === "resolved" && view.fixedInVersion === undefined
+    ? "Resolved"
+    : STATE_WORDS[view.comment.state];
 
 /** The comment's picture, fetched when its row first scrolls into view. */
 function CommentThumb(props: {
@@ -249,7 +260,7 @@ function CommentRow(
   // An open comment whose tag waits in the chat box is on its way; without one it is "Not sent".
   const inChat = comment.state === "open" && time !== null && props.tagged;
   const inQueue = comment.state === "open" && !inChat && props.queued;
-  const stateWords = inChat ? IN_CHAT_WORDS : inQueue ? IN_QUEUE_WORDS : STATE_WORDS[comment.state];
+  const stateWords = inChat ? IN_CHAT_WORDS : inQueue ? IN_QUEUE_WORDS : stateWordsOf(view);
   return (
     <div
       role="listitem"

@@ -110,6 +110,15 @@ it.layer(NodeServices.layer)("built-in skills", (it) => {
           displayName: "Caption style",
         },
         {
+          name: "video:fix-comments",
+          path: path.join(builtInSkillsRoot(path, pluginDir), "fix-comments", "SKILL.md"),
+          enabled: true,
+          scope: "system",
+          description:
+            "Fix comments - make the changes the comments ask for. Use only if the user asks.",
+          displayName: "Fix comments",
+        },
+        {
           name: "video:punch-in-zoom",
           path: path.join(builtInSkillsRoot(path, pluginDir), "punch-in-zoom", "SKILL.md"),
           enabled: true,
@@ -126,6 +135,15 @@ it.layer(NodeServices.layer)("built-in skills", (it) => {
           description:
             "Remove silences - cut the pauses from the user's clip. Use only when the user asks for it.",
           displayName: "Remove silences",
+        },
+        {
+          name: "video:review-comments",
+          path: path.join(builtInSkillsRoot(path, pluginDir), "review-comments", "SKILL.md"),
+          enabled: true,
+          scope: "system",
+          description:
+            "Review comments - answer the comments and change nothing. Use only if the user asks.",
+          displayName: "Review comments",
         },
       ]);
       assert.deepEqual(yield* fs.readDirectory(home), []);

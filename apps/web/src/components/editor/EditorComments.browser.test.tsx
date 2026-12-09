@@ -151,6 +151,7 @@ import { NO_CLIP_TEXT, NO_CLIP_TITLE, SAVED_WITHOUT_PICTURE } from "./commentMod
 import { COMMENTS_DAMAGED_TEXT, COMMENTS_EMPTY_TEXT } from "./CommentsTab";
 import EditorPanel, { COMMENT_OFF_TEXT } from "./EditorPanel";
 import { VideoCommentChip } from "./VideoCommentChip";
+import { applyThemePalette } from "../../themePalette";
 import { ComposerContextActionsContext } from "../composerContextPresentation";
 import { SPEECH_MODEL_FOLDED, SPEECH_MODEL_PROMPT } from "./SpeechModelPrompt";
 
@@ -283,7 +284,8 @@ const view = (
     readonly state?: CommentState;
     readonly annotation?: ReadonlyArray<CommentShape>;
     readonly picture?: boolean;
-    readonly fixed?: { readonly version: number; readonly note: string };
+    /** Resolved by the assistant; `version` is the one its reply made, when it made one. */
+    readonly fixed?: { readonly version?: number; readonly note: string };
   } = {},
 ): CommentView => {
   made += 1;
@@ -307,7 +309,9 @@ const view = (
       state: overrides.state ?? "open",
       ...(overrides.fixed === undefined
         ? {}
-        : { resolution: { by: "assistant", at: 1_800_000_100_000, ...overrides.fixed } }),
+        : {
+            resolution: { by: "assistant", at: 1_800_000_100_000, note: overrides.fixed.note },
+          }),
       ...(overrides.picture === false ? {} : { stillPath: commentStillPath(id) }),
     },
     place:
@@ -316,6 +320,7 @@ const view = (
         : typeof overrides.frame === "object"
           ? { cut: true, cutInVersion: overrides.frame.cutIn }
           : { timelineFrame: frame, itemId: "a" },
+    ...(overrides.fixed?.version === undefined ? {} : { fixedInVersion: overrides.fixed.version }),
   };
 };
 
@@ -2146,5 +2151,146 @@ describe("Comment tags in the chat box", () => {
     tag.focus();
     await userEvent.keyboard("{Backspace}");
     expect(removeExtraContext).not.toHaveBeenCalled();
+  });
+});
+
+// S7V-085: what the assistant's resolve shows in the tab, and the way back.
+describe("comments the assistant resolved", () => {
+  const SHOTS_085 = "../../../../../test-results/S7V-085";
+  const REPLY = [
+    "0:05 Trimmed 2 s off the start.",
+    "0:12 Fixed the caption: it now says “their names”.",
+    "0:20 I can't make the picture brighter yet, so that comment is still open.",
+    "Say undo to take the changes back.",
+  ];
+  const fixed = () =>
+    view({
+      frame: 150,
+      note: "trim the start",
+      state: "resolved",
+      fixed: { version: 15, note: "Trimmed 2 s off the start" },
+    });
+  const answered = () =>
+    view({
+      frame: 360,
+      note: "is this take OK?",
+      state: "resolved",
+      fixed: { note: "Yes: the look-away is short and reads as natural" },
+    });
+  const rowOf = (entry: CommentView) => page.elementLocator(commentRow(entry));
+  /** The app's own colours for the theme, which the running app sets from its theme files. */
+  const brandTheme = (name: "dark" | "light") => {
+    applyThemePalette("system", name);
+    document.documentElement.classList.toggle("dark", name === "dark");
+    return {
+      [Symbol.dispose]: () => {
+        applyThemePalette("system", "light");
+        document.documentElement.classList.remove("dark");
+      },
+    };
+  };
+
+  it("shows Fixed in vN only with a version from the reply, else Resolved, and reopens", async () => {
+    await page.viewport(1440, 900);
+    reset();
+    const inVersion = fixed();
+    const noVersion = answered();
+    const byHand = view({
+      frame: 600,
+      note: "done by hand",
+      state: "resolved",
+      fixed: { note: "" },
+    });
+    setComments([inVersion, noVersion, byHand]);
+    commands.reopen.mockResolvedValue(success(inVersion));
+    await using screen = await layout();
+    await screen.getByRole("tab", { name: /^Comments/u }).click();
+
+    await expect
+      .element(rowOf(inVersion).getByText("Fixed in v15 · Trimmed 2 s off the start"))
+      .toBeVisible();
+    await expect.element(rowOf(inVersion).getByText("Fixed", { exact: true })).toBeVisible();
+    await expect
+      .element(
+        rowOf(noVersion).getByText("Resolved · Yes: the look-away is short and reads as natural"),
+      )
+      .toBeVisible();
+    await expect.element(rowOf(noVersion).getByText("Resolved", { exact: true })).toBeVisible();
+    expect(rowOf(noVersion).getByText(/Fixed/u).query()).toBeNull();
+    // No note and no version: the badge alone says it.
+    await expect.element(rowOf(byHand).getByText("Resolved", { exact: true })).toBeVisible();
+    expect(commentRow(byHand).textContent).not.toContain("·");
+
+    await rowOf(noVersion).getByRole("button", { name: "Reopen comment at 0:12" }).click();
+    expect(commands.reopen).toHaveBeenCalledWith({
+      environmentId,
+      input: { projectId, commentId: noVersion.comment.id },
+    });
+  });
+
+  describe("screenshots", () => {
+    const sizes = [
+      ["dark", 1440, 900],
+      ["light", 1440, 900],
+      ["dark", 1180, 760],
+      ["light", 1180, 760],
+    ] as const;
+
+    it.each(sizes)("fixed, resolved, reopened and left open (%s, %i)", async (name, w, h) => {
+      await page.viewport(w, h);
+      using _theme = brandTheme(name);
+      reset();
+      const inVersion = fixed();
+      const noVersion = answered();
+      const open = view({ frame: 600, note: "make this part brighter", state: "sent" });
+      setComments([inVersion, noVersion, open]);
+      // The chat column's stand-in carries the reply's words; the real chat is not rendered here.
+      await using screen = await render(
+        <div className="relative h-screen w-screen">
+          {stage()}
+          <div className="pointer-events-none absolute top-16 left-[271px] w-[30%] space-y-2 rounded-md border bg-card p-3 text-sm text-card-foreground">
+            <p className="text-xs text-muted-foreground">Assistant reply (stand-in)</p>
+            {REPLY.map((line) => (
+              <p key={line}>{line}</p>
+            ))}
+          </div>
+        </div>,
+        { router: false },
+      );
+      await screen.getByRole("tab", { name: /^Comments/u }).click();
+      const scrollTo = (entry: CommentView) => act(() => commentRow(entry).scrollIntoView());
+
+      await scrollTo(inVersion);
+      await expect.element(screen.getByText(/^Fixed in v15/u)).toBeVisible();
+      await page.screenshot({ path: `${SHOTS_085}/02-row-fixed-in-version-${name}-${w}.png` });
+      await scrollTo(noVersion);
+      await expect.element(screen.getByText(/^Resolved · Yes/u)).toBeVisible();
+      await page.screenshot({ path: `${SHOTS_085}/03-row-resolved-${name}-${w}.png` });
+      await rowOf(noVersion).getByRole("button", { name: "Reopen comment at 0:12" }).hover();
+      await expect.element(page.getByText("Reopen comment at 0:12", { exact: true })).toBeVisible();
+      await page.screenshot({ path: `${SHOTS_085}/03b-reopen-tooltip-${name}-${w}.png` });
+      await page.getByText("Panel tabs (stand-in)").hover();
+      await expect
+        .poll(() => page.getByText("Reopen comment at 0:12", { exact: true }).query())
+        .toBeNull();
+      await scrollTo(open);
+      await expect.element(rowOf(open).getByText("Sent", { exact: true })).toBeVisible();
+      await page.screenshot({
+        path: `${SHOTS_085}/05-unfixable-left-open-with-reason-${name}-${w}.png`,
+      });
+
+      // Reopened: the comment is open again and waits to be sent with the next message.
+      const { resolution: _resolution, ...reopened } = noVersion.comment;
+      setComments([
+        inVersion,
+        { comment: { ...reopened, state: "open" }, place: noVersion.place },
+        open,
+      ]);
+      await screen.rerender(<div className="relative h-screen w-screen">{stage()}</div>);
+      await screen.getByRole("tab", { name: /^Comments/u }).click();
+      await scrollTo(noVersion);
+      await expect.element(rowOf(noVersion).getByText("Not sent", { exact: true })).toBeVisible();
+      await page.screenshot({ path: `${SHOTS_085}/04-row-reopened-${name}-${w}.png` });
+    });
   });
 });
