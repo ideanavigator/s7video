@@ -51,6 +51,48 @@ worded from the caller's ops only, so a cut still reads "Cut words in the transc
 - Caption rows are read-only on the timeline: a press on one seeks, and split and delete skip
   them (the rows are `locked` in the timeline model).
 
+## Fixed caption words (S7V-086)
+
+The agent's `video_edit_items` op `captionText` changes a caption's words. A caption item is a
+whole uncut run and is rebuilt after every cut, so the fix can't live on the item.
+
+- **The mark is on the track.** `metadata.s7.fixes` of the transcript caption track holds one
+  record per fix: `{media, from, to, words}`, all in the clip's own frames at the edit's rate. It
+  says "this stretch of this clip's speech reads these words". `edit.json` stays version 1:
+  `metadata` was always free-form, and the engine reads only the items.
+- **A fix is a correction to the transcript's words, inside the edit.** `captionItemsFor` applies
+  the fixes to a clip's words before it maps them through the runs. So a cut, trim, move, split
+  or delete elsewhere, a fresh "add captions", and "caption that clip too" all give the fixed
+  words; undo and redo restore whole documents, fixes included. With no fixes the words and the
+  output are exactly as before (`captionCarry.test.ts`, the caption goldens).
+- **Which words a fix replaces:** a transcript word goes when at least half of it, or at least
+  half of the fixed stretch, lies in the other. A word a cut had clipped when it was fixed is
+  still replaced once the clip is longer, and a neighbour that only touches the stretch is not.
+- **Cut speech:** the fix's words are clipped by a cut like any word. Partly cut, the words with
+  frames left stay; wholly cut, nothing shows; put back (a trim outwards, a restore), the fix is
+  there again. It is never dropped from the track.
+- **Every place that plays the speech shows the fix**, a repeated part included. A change to the
+  fixes rebuilds the track in the same change, as a change to the video track does.
+- **A new transcript of the clip** keeps the fix: it belongs to the moment in the clip, and
+  replaces whatever words the new transcript has there.
+- **A later fix** is applied after the earlier ones; an earlier fix lying wholly inside it is
+  removed from the list.
+- **A clip whose transcript can't be read** keeps its items (above), so the op also sets the
+  item's own `text` and `words`; `carryCaptions` then carries the fixed words through cuts.
+- **Word timing is kept** (`retextCaptionWords`). The old and new words are compared from both
+  ends; the words between the first and last difference are the changed stretch.
+  - As many new words as old: each takes the old word's start and length.
+  - Another number: the new words share the stretch's frames evenly, first frame to last; a
+    stretch with fewer frames than words puts several words in one slot. Words outside the
+    stretch are untouched.
+  - Words only added share the time of the word before them (the word after, at the start).
+  - A caption with no `words` gets the new `text` only, and the export spreads it by characters.
+- **Captions made from the speech can't be trimmed, moved, split or deleted one by one**: the
+  next rebuild would undo it. The tool refuses and names `captionText`. Hand-made caption
+  tracks take every op, and a text change there is a plain item change with no fix record.
+- Golden `agent-caption-text-edit`: two fixes through the tool's ops, then a later cut, drawn by
+  `edit.frame` and the export graph.
+
 ## Caption looks (S7V-037)
 
 The looks are ours: `s7-neutral` (Plain, the default), `s7-box` (Boxed), `s7-karaoke`

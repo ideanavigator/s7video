@@ -1530,6 +1530,27 @@ describe("video toolkit", () => {
         // Compact: the summary, not the document.
         expect(JSON.stringify(result.structuredContent).length).toBeLessThan(400);
         expect(fixture.calls).toEqual([]);
+        // S7V-086: items are listed only when asked for, by track or by frames.
+        const some = yield* call(threadA, "video_edit_read", { items: "60-90" });
+        expect((some.structuredContent as { items: unknown }).items).toEqual([
+          { id: "c2", trackId: "V1", start: 60, duration: 30, media: "cam", in: 0 },
+          { id: "t1", trackId: "C1", start: 60, duration: 60, text: "caption 1" },
+        ]);
+        const long = yield* call(threadA, "video_edit_read", { items: "V1" });
+        expect(long.structuredContent).toMatchObject({
+          note: "Showing the first 200 of 1000 items. Narrow it with a frame range such as 0-900.",
+        });
+        const bad = yield* call(threadA, "video_edit_read", { items: "the captions" });
+        expect(textOf(bad)).toEqual([
+          "items is a track id as video_edit_read lists them, or edit frames, end exclusive: 0-300.",
+        ]);
+        // Another project's thread can't reach these items: its own edit has none of them.
+        const other = yield* call(threadB, "video_edit_items", {
+          ops: [{ op: "delete", itemIds: ["c2"] }],
+        });
+        expect(textOf(other)).toEqual([
+          'Nothing changed. Op 1: There is no item "c2" in the edit. Read the ids with video_edit_read and items.',
+        ]);
       }),
     ),
   );
