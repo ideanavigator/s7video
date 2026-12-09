@@ -7,6 +7,7 @@ import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type ChatAttachment,
+  type ComposerContextRecord,
   type EnvironmentContextRecord,
   type EnvironmentId,
   type MessageId,
@@ -40,6 +41,7 @@ import {
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { buildMessageContext } from "../../lib/composerContextRecords";
+import { unbindMissingCommentPictures } from "../../lib/extraContexts";
 import { readFileAsDataUrl } from "../../lib/imageCompression";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
@@ -81,6 +83,7 @@ interface QueuedRunEditContent {
   readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
+  readonly extraContexts?: ReadonlyArray<ComposerContextRecord> | undefined;
 }
 
 function queuedEditDraftTarget(routeThreadRef: ScopedThreadRef, runId: RunId) {
@@ -139,6 +142,7 @@ async function submitQueuedRunEdit(input: {
         previewAnnotations: content.previewAnnotations,
         threadContexts: content.threadContexts,
         environmentContexts: content.environmentContexts,
+        extraContexts: content.extraContexts,
         attachments: newAttachments.map((attachment, index) => ({
           attachment,
           attachmentId: uploads[editing.existingAttachments.length + index]?.id ?? attachment.id,
@@ -155,13 +159,14 @@ async function submitQueuedRunEdit(input: {
           attachments: uploads,
           context: {
             version: 1,
-            records: [
+            // s7video (S7V-084): a comment whose picture was removed no longer names it.
+            records: unbindMissingCommentPictures([
               ...new Map(
                 [...keptRecords, ...newRecords].map(
                   (record) => [record.contextId, record] as const,
                 ),
               ).values(),
-            ],
+            ]),
           },
         },
       },

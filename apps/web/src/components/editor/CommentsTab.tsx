@@ -6,7 +6,6 @@
  * actions follow the comment's state. Comments are not part of the edit, so nothing here makes a
  * version.
  */
-import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   COMMENT_NOTE_MAX,
@@ -19,6 +18,8 @@ import {
   ArchiveIcon,
   CheckIcon,
   ImageOffIcon,
+  MessageSquareOffIcon,
+  MessageSquareShareIcon,
   PencilIcon,
   RotateCcwIcon,
   Trash2Icon,
@@ -28,7 +29,6 @@ import {
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
-import { pngDataUrl } from "../../editor/commentMarks";
 import {
   commentEnvironment,
   commentFrame,
@@ -36,6 +36,7 @@ import {
   commentsInTimelineOrder,
   type ProjectCommentsState,
 } from "../../editor/commentStore";
+import { useCommentStillLoader } from "../../editor/commentStill";
 import { formatPlaybackClock } from "../../editor/editPlayback";
 import { cn } from "../../lib/utils";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -68,6 +69,10 @@ const STATE_WORDS: Record<CommentState, string> = {
   resolved: "Fixed",
   dismissed: "Dismissed",
 };
+/** An open comment whose tag is in the chat box: it goes with the next message. */
+const IN_CHAT_WORDS = "In your message";
+/** Sent by the creator in a message the assistant has not started on yet. */
+const IN_QUEUE_WORDS = "Waiting to send";
 const STATE_BADGE: Record<CommentState, "outline" | "info" | "success" | "secondary"> = {
   open: "outline",
   sent: "info",
@@ -105,21 +110,6 @@ function statusLineOf(view: CommentView): string | null {
   return note === "" ? fixed : `${fixed} · ${note}`;
 }
 
-/** Pictures already fetched, newest last; a few dozen 960 px PNGs at most. */
-const STILL_CACHE_MAX = 40;
-const stillCache = new Map<string, Promise<string | null>>();
-
-function cachedStill(key: string, load: () => Promise<string | null>): Promise<string | null> {
-  const known = stillCache.get(key);
-  if (known !== undefined) return known;
-  const pending = load();
-  stillCache.set(key, pending);
-  if (stillCache.size > STILL_CACHE_MAX) stillCache.delete(stillCache.keys().next().value!);
-  // A failed fetch is asked for again the next time the row shows.
-  void pending.then((url) => (url === null ? stillCache.delete(key) : undefined));
-  return pending;
-}
-
 /** The comment's picture, fetched when its row first scrolls into view. */
 function CommentThumb(props: {
   readonly projectRef: ScopedProjectRef;
@@ -129,7 +119,7 @@ function CommentThumb(props: {
   readonly onOpen: (url: string) => void;
 }) {
   const { projectRef, view } = props;
-  const fetchStill = useAtomCommand(commentEnvironment.still, { reportFailure: false });
+  const loadStill = useCommentStillLoader();
   const [url, setUrl] = useState<string | null | undefined>(undefined);
   const hasPicture = view.comment.stillPath !== undefined;
   const watch = (element: HTMLElement | null) => {
@@ -137,13 +127,7 @@ function CommentThumb(props: {
     const observer = new IntersectionObserver((entries) => {
       if (!entries.some((entry) => entry.isIntersecting)) return;
       observer.disconnect();
-      void cachedStill(`${scopedProjectKey(projectRef)}:${view.comment.id}`, async () => {
-        const result = await fetchStill({
-          environmentId: projectRef.environmentId,
-          input: { projectId: projectRef.projectId, commentId: view.comment.id },
-        });
-        return result._tag === "Success" ? pngDataUrl(result.value.pngBase64) : null;
-      }).then(setUrl);
+      void loadStill(projectRef, view.comment.id).then(setUrl);
     });
     observer.observe(element);
     return () => observer.disconnect();
@@ -233,6 +217,10 @@ interface RowActions {
   readonly onDismiss: (view: CommentView) => void;
   readonly onDelete: (view: CommentView) => void;
   readonly onOpenPicture: (view: CommentView, url: string) => void;
+  /** Tags the comment in the chat box again; absent when the Editor has no chat. */
+  readonly onAddToChat: ((view: CommentView) => void) | undefined;
+  /** Takes the comment's tag out of the chat box. */
+  readonly onRemoveFromChat: ((view: CommentView) => void) | undefined;
 }
 
 function CommentRow(
@@ -244,6 +232,10 @@ function CommentRow(
     readonly current: boolean;
     readonly shown: boolean;
     readonly editing: boolean;
+    /** Its tag waits in the chat box, to go with the next message. */
+    readonly tagged: boolean;
+    /** It is in a message that waits for the assistant to finish its current work. */
+    readonly queued: boolean;
     readonly onCurrent: () => void;
   },
 ) {
@@ -254,6 +246,10 @@ function CommentRow(
   const statusLine = statusLineOf(view);
   const tabIndex = props.current ? 0 : -1;
   const closed = comment.state === "resolved" || comment.state === "dismissed";
+  // An open comment whose tag waits in the chat box is on its way; without one it is "Not sent".
+  const inChat = comment.state === "open" && time !== null && props.tagged;
+  const inQueue = comment.state === "open" && !inChat && props.queued;
+  const stateWords = inChat ? IN_CHAT_WORDS : inQueue ? IN_QUEUE_WORDS : STATE_WORDS[comment.state];
   return (
     <div
       role="listitem"
@@ -286,7 +282,7 @@ function CommentRow(
             aria-label={
               time === null
                 ? `${commentLabel(view, fps)}. ${statusLine ?? ""}`
-                : `Go to ${name}: ${comment.note}. ${STATE_WORDS[comment.state]}${statusLine === null ? "" : `. ${statusLine}`}`
+                : `Go to ${name}: ${comment.note}. ${stateWords}${statusLine === null ? "" : `. ${statusLine}`}`
             }
             aria-current={props.shown ? "true" : undefined}
             className="flex min-w-0 flex-1 cursor-pointer flex-col items-start rounded-sm text-start outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
@@ -296,8 +292,11 @@ function CommentRow(
               {time === null ? null : (
                 <span className="shrink-0 font-medium tabular-nums">{time}</span>
               )}
-              <Badge variant={time === null ? "warning" : STATE_BADGE[comment.state]} size="sm">
-                {time === null ? "Cut" : STATE_WORDS[comment.state]}
+              <Badge
+                variant={time === null ? "warning" : inQueue ? "info" : STATE_BADGE[comment.state]}
+                size="sm"
+              >
+                {time === null ? "Cut" : stateWords}
               </Badge>
             </span>
             {/* With a status line under it the note keeps to one line, so the row fits the tab. */}
@@ -316,7 +315,30 @@ function CommentRow(
             )}
           </button>
           <div className="flex shrink-0 items-center gap-0.5">
-            {comment.state === "open" ? (
+            {comment.state === "open" &&
+            time !== null &&
+            !props.tagged &&
+            !inQueue &&
+            props.onAddToChat !== undefined ? (
+              <IconAction
+                label={`Add the ${name} to chat`}
+                tabIndex={tabIndex}
+                onClick={() => props.onAddToChat?.(view)}
+              >
+                <MessageSquareShareIcon aria-hidden />
+              </IconAction>
+            ) : null}
+            {inChat && props.onRemoveFromChat !== undefined ? (
+              <IconAction
+                label={`Take the ${name} out of chat`}
+                tabIndex={tabIndex}
+                onClick={() => props.onRemoveFromChat?.(view)}
+              >
+                <MessageSquareOffIcon aria-hidden />
+              </IconAction>
+            ) : null}
+            {/* A queued message already carries the note as it was, so it is not edited then. */}
+            {comment.state === "open" && !inQueue ? (
               <IconAction
                 label={`Edit ${name}`}
                 tabIndex={tabIndex}
@@ -366,6 +388,13 @@ export function CommentsTab(props: {
   readonly shownId: string | null;
   /** Jumps to the comment's moment and shows its marks; a cut comment only shows as chosen. */
   readonly onShow: (view: CommentView) => void;
+  /** The comments tagged in the chat box now (S7V-084). */
+  readonly taggedIds?: ReadonlySet<string> | undefined;
+  /** Tags a comment in the chat box again after its tag was removed. */
+  readonly onAddToChat?: ((view: CommentView) => void) | undefined;
+  readonly onRemoveFromChat?: ((view: CommentView) => void) | undefined;
+  /** The comments in messages that wait in this chat's queue. */
+  readonly queuedIds?: ReadonlySet<string> | undefined;
 }) {
   const { projectRef, state, fps } = props;
   const { environmentId, projectId } = projectRef;
@@ -514,6 +543,25 @@ export function CommentsTab(props: {
                 current={view.comment.id === currentId}
                 shown={view.comment.id === props.shownId}
                 editing={view.comment.id === editing}
+                tagged={props.taggedIds?.has(view.comment.id) ?? false}
+                queued={props.queuedIds?.has(view.comment.id) ?? false}
+                onAddToChat={
+                  props.onAddToChat === undefined
+                    ? undefined
+                    : (target) => {
+                        // The button goes away with the tag's return; its row keeps focus.
+                        mainOf(target.comment.id)?.focus({ preventScroll: true });
+                        props.onAddToChat?.(target);
+                      }
+                }
+                onRemoveFromChat={
+                  props.onRemoveFromChat === undefined
+                    ? undefined
+                    : (target) => {
+                        mainOf(target.comment.id)?.focus({ preventScroll: true });
+                        props.onRemoveFromChat?.(target);
+                      }
+                }
                 onCurrent={() => setCurrent(view.comment.id)}
                 onShow={props.onShow}
                 onEdit={(target) => setEditing(target.comment.id)}

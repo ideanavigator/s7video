@@ -7,6 +7,7 @@ import {
   GuestShareId,
   NonNegativeInt,
   PositiveInt,
+  ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -25,6 +26,8 @@ export const COMPOSER_CONTEXT_KINDS = [
   "skill",
   "thread",
   "environment",
+  // s7video (S7V-084): a review comment on the video, sent with a message.
+  "video-comment",
 ] as const;
 export type KnownComposerContextKind = (typeof COMPOSER_CONTEXT_KINDS)[number];
 
@@ -224,6 +227,42 @@ export const EnvironmentContextRecord = Schema.Struct({
 });
 export type EnvironmentContextRecord = typeof EnvironmentContextRecord.Type;
 
+/**
+ * s7video (S7V-084): a review comment on the edit, as the message that carried it showed it. The
+ * text is a copy made when the message was sent, so the thread reads the same after the comment
+ * changes; `commentId` is what the comment store marks as sent.
+ */
+export const VIDEO_COMMENT_CONTEXT_NOTE_MAX_CHARS = 2_000;
+const VIDEO_COMMENT_CONTEXT_MARKS_MAX = 50;
+/** "0:12.4" or "1:02:03.4". A pattern, so a record can't carry a line break into the prompt. */
+const VideoCommentTimecode = BoundedString(32).check(Schema.isPattern(/^\d+(?::\d{2}){1,2}\.\d$/u));
+export const VideoCommentContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("video-comment"),
+  /** The project whose comment store holds it. */
+  projectId: ProjectId,
+  /** The comment store's id: file-name safe, as `CommentId` in `comments.ts`. */
+  commentId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/u)),
+  /** Where the comment plays in the edit that was sent, for example "0:12.4". */
+  timecode: VideoCommentTimecode,
+  timelineFrame: NonNegativeInt,
+  fps: Schema.Struct({ num: PositiveInt, den: PositiveInt }),
+  /** The edit version the comment was made on; absent before the project's first version. */
+  madeOnVersion: Schema.optionalKey(NonNegativeInt),
+  /** Where it played when it was made, when later cuts moved it. */
+  originalTimecode: Schema.optionalKey(VideoCommentTimecode),
+  note: BoundedString(VIDEO_COMMENT_CONTEXT_NOTE_MAX_CHARS),
+  /** One plain line per drawn mark, in shares of the frame. */
+  marks: Schema.Array(BoundedString(256).check(Schema.isPattern(/^\P{Cc}*$/u))).check(
+    Schema.isMaxLength(VIDEO_COMMENT_CONTEXT_MARKS_MAX),
+  ),
+  /** The image record of the comment's picture, when the message carries it. */
+  stillContextId: Schema.optionalKey(ComposerContextId),
+  /** The comment has a picture this message left out: past the first few, or a text-only provider. */
+  stillLeftOut: Schema.optionalKey(Schema.Boolean),
+});
+export type VideoCommentContextRecord = typeof VideoCommentContextRecord.Type;
+
 const isJson = Schema.is(Schema.Json);
 
 /** Excludes known discriminators so malformed known records fail their own schema. */
@@ -255,6 +294,7 @@ export const KnownComposerContextRecord = Schema.Union([
   SkillContextRecord,
   ThreadContextRecord,
   EnvironmentContextRecord,
+  VideoCommentContextRecord,
 ]);
 export type KnownComposerContextRecord = typeof KnownComposerContextRecord.Type;
 

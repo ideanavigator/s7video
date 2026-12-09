@@ -53,6 +53,7 @@ import {
   uploadedContextRecordFromDraft,
 } from "../composerContextPresentation";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { draftExtraContext } from "../../lib/extraContexts";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { countPreparingComposerImages } from "./preparingComposerImages";
@@ -425,6 +426,16 @@ export function useComposerContextImport(input: {
           const localId = dependentAttachmentLocalIds.get(record.contextId) ?? randomUUID();
           rewritten.set(record.contextId, toKindScopedComposerContextId(record.kind, localId));
           void importAttachmentRecord(record, localId, sourceEnvironmentId);
+          break;
+        }
+        // s7video (S7V-084): kinds a draft carries as finished records.
+        case "video-comment": {
+          useComposerDraftStore
+            .getState()
+            .addExtraContexts(composerDraftTarget, [draftExtraContext(record)], {
+              appendReference: false,
+            });
+          rewritten.set(record.contextId, record.contextId);
           break;
         }
         default:

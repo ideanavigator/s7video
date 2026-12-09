@@ -39,6 +39,8 @@ const state = vi.hoisted(() => ({
   library: { _tag: "loading" } as MediaLibraryState,
   comments: { _tag: "loading" } as ProjectCommentsState,
   speech: null as TranscribeModelsStatus | null,
+  /** The chat's thread as the Editor reads it (S7V-084): its runs and messages. */
+  thread: null as unknown,
 }));
 /** Holds the next burn-in until the test lets it go; `last` settles when that burn has. */
 const burn = vi.hoisted(() => ({
@@ -93,6 +95,10 @@ vi.mock(import("../../editor/commentStore"), async (importOriginal) => ({
   ...(await importOriginal()),
   useProjectComments: () => state.comments,
 }));
+vi.mock(import("../../state/entities"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useQuietThreadProjection: () => state.thread as never,
+}));
 vi.mock(import("../../editor/exportFiles"), async (importOriginal) => ({
   ...(await importOriginal()),
   useWorkspaceRoot: () => "/Users/me/Movies/Charger reel",
@@ -100,7 +106,8 @@ vi.mock(import("../../editor/exportFiles"), async (importOriginal) => ({
   useExportFileSize: () => null,
   useExportFileCheck: () => async () => "present" as const,
 }));
-vi.mock(import("../../state/media"), () => ({
+vi.mock(import("../../state/media"), async (importOriginal) => ({
+  ...(await importOriginal()),
   useMediaLibrary: () => state.library,
   mediaEnvironment: { plan: { label: "environment-data:media:import-plan" } } as never,
 }));
@@ -125,13 +132,16 @@ vi.mock(import("../../state/use-atom-command"), () => ({
                     vi.fn(async () => ({ _tag: "Success", value: { revision: 8 } }));
   }) as never,
 }));
-vi.mock(import("../../assets/assetUrls"), () => ({
+vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
+  ...(await importOriginal()),
   useAssetUrlState: (() => ({ _tag: "Success", url: "" })) as never,
   useAssetUrlMinter: (() => async () => null) as never,
 }));
 
 import "../../index.css";
 
+import { useComposerDraftStore } from "../../composerDraftStore";
+import { commentIdsInChat, videoCommentRecord } from "../../editor/commentChips";
 import { useCommentCommand } from "../../editor/commentCommand";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { shouldTypeToFocusComposer } from "../chat/composerFocusRedirect";
@@ -140,6 +150,8 @@ import { STILL_FAILED_TEXT, STILL_LOADING_TEXT } from "./CommentLayer";
 import { NO_CLIP_TEXT, NO_CLIP_TITLE, SAVED_WITHOUT_PICTURE } from "./commentMode";
 import { COMMENTS_DAMAGED_TEXT, COMMENTS_EMPTY_TEXT } from "./CommentsTab";
 import EditorPanel, { COMMENT_OFF_TEXT } from "./EditorPanel";
+import { VideoCommentChip } from "./VideoCommentChip";
+import { ComposerContextActionsContext } from "../composerContextPresentation";
 import { SPEECH_MODEL_FOLDED, SPEECH_MODEL_PROMPT } from "./SpeechModelPrompt";
 
 const BOX = "Draw a box";
@@ -327,6 +339,8 @@ const reset = (canvas?: Canvas) => {
   setEdit(canvas);
   setComments([]);
   state.speech = null;
+  state.thread = null;
+  useComposerDraftStore.setState({ draftsByThreadKey: {} });
   burn.hold = null;
   useEditPlayerStore.getState().setSource(projectKey, { kind: "edit" });
   commands.frameStill.mockImplementation(async () => success(syntheticStill(canvas ?? PORTRAIT)));
@@ -1836,5 +1850,301 @@ describe("Editor comments", () => {
         useEditPlayerStore.getState().setSource(projectKey, { kind: "edit" });
       }
     });
+  });
+});
+
+// S7V-084
+describe("Comment tags in the chat box", () => {
+  const draftOf = (thread: ScopedThreadRef) =>
+    useComposerDraftStore.getState().getComposerDraft(thread);
+  const taggedIn = (thread: ScopedThreadRef) => [
+    ...commentIdsInChat(draftOf(thread)?.extraContexts),
+  ];
+  const stateOf = (entry: CommentView) => mainOf(entry)?.getAttribute("aria-label") ?? "";
+
+  it("tags a saved comment in its chat's box and leaves the keys in the Editor", async () => {
+    await page.viewport(1440, 900);
+    reset();
+    await using screen = await layout(threadA);
+    await act(() => requestPlayerSeek(projectKey, 90));
+    await pressC();
+    await expect.element(note()).toHaveFocus();
+    await userEvent.keyboard("cut this look-away{Enter}");
+    await vi.waitFor(() => expect(commands.create).toHaveBeenCalledTimes(1));
+    const saved = (await commands.create.mock.results[0]!.value).value as CommentView;
+    await vi.waitFor(() => expect(taggedIn(threadA)).toEqual([saved.comment.id]));
+    expect(draftOf(threadA)?.prompt).toBe(
+      `[0:03 cut this look-away](t3-context://v1/video-comment/video-comment_${saved.comment.id}) `,
+    );
+    // The other chat's box is untouched, and the keys are the player's: C comments again.
+    expect(draftOf(threadB)).toBeNull();
+    await vi.waitFor(() => expect(document.activeElement).toBe(player()));
+    const seen: Array<readonly [string, boolean]> = [];
+    const listen = (event: KeyboardEvent) =>
+      seen.push([event.key, shouldTypeToFocusComposer(event)]);
+    window.addEventListener("keydown", listen, true);
+    try {
+      await userEvent.keyboard("c");
+      await expect.element(note()).toHaveFocus();
+      await userEvent.keyboard("{Escape}");
+    } finally {
+      window.removeEventListener("keydown", listen, true);
+    }
+    expect(seen[0]).toEqual(["c", false]);
+
+    setComments([saved]);
+    await screen.rerender(stage(threadA));
+    await vi.waitFor(() => expect(stateOf(saved)).toContain("In your message"));
+  });
+
+  it("takes a tag out from its row, says Not sent, and adds it back", async () => {
+    reset();
+    const first = view({ frame: 90, note: "cut this look-away" });
+    const second = view({ frame: 360, note: "too loud here" });
+    setComments([first, second]);
+    for (const entry of [first, second]) {
+      useComposerDraftStore
+        .getState()
+        .addExtraContexts(threadA, [videoCommentRecord(projectId, entry)!]);
+    }
+    await using screen = await layout(threadA);
+    await screen.getByRole("tab", { name: "Comments (2)" }).click();
+    expect(stateOf(first)).toContain("In your message");
+    expect(
+      screen.getByRole("button", { name: "Add the comment at 0:03 to chat" }).query(),
+    ).toBeNull();
+
+    await screen.getByRole("button", { name: "Take the comment at 0:03 out of chat" }).click();
+    await vi.waitFor(() => expect(taggedIn(threadA)).toEqual([second.comment.id]));
+    await vi.waitFor(() => expect(stateOf(first)).toContain("Not sent"));
+    // The pressed button is gone; its row keeps focus, so C is still the Editor's.
+    expect(document.activeElement).toBe(mainOf(first));
+    expect(draftOf(threadA)?.prompt).not.toContain(first.comment.id);
+
+    const add = screen.getByRole("button", { name: "Add the comment at 0:03 to chat" });
+    await add.hover();
+    await expect.element(page.getByText("Add the comment at 0:03 to chat")).toBeVisible();
+    await add.click();
+    await vi.waitFor(() =>
+      expect(taggedIn(threadA)).toEqual([second.comment.id, first.comment.id]),
+    );
+    await vi.waitFor(() => expect(stateOf(first)).toContain("In your message"));
+    expect(document.activeElement).toBe(mainOf(first));
+    // Comments are not the edit: nothing here asked the store to change one.
+    for (const command of [commands.update, commands.remove, commands.dismiss]) {
+      expect(command).not.toHaveBeenCalled();
+    }
+  });
+
+  it("removes the tag of a comment whose moment is cut and says so; a new note shows on its tag", async () => {
+    reset();
+    const kept = view({ frame: 90, note: "cut this look-away" });
+    const gone = view({ frame: 360, note: "trim the ending" });
+    setComments([kept, gone]);
+    for (const entry of [kept, gone]) {
+      useComposerDraftStore
+        .getState()
+        .addExtraContexts(threadA, [videoCommentRecord(projectId, entry)!]);
+    }
+    await using screen = await layout(threadA);
+    expect(toasts.add).not.toHaveBeenCalled();
+
+    setComments([
+      { ...kept, comment: { ...kept.comment, note: "cut the whole look-away" } },
+      { ...gone, place: { cut: true, cutInVersion: 16 } },
+    ]);
+    await screen.rerender(stage(threadA));
+    await vi.waitFor(() => expect(taggedIn(threadA)).toEqual([kept.comment.id]));
+    expect(toasts.add).toHaveBeenCalledTimes(1);
+    expect(toasts.add.mock.calls[0]![0]).toMatchObject({
+      title: "A comment's moment was cut",
+      description: "It was taken out of your message. It stays in the Comments tab.",
+    });
+    expect(draftOf(threadA)?.prompt).toBe(
+      `[0:03 cut the whole look-away](t3-context://v1/video-comment/video-comment_${kept.comment.id})`,
+    );
+    // A cut comment is not offered to the chat until its moment plays again.
+    await screen.getByRole("tab", { name: "Comments (1)" }).click();
+    expect(screen.getByRole("button", { name: /Add the cut comment/ }).query()).toBeNull();
+  });
+
+  it("shows a comment in a queued message as waiting, without Add to chat or Edit", async () => {
+    reset();
+    const waiting = view({ frame: 90, note: "cut this look-away" });
+    const free = view({ frame: 360, note: "too loud here" });
+    setComments([waiting, free]);
+    const record = videoCommentRecord(projectId, waiting)!;
+    state.thread = {
+      projection: {
+        runs: [{ status: "queued", userMessageId: "message-queued" }],
+        messages: [
+          {
+            id: "message-queued",
+            text: `and this [${record.label}](t3-context://v1/video-comment/${record.contextId})`,
+            context: { version: 1, records: [record] },
+          },
+        ],
+      },
+    };
+    await using screen = await layout(threadA);
+    await screen.getByRole("tab", { name: "Comments (2)" }).click();
+    expect(stateOf(waiting)).toContain("Waiting to send");
+    expect(
+      screen.getByRole("button", { name: "Add the comment at 0:03 to chat" }).query(),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Edit comment at 0:03" }).query()).toBeNull();
+    expect(stateOf(free)).toContain("Not sent");
+    expect(
+      screen.getByRole("button", { name: "Add the comment at 0:12 to chat" }).query(),
+    ).not.toBeNull();
+  });
+
+  it("has no chat to tag in when the Editor stands alone", async () => {
+    reset();
+    const only = view({ frame: 90 });
+    setComments([only]);
+    await using screen = await layout();
+    await screen.getByRole("tab", { name: "Comments (1)" }).click();
+    expect(stateOf(only)).toContain("Not sent");
+    expect(screen.getByRole("button", { name: /to chat$/ }).query()).toBeNull();
+  });
+
+  it("shows a tag's picture and whole note on hover and on focus, and goes to the comment on a press", async () => {
+    reset();
+    const entry = view({
+      frame: 372,
+      note: "cut this look-away, it runs far too long for the hook",
+    });
+    const record = videoCommentRecord(projectId, entry)!;
+    const show = vi.fn();
+    useCommentCommand.setState({ show });
+    await using screen = await render(
+      <ComposerContextActionsContext
+        value={{
+          environmentId,
+          expandImage: () => {},
+          expandVideo: () => {},
+          openFile: () => {},
+          openMention: () => {},
+          openPullRequest: () => {},
+        }}
+      >
+        <div className="p-40">
+          <VideoCommentChip record={record} />
+        </div>
+      </ComposerContextActionsContext>,
+      { router: false },
+    );
+    const chip = screen.getByRole("button", { name: /^Comment at 0:12: cut this look-away/ });
+    expect(chip.element().textContent).toBe("0:12 cut this look-away, it runs far too lon…");
+    await chip.hover();
+    await expect.element(page.getByTestId("video-comment-card")).toBeVisible();
+    // The whole note, and the picture read from the comment store by the comment's id.
+    await expect.element(page.getByText(entry.comment.note, { exact: true })).toBeVisible();
+    await expect
+      .element(page.getByRole("img", { name: "The frame at 0:12, with the marks" }))
+      .toBeVisible();
+    expect(commands.still).toHaveBeenCalledWith({
+      environmentId,
+      input: { projectId, commentId: entry.comment.id },
+    });
+    await chip.click();
+    expect(show).toHaveBeenCalledWith(projectId, entry.comment.id);
+    useCommentCommand.setState({ show: null });
+  });
+
+  it("says how a tag leaves the chat box, leaves it on Backspace or Delete, and is no Tab stop", async () => {
+    reset();
+    const entry = view({ frame: 372, note: "cut this look-away" });
+    const record = videoCommentRecord(projectId, entry)!;
+    const removeExtraContext = vi.fn();
+    useCommentCommand.setState({ show: vi.fn() });
+    await using screen = await render(
+      <ComposerContextActionsContext
+        value={{
+          environmentId,
+          expandImage: () => {},
+          expandVideo: () => {},
+          openFile: () => {},
+          openMention: () => {},
+          openPullRequest: () => {},
+          removeExtraContext,
+        }}
+      >
+        <div className="p-40">
+          <button type="button">before</button>
+          <VideoCommentChip record={record} />
+          <button type="button">after</button>
+        </div>
+      </ComposerContextActionsContext>,
+      { router: false },
+    );
+    const chip = screen.getByRole("button", { name: /^Comment at 0:12: cut this look-away/ });
+    // Tab passes it by: a dozen tags must not be a dozen stops between the text and the buttons.
+    await screen.getByRole("button", { name: "before" }).click();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(screen.getByRole("button", { name: "after" })).toHaveFocus();
+
+    await chip.hover();
+    await expect
+      .element(page.getByText("Backspace takes it out of this message", { exact: true }))
+      .toBeVisible();
+
+    (chip.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Backspace}");
+    expect(removeExtraContext).toHaveBeenCalledExactlyOnceWith(record.contextId);
+    await userEvent.keyboard("{Delete}");
+    expect(removeExtraContext).toHaveBeenCalledTimes(2);
+    await userEvent.keyboard("x");
+    expect(removeExtraContext).toHaveBeenCalledTimes(2);
+    useCommentCommand.setState({ show: null });
+  });
+
+  it("says on a sent tag's card that the assistant did not get the picture, even when one is stored", async () => {
+    reset();
+    const entry = view({ frame: 372, note: "cut this look-away" });
+    const sentRecord = { ...videoCommentRecord(projectId, entry)!, stillLeftOut: true };
+    const removeExtraContext = vi.fn();
+    await using screen = await render(
+      <ComposerContextActionsContext
+        value={{
+          environmentId,
+          expandImage: () => {},
+          expandVideo: () => {},
+          openFile: () => {},
+          openMention: () => {},
+          openPullRequest: () => {},
+          removeExtraContext,
+        }}
+      >
+        <div className="p-40">
+          <VideoCommentChip
+            record={sentRecord}
+            sent={{ environmentId, copyMarkdown: "", pictureUrl: null }}
+          />
+        </div>
+      </ComposerContextActionsContext>,
+      { router: false },
+    );
+    const chip = screen.getByText("0:12 cut this look-away", { exact: true });
+    await chip.hover();
+    // The card still shows the stored picture; the line says the assistant did not get it.
+    await expect
+      .element(page.getByRole("img", { name: "The frame at 0:12, with the marks" }))
+      .toBeVisible();
+    await expect
+      .element(
+        page.getByText("The assistant got the time and the note, not this picture.", {
+          exact: true,
+        }),
+      )
+      .toBeVisible();
+    // A sent tag is not taken out of anything.
+    expect(page.getByText("Backspace takes it out of this message").query()).toBeNull();
+    const tag = screen.container.querySelector<HTMLElement>("[data-video-comment]")!;
+    expect(tag.tabIndex).toBe(0);
+    tag.focus();
+    await userEvent.keyboard("{Backspace}");
+    expect(removeExtraContext).not.toHaveBeenCalled();
   });
 });

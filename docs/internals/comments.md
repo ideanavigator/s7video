@@ -139,6 +139,69 @@ Each version's placements are cached by its object id, which never changes: 100 
   for notices apply unchanged.
 - **The tab's count** is the comments that are open or sent and still play somewhere.
 
+## In the chat
+
+- **A tag is a record in the draft, not a copy of the comment.** Saving a comment adds a
+  `video-comment` record to the `extraContexts` of the draft of the chat the Editor belongs to
+  (`threadRef`, never the composer's own draft target, which switches while a queued message is
+  edited). It is appended without asking the chat box for its caret, so focus stays in the Editor.
+  The Editor keeps the tags in step with the list: a changed note or a moved moment shows on the
+  tag, and a comment that is cut, sent, closed or deleted loses its tag (`syncCommentTags`).
+- **Nothing is read for a provider until a send.** `useCommentChipSend` runs inside the send the
+  creator started. It reads the list once more (`comments.list`), rebuilds every tagged comment's
+  record from it, drops the ones that can no longer be sent, and only then reads pictures. With no
+  comment tag in the draft the send has no extra `await`.
+- **A list that can't be read stops the send.** A tag may be of a comment that was cut, dismissed
+  or deleted since the Editor last synced, so nothing goes out as the tag last showed it: the
+  creator gets "Couldn't check your comments" and the draft stays as it was.
+- **Tags alone are a message.** A draft with a comment tag and no words can be sent, by the button
+  and by Enter alike (`deriveComposerSendState`'s `extraContextCount`).
+- **A tag has its line.** In the chat box the tag's wrapper fills the line but for the one space
+  that follows every tag (`index.css`); in a sent message the tag's own outer span does. A block
+  would turn the space between two tags into a blank line. Only the tag's words are pressed, not
+  the line. Tags in the chat box are no Tab stops; a click selects one for Backspace, the arrow
+  keys reach one as text, and the Comments rows have the named actions.
+- **The picture is made, not passed on.** The store checks only a saved picture's PNG signature.
+  The browser decodes the bytes from `comments.still` and draws them again as a JPEG, 960 px on
+  the long side (`commentPicture.ts`); bytes that do not decode, a side over 8192 px or a result
+  over 1 MB give no picture. It rides as an ordinary image attachment named `comment-<id>.jpg`,
+  and the comment's text names that file. The first ten comments in a message, in the order of
+  their tags, get one. A message's own media hides only the images a `video-comment` record
+  points at through `stillContextId`, never an image by its name.
+- **Pictures go to Claude and Codex only.** An ACP agent that did not negotiate image prompts
+  refuses the whole turn (`provider-acp`), and the page cannot see that negotiation, so Antigravity
+  and registry agents get every comment as text. A message sent to several models shares one
+  attachment list, so it carries pictures only when every model's provider takes them.
+- **The text the assistant reads is one field per line.** The schema refuses a `timecode` that is
+  not a clock time and a mark with a control character, and the formatter puts every string of the
+  record on one line as well, so a record that got past the schema still can't write a `note:` or
+  `picture:` line of its own.
+- **Editing a queued message never adds a picture.** The edit keeps the message's records; when
+  the creator takes a comment's picture out of it, that comment's record loses `stillContextId`
+  and gets `stillLeftOut` (`unbindMissingCommentPictures`), so the text stops naming the file.
+- **Sent means a provider accepted the message.** `ProviderTurnStartService` wraps the session's
+  `startTurn`, and `ProviderTurnControlService` follows `steerTurn`; both offer the message to
+  `SentComments` only after success. A queued message reports when its own turn starts, and a
+  refused start reports nothing. The comment store sits above the orchestration in the layers, so
+  `SentCommentsReactor` reads that queue and calls `markSent`; only records the message's text
+  still tags count. The orchestration reads the service with `Effect.serviceOption`.
+- **The sent mark is best-effort.** The accepted message waits in an in-memory queue, and a
+  failed `markSent` is only logged (ids, never the note). A server stop between the provider
+  accepting the turn and the reactor running, or a store error (a locked, damaged or newer
+  `comments.json`), leaves the comment `open` although the assistant has it. The creator sees
+  "Not sent" and can add it to chat again; sending it again marks it, and nothing is duplicated
+  in the store. So `sent` means "known to be delivered", and a delivered comment may still be
+  `open`: the assistant's comment tools (S7V-085) must not assume every comment they were sent
+  is `sent`.
+- **Both sides must be given the one `SentComments.layer` value** (`server.ts`, and
+  `SentCommentsReactor.layerWithStore`). A layer build makes it once, which is what gives the
+  orchestration and the reactor the same queue; a fresh or wrapped copy on either side leaves
+  every comment `open`. `SentComments.test.ts` builds the two sides this way.
+- **A queued comment is still `open` in the store.** The Comments tab reads the chat's queued
+  messages and shows such a comment as "Waiting to send", without Edit or Add to chat.
+- **An older client drops the record.** `UnknownContextRecord` needs a `payload`, so a client from
+  before this kind keeps the message and its text and shows the tag as unavailable.
+
 ## States
 
 `open` → `sent` (`markSent`, server-side only, when a turn starts) → `resolved`, or `dismissed`.

@@ -87,6 +87,10 @@
       "types": "./src/timelinePlacement.ts",
       "import": "./src/timelinePlacement.ts"
     },
+    "./videoCommentContext": {
+      "types": "./src/videoCommentContext.ts",
+      "import": "./src/videoCommentContext.ts"
+    },
     "./commentAnchors": {
       "types": "./src/commentAnchors.ts",
       "import": "./src/commentAnchors.ts"

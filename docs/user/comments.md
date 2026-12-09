@@ -19,6 +19,29 @@ While you watch your edit, point at what you want changed instead of describing 
 A dot appears on the timeline's ruler at that moment, and the comment is listed in the **Comments**
 tab with a picture of the frame and your marks.
 
+## Send your comments to the assistant
+
+Every comment you save also appears as a tag in the chat box, for example "0:12 cut this
+look-away". When you have finished reviewing, type what you want, such as "fix these" or "what do
+you think of these?", and send. The assistant gets each tagged comment with its moment, your note
+and where you drew. Claude and Codex also get a picture of the frame with your marks, for the
+first ten comments in a message; other assistants get the words only. You can also send the tags
+with nothing typed.
+
+- Each tag has a line of its own, and what you type starts on the line under them.
+- Point at a tag to see its picture and the whole note. Click it to jump to that moment.
+- To hold a comment back, click its tag and press **Backspace**, delete it like any text, or use
+  the crossed-out speech bubble on its row in the Comments tab. The comment stays in the list as
+  **Not sent**; the speech bubble with an arrow (**Add to chat**) tags it again.
+- After sending, point at a tag in your message. If the assistant did not get that comment's
+  picture, the card says so: "The assistant got the time and the note, not this picture."
+- In the Comments tab, **In your message** means the tag is waiting in the chat box, **Waiting to
+  send** means its message is queued behind the assistant's current work, and **Sent** means the
+  assistant has it.
+- Nothing is sent until you send the message. A comment whose moment you cut before sending is
+  taken out of your message, and the app tells you. If the app can't check your comments at that
+  moment, it sends nothing and asks you to try again.
+
 ## Find and change a comment
 
 - Click a dot on the ruler, or a comment in the list, to jump to its moment. Your marks show on the
