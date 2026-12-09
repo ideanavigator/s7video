@@ -190,6 +190,10 @@ describe("VideoCommentContextRecord", () => {
         }),
       ),
     ).toBe(true);
+    // S7V-085: the creator's own removal is kept, so the assistant's picture tool can respect it.
+    expect(
+      Option.getOrThrow(decodeRecord({ ...comment, stillLeftOut: true, stillRemoved: true })),
+    ).toMatchObject({ stillRemoved: true });
   });
 
   it("refuses a comment id that is not file-name safe, a long note and too many marks", () => {

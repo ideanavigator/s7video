@@ -260,6 +260,11 @@ export const VideoCommentContextRecord = Schema.Struct({
   stillContextId: Schema.optionalKey(ComposerContextId),
   /** The comment has a picture this message left out: past the first few, or a text-only provider. */
   stillLeftOut: Schema.optionalKey(Schema.Boolean),
+  /**
+   * The creator took the picture out of this message themselves (a queued message's edit). The
+   * assistant's picture tool respects that; a picture left out for room can still be asked for.
+   */
+  stillRemoved: Schema.optionalKey(Schema.Boolean),
 });
 export type VideoCommentContextRecord = typeof VideoCommentContextRecord.Type;
 

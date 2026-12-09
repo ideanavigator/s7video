@@ -66,10 +66,15 @@ function CommentCard(props: {
         )}
       </span>
       <span className="whitespace-pre-wrap wrap-anywhere">{record.note}</span>
-      {/* The card may still show the stored picture; say when the assistant did not get it. */}
-      {record.stillLeftOut === true ? (
+      {/* The card may still show the stored picture; say what the assistant has of it. */}
+      {record.stillRemoved === true ? (
         <span className="text-muted-foreground">
-          The assistant got the time and the note, not this picture.
+          You took this picture out of the message, so the assistant does not get it.
+        </span>
+      ) : record.stillLeftOut === true ? (
+        <span className="text-muted-foreground">
+          This message went without the picture. The assistant can ask for it while it works on this
+          comment.
         </span>
       ) : url === null && record.stillContextId === undefined ? (
         <span className="text-muted-foreground">No picture</span>

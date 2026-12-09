@@ -129,7 +129,12 @@ export const EMPTY_EXTRA_CONTEXTS: ReadonlyArray<ComposerContextRecord> = Object
 /** A record from a sent message or the stash, as a draft holds it: without what a send bound. */
 export function draftExtraContext(record: ComposerContextRecord): ComposerContextRecord {
   if (record.kind !== "video-comment" || !("commentId" in record)) return record;
-  const { stillContextId: _still, stillLeftOut: _leftOut, ...draft } = record;
+  const {
+    stillContextId: _still,
+    stillLeftOut: _leftOut,
+    stillRemoved: _removed,
+    ...draft
+  } = record;
   return draft;
 }
 
@@ -147,6 +152,6 @@ export function unbindMissingCommentPictures(
     if (record.kind !== "video-comment" || !("commentId" in record)) return record;
     if (record.stillContextId === undefined || images.has(record.stillContextId)) return record;
     const { stillContextId: _still, ...unbound } = record;
-    return { ...unbound, stillLeftOut: true };
+    return { ...unbound, stillLeftOut: true, stillRemoved: true };
   });
 }

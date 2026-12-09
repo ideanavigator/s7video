@@ -4,7 +4,7 @@
  * What the assistant may do with review comments (S7V-085): list the ones the creator sent, look
  * at one's picture, and resolve one with the reply that fixed it. The video tools call these and
  * nothing else, so the rule "comments reach the assistant only in a message the creator sent"
- * lives here: a comment that was never sent is not listed, shown or resolved.
+ * lives here: a comment that was never sent in the calling chat is not listed, shown or resolved.
  */
 import {
   type CommentId,
@@ -30,7 +30,7 @@ import * as EditFrameService from "../export/EditFrameService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as CommentService from "./CommentService.ts";
 import { soundPngSize } from "./pngCheck.ts";
-import { commentIdsOf } from "./SentComments.ts";
+import { taggedCommentsOf } from "./SentComments.ts";
 
 /** The resolving note is one line in the Comments tab. */
 const RESOLVE_NOTE_MAX = 200;
@@ -102,11 +102,22 @@ export class AgentComments extends Context.Service<
 
 /** A run that has not reached its provider yet: its message is still the creator's to change. */
 const NOT_STARTED: ReadonlySet<string> = new Set(["preparing", "queued", "starting"]);
+/**
+ * How a run ends when its start was refused: it was written `running` before the provider was
+ * asked, so `startedAt` alone does not show the provider took the message.
+ */
+const MAYBE_REFUSED: ReadonlySet<string> = new Set(["failed", "cancelled", "rolled_back"]);
 
-type Delivery = { readonly threadId: ThreadId; readonly messageId: MessageId; readonly at: number };
+type Delivery = {
+  readonly threadId: ThreadId;
+  readonly messageId: MessageId;
+  readonly at: number;
+  /** The creator took the comment's picture out of that message before it went. */
+  readonly pictureRemoved: boolean;
+};
 
 const NEVER_SENT =
-  "The user has not sent this comment to you, so you cannot act on it. Work only on the comments in their message.";
+  "The user has not sent this comment to you in this chat, so you cannot act on it. Work only on the comments in their message.";
 
 const marksOf = (comment: CommentRecord) =>
   comment.annotation === undefined || comment.annotation.length === 0
@@ -134,9 +145,9 @@ const make = Effect.gen(function* () {
 
   /**
    * The comments the calling chat's messages carried, by comment, newest message last. The
-   * store's `sent` mark is best-effort (a stopped server or a locked file leaves a delivered
-   * comment `open`), so the messages the assistant was really given are read too: a user message
-   * whose reply has started, with the comment's tag still in its text.
+   * store's `sent` mark is best-effort and names only the last chat a comment went to, so the
+   * messages the assistant was really given are read too: a user message the provider took, with
+   * the comment's tag still in its text. Another chat's messages are never read.
    */
   const deliveredHere = Effect.fn("AgentComments.deliveredHere")(function* (
     caller: AgentCommentsCaller,
@@ -145,30 +156,59 @@ const make = Effect.gen(function* () {
     if (caller.reply === undefined) return found;
     const { threadId } = caller.reply;
     const records = yield* threads
-      .getProjectThreadRecords({ projectId: caller.projectId, threadId }, ["messages", "runs"])
+      .getProjectThreadRecords({ projectId: caller.projectId, threadId }, [
+        "messages",
+        "runs",
+        "attempts",
+        "providerTurns",
+      ])
       .pipe(Effect.option);
     if (records._tag === "None") return found;
+    const { messages, runs, attempts, providerTurns } = records.value;
+    const answered = new Set(
+      messages.flatMap((message) =>
+        message.role === "assistant" && message.runId !== null ? [message.runId] : [],
+      ),
+    );
+    const turned = new Set(providerTurns.map((turn) => turn.runAttemptId));
+    for (const attempt of attempts) if (turned.has(attempt.id)) answered.add(attempt.runId);
     const started = new Set(
-      records.value.runs
-        .filter((run) => !NOT_STARTED.has(run.status) && run.startedAt !== null)
+      runs
+        .filter(
+          (run) =>
+            !NOT_STARTED.has(run.status) &&
+            run.startedAt !== null &&
+            (!MAYBE_REFUSED.has(run.status) || answered.has(run.id)),
+        )
         .map((run) => run.id),
     );
-    for (const message of records.value.messages) {
+    for (const message of messages) {
       if (message.role !== "user" || message.runId === null || !started.has(message.runId)) {
         continue;
       }
       const at = DateTime.toEpochMillis(message.createdAt);
-      const ids = commentIdsOf({ text: message.text, records: message.context?.records ?? [] });
-      for (const id of ids) {
-        if ((found.get(id)?.at ?? -1) <= at) found.set(id, { threadId, messageId: message.id, at });
+      const tagged = taggedCommentsOf({
+        text: message.text,
+        records: message.context?.records ?? [],
+      });
+      for (const { id, pictureRemoved } of tagged) {
+        if ((found.get(id)?.at ?? -1) <= at) {
+          found.set(id, { threadId, messageId: message.id, at, pictureRemoved });
+        }
       }
     }
     return found;
   });
 
-  /** The message that gave the assistant a comment the store still lists as open, if any. */
-  const unmarkedDelivery = (comment: CommentRecord, delivered: ReadonlyMap<string, Delivery>) => {
-    if (comment.state !== "open") return undefined;
+  /** The store's sent mark, when it names the calling chat and is not older than a reopen. */
+  const markedHere = (comment: CommentRecord, caller: AgentCommentsCaller) =>
+    comment.state !== "open" &&
+    comment.sent !== undefined &&
+    comment.sent.threadId === caller.reply?.threadId &&
+    comment.sent.at >= (comment.reopenedAt ?? Number.NEGATIVE_INFINITY);
+
+  /** The calling chat's message that gave the assistant this comment, if one did. */
+  const deliveryOf = (comment: CommentRecord, delivered: ReadonlyMap<string, Delivery>) => {
     const delivery = delivered.get(comment.id);
     // A reopened comment goes out again with the creator's next message, not before.
     return delivery !== undefined && delivery.at > (comment.reopenedAt ?? -1)
@@ -176,15 +216,23 @@ const make = Effect.gen(function* () {
       : undefined;
   };
 
-  /** Sent and waiting, resolved after it was sent, or not the assistant's to see. */
-  const stateFor = (comment: CommentRecord, delivered: ReadonlyMap<string, Delivery>) =>
-    comment.state === "sent" || unmarkedDelivery(comment, delivered) !== undefined
-      ? ("sent" as const)
-      : comment.state === "resolved" && comment.sent !== undefined
+  /**
+   * Sent in the calling chat and waiting, resolved after it was sent there, or not this
+   * assistant's to see: a comment sent only in another chat is as good as never sent.
+   */
+  const stateFor = (
+    comment: CommentRecord,
+    caller: AgentCommentsCaller,
+    delivered: ReadonlyMap<string, Delivery>,
+  ) =>
+    comment.state === "dismissed" ||
+    !(markedHere(comment, caller) || deliveryOf(comment, delivered) !== undefined)
+      ? undefined
+      : comment.state === "resolved"
         ? ("resolved" as const)
-        : undefined;
+        : ("sent" as const);
 
-  /** One comment the creator sent, with the message that sent it when the store missed it. */
+  /** One comment the creator sent in the calling chat, with the message that carried it. */
   const sentComment = Effect.fnUntraced(function* (caller: AgentCommentsCaller, commentId: string) {
     const snapshot = yield* comments.list(caller.projectId);
     const view = snapshot.comments.find((entry) => entry.comment.id === commentId);
@@ -196,8 +244,10 @@ const make = Effect.gen(function* () {
       );
     }
     const delivered =
-      view.comment.state === "open" ? yield* deliveredHere(caller) : new Map<string, Delivery>();
-    const state = stateFor(view.comment, delivered);
+      view.comment.state === "dismissed"
+        ? new Map<string, Delivery>()
+        : yield* deliveredHere(caller);
+    const state = stateFor(view.comment, caller, delivered);
     if (state === undefined) {
       return yield* failure(
         caller,
@@ -205,7 +255,7 @@ const make = Effect.gen(function* () {
         view.comment.state === "dismissed" ? "The user dismissed this comment." : NEVER_SENT,
       );
     }
-    return { view, state, delivery: unmarkedDelivery(view.comment, delivered) };
+    return { view, state, delivery: deliveryOf(view.comment, delivered) };
   });
 
   const list: AgentComments["Service"]["list"] = Effect.fn("AgentComments.list")(
@@ -215,11 +265,13 @@ const make = Effect.gen(function* () {
         .read(caller.projectId)
         .pipe(Effect.mapError((error) => failure(caller, "edit-unavailable", error.explanation)));
       const { fps } = edit.document;
-      const delivered = snapshot.comments.some((view) => view.comment.state === "open")
+      const delivered = snapshot.comments.some(
+        (view) => view.comment.state !== "dismissed" && !markedHere(view.comment, caller),
+      )
         ? yield* deliveredHere(caller)
         : new Map<string, Delivery>();
       const lines = snapshot.comments.flatMap((view): ReadonlyArray<AgentCommentLine> => {
-        const state = stateFor(view.comment, delivered);
+        const state = stateFor(view.comment, caller, delivered);
         if (state === undefined || (state === "resolved" && !options.all)) return [];
         const { comment, place } = view;
         const marks = marksOf(comment);
@@ -262,7 +314,14 @@ const make = Effect.gen(function* () {
 
   const picture: AgentComments["Service"]["picture"] = Effect.fn("AgentComments.picture")(
     function* (caller, commentId) {
-      const { view } = yield* sentComment(caller, commentId);
+      const { view, delivery } = yield* sentComment(caller, commentId);
+      if (delivery?.pictureRemoved === true) {
+        return yield* failure(
+          caller,
+          "no-picture",
+          "The user took this comment's picture out of their message, so it is not shown. Go on from its note and marks.",
+        );
+      }
       const marks = marksOf(view.comment);
       const saved = yield* comments.still(caller.projectId, view.comment.id).pipe(
         Effect.catchIf(
@@ -336,7 +395,7 @@ const make = Effect.gen(function* () {
         by: "assistant",
         note: trimmed,
         reply: caller.reply,
-        ...(delivery === undefined
+        ...(delivery === undefined || view.comment.state !== "open"
           ? {}
           : { deliveredIn: { threadId: delivery.threadId, messageId: delivery.messageId } }),
       });

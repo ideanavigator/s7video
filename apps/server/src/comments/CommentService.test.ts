@@ -10,6 +10,7 @@ import {
   type CommentsSnapshot,
   type EditOp,
   MessageId,
+  RunId,
   type ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -285,6 +286,49 @@ describe("CommentService", () => {
         yield* edits.restoreVersion(projectId, 1, { baseRevision: current.revision });
         assert.deepEqual(yield* placeNow, shown);
         assert.deepEqual(yield* afterRestart(project), yield* comments.list(projectId));
+      }),
+    ),
+  );
+
+  it.effect("keeps Fixed in vN after an undo, and falls back to Resolved after a clean-up", () =>
+    withProject((project) =>
+      Effect.gen(function* () {
+        const { comments, edits, projectId } = project;
+        const made = yield* comment(project, 250, "cut this look-away");
+        yield* comments.markSent(projectId, [made.comment.id], message);
+        const reply = { threadId: message.threadId, runId: RunId.make("run:fix") };
+        const before = yield* edits.read(projectId);
+        yield* edits.apply(projectId, [keep([[0, 200]])], {
+          origin: "agent",
+          baseRevision: before.revision,
+          reply,
+        });
+        yield* comments.resolve(projectId, made.comment.id, {
+          by: "assistant",
+          note: "Cut the look-away",
+          reply,
+        });
+        const fixedIn = comments
+          .list(projectId)
+          .pipe(Effect.map((listed) => listed.comments[0]!.fixedInVersion));
+        assert.strictEqual(yield* fixedIn, 2);
+
+        // The creator undoes the fix: the number still names the version that held it, though
+        // Main no longer does. The row's Reopen is how they say it is not fixed.
+        yield* edits.undo(projectId);
+        assert.strictEqual(yield* fixedIn, 2);
+        assert.deepEqual((yield* comments.list(projectId)).comments[0]!.place, {
+          timelineFrame: 250,
+          itemId: made.comment.anchor.itemId,
+        });
+
+        // A clean-up removes that version: no number is left to show, so the tab says Resolved.
+        yield* edits.cleanHistory(projectId, "remove-all");
+        assert.isUndefined(yield* fixedIn);
+        assert.strictEqual(
+          (yield* comments.list(projectId)).comments[0]!.comment.state,
+          "resolved",
+        );
       }),
     ),
   );

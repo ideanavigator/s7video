@@ -18,8 +18,11 @@ differently; check their policy.
 - Proxies, thumbnails, waveforms, transcripts, edit documents, notes, versions, review comments and
   renders, in your project folder. A comment you tag in a message goes to your AI provider with
   that message, when you send it: its note, its moment, where you drew, and for Claude and Codex a
-  picture of the frame with your marks. While the assistant works on comments you sent, it can
-  ask for a sent comment's picture again. A comment you have not sent stays on your computer.
+  picture of the frame with your marks (for the first ten comments of a message). While an
+  assistant works in a chat, it can also ask for the picture of a comment you sent in that chat,
+  including one the message went without; that holds for every assistant, not only Claude and
+  Codex. It cannot get a picture you took out of a message before it went, a comment you sent
+  only in another chat, or a comment you have not sent: those stay on your computer.
 - Chats with the agent, settings and app state, in the s7video data folder (`~/.s7video`).
 - The built-in video helper, which reads clips, grabs frames and transcribes speech, runs on your
   Mac as a separate program and sends nothing anywhere. Transcription runs offline: the audio and

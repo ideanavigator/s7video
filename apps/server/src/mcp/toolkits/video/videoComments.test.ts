@@ -56,6 +56,8 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 
 const threadId = ThreadId.make("thread-video-comments");
+/** A second chat of the same project. */
+const otherThreadId = ThreadId.make("thread-video-comments-other");
 const run = (n: number) => RunId.make(`run:comments-${n}`);
 
 /** A whole PNG of one flat grey, built by hand so no fixture file is needed. */
@@ -85,6 +87,7 @@ const STILL = pngOf(48, 27);
 const DRAWN = pngOf(32, 18);
 
 interface Message {
+  readonly threadId: ThreadId;
   readonly id: MessageId;
   readonly role: "user" | "assistant";
   readonly runId: RunId | null;
@@ -97,20 +100,30 @@ interface Chat {
   projectId: ProjectId;
   interactionMode: ProviderInteractionMode;
   activeRunId: RunId;
+  /** The chat whose assistant calls the tools, and sends with `send`. */
+  threadId: ThreadId;
+  providerInstanceId: ProviderInstanceId;
   messages: Array<Message>;
-  runs: Array<{ readonly id: RunId; readonly status: string; readonly startedAt: unknown }>;
+  runs: Array<{
+    readonly threadId: ThreadId;
+    readonly id: RunId;
+    readonly status: string;
+    readonly startedAt: unknown;
+  }>;
+  attempts: Array<{ readonly id: string; readonly runId: RunId }>;
+  providerTurns: Array<{ readonly runAttemptId: string }>;
   /** What `edit.frame` answers; a string fails the render with that explanation. */
   frame: "drawn" | string;
   frameCalls: number;
 }
 
-const scopeOf = (): McpInvocationContext.McpThreadInvocationScope => ({
+const scopeOf = (chat: Chat): McpInvocationContext.McpThreadInvocationScope => ({
   environmentId: EnvironmentId.make("environment-video-comments"),
   requestNamespace: "session-video-comments",
   thread: {
-    threadId,
+    threadId: chat.threadId,
     providerSessionId: "session-video-comments",
-    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerInstanceId: chat.providerInstanceId,
   },
   client: undefined,
   capabilities: new Set(["orchestration", "video"]),
@@ -158,8 +171,17 @@ interface Harness {
   /** The user sends these comments in a message of the calling chat, in a run that started. */
   readonly send: (
     views: ReadonlyArray<CommentView>,
-    options?: { readonly marked?: boolean; readonly run?: RunId; readonly status?: string },
+    options?: {
+      readonly marked?: boolean;
+      readonly run?: RunId;
+      readonly status?: string;
+      /** The user took these comments' pictures out of the message before it went. */
+      readonly picturesRemoved?: boolean;
+    },
   ) => Effect.Effect<MessageId>;
+  /** The second chat calls from here on; `provider` puts it on another assistant. */
+  readonly inOtherChat: (provider?: string) => void;
+  readonly inFirstChat: () => void;
   /** Another project of the same server, with no comments. */
   readonly otherProject: Effect.Effect<ProjectId>;
   /** The reply changes the edit: the clip's first `frames` frames stay. */
@@ -175,8 +197,12 @@ const withProject = <A, E>(body: (harness: Harness) => Effect.Effect<A, E>) =>
       projectId: "" as ProjectId,
       interactionMode: "default",
       activeRunId: run(1),
+      threadId,
+      providerInstanceId: ProviderInstanceId.make("codex"),
       messages: [],
       runs: [],
+      attempts: [],
+      providerTurns: [],
       frame: "drawn",
       frameCalls: 0,
     };
@@ -189,9 +215,18 @@ const withProject = <A, E>(body: (harness: Harness) => Effect.Effect<A, E>) =>
               activeRunId: chat.activeRunId,
             }),
             projectId: chat.projectId,
+            providerInstanceId: chat.providerInstanceId,
           })),
-        getProjectThreadRecords: () =>
-          Effect.sync(() => ({ messages: chat.messages, runs: chat.runs }) as never),
+        getProjectThreadRecords: (input) =>
+          Effect.sync(
+            () =>
+              ({
+                messages: chat.messages.filter((entry) => entry.threadId === input.threadId),
+                runs: chat.runs.filter((entry) => entry.threadId === input.threadId),
+                attempts: chat.attempts,
+                providerTurns: chat.providerTurns,
+              }) as never,
+          ),
       }),
       Layer.mock(EditFrameService.EditFrameService)({
         render: (projectId, timelineFrame) =>
@@ -269,7 +304,7 @@ const withProject = <A, E>(body: (harness: Harness) => Effect.Effect<A, E>) =>
           server
             .callTool({ name, arguments: args })
             .pipe(
-              Effect.provideService(McpInvocationContext.McpInvocationContext, scopeOf()),
+              Effect.provideService(McpInvocationContext.McpInvocationContext, scopeOf(chat)),
               Effect.provideService(McpSchema.McpServerClient, client),
             ),
         comment: (frame, note, still = true) =>
@@ -287,9 +322,15 @@ const withProject = <A, E>(body: (harness: Harness) => Effect.Effect<A, E>) =>
           Effect.gen(function* () {
             sentCount += 1;
             const messageId = MessageId.make(`message-${sentCount}`);
-            const records = views.map((view) => commentRecord(view, created.projectId));
+            const records = views.map((view) => ({
+              ...commentRecord(view, created.projectId),
+              ...(options.picturesRemoved === true
+                ? { stillLeftOut: true, stillRemoved: true }
+                : {}),
+            }));
             const runId = options.run ?? chat.activeRunId;
             chat.messages.push({
+              threadId: chat.threadId,
               id: messageId,
               role: "user",
               runId,
@@ -300,6 +341,7 @@ const withProject = <A, E>(body: (harness: Harness) => Effect.Effect<A, E>) =>
             chat.runs = chat.runs.filter((entry) => entry.id !== runId);
             const status = options.status ?? "running";
             chat.runs.push({
+              threadId: chat.threadId,
               id: runId,
               status,
               startedAt: status === "queued" ? null : yield* DateTime.now,
@@ -308,11 +350,21 @@ const withProject = <A, E>(body: (harness: Harness) => Effect.Effect<A, E>) =>
               yield* comments.markSent(
                 created.projectId,
                 views.map((view) => view.comment.id),
-                { threadId, messageId },
+                { threadId: chat.threadId, messageId },
               );
             }
             return messageId;
           }).pipe(Effect.orDie),
+        inOtherChat: (provider = "codex") => {
+          chat.threadId = otherThreadId;
+          chat.providerInstanceId = ProviderInstanceId.make(provider);
+          chat.activeRunId = RunId.make("run:comments-other-chat");
+        },
+        inFirstChat: () => {
+          chat.threadId = threadId;
+          chat.providerInstanceId = ProviderInstanceId.make("codex");
+          chat.activeRunId = run(1);
+        },
         otherProject: folders.createNamedProject({ name: "Another project" }).pipe(
           Effect.map((other) => other.projectId),
           Effect.orDie,
@@ -330,7 +382,11 @@ const withProject = <A, E>(body: (harness: Harness) => Effect.Effect<A, E>) =>
                   ranges: [{ in: 0, duration: frames }],
                 },
               ],
-              { origin: "agent", baseRevision: edit.revision, reply: { threadId, runId: reply } },
+              {
+                origin: "agent",
+                baseRevision: edit.revision,
+                reply: { threadId: chat.threadId, runId: reply },
+              },
             );
           }).pipe(Effect.orDie),
       };
@@ -439,6 +495,141 @@ describe("video_comments", () => {
           listed(yield* harness.call("video_comments")).map(({ id, state }) => ({ id, state })),
           [{ id: unmarked.comment.id, state: "sent" }],
         );
+      }),
+    ),
+  );
+
+  it.effect("a comment sent in one chat is not listed, shown or resolved in another chat", () =>
+    withProject((harness) =>
+      Effect.gen(function* () {
+        const { projectId } = harness.chat;
+        const here = yield* harness.comment(120, "sent in the first chat");
+        const lost = yield* harness.comment(150, "sent in the first chat, the mark was lost");
+        const done = yield* harness.comment(180, "fixed in the first chat");
+        yield* harness.send([here, done]);
+        yield* harness.send([lost], { marked: false });
+        yield* harness.call("video_comment_resolve", { commentId: done.comment.id, note: "Done" });
+
+        // The same project's second chat, on the same assistant and on another one.
+        for (const provider of ["codex", "claudeAgent"]) {
+          harness.inOtherChat(provider);
+          const all = yield* harness.call("video_comments", { all: true });
+          assert.deepEqual(listed(all), [], provider);
+          assert.notInclude(textOf(all), "sent in the first chat");
+          for (const view of [here, lost, done]) {
+            const picture = yield* harness.call("video_comment_picture", {
+              commentId: view.comment.id,
+            });
+            assert.isTrue(picture.isError, provider);
+            assert.include(textOf(picture), "has not sent this comment to you in this chat");
+            assert.deepEqual(
+              picture.content.map((entry) => entry.type),
+              ["text"],
+            );
+            const resolved = yield* harness.call("video_comment_resolve", {
+              commentId: view.comment.id,
+              note: "Done from the other chat",
+            });
+            assert.isTrue(resolved.isError, provider);
+            assert.include(textOf(resolved), "has not sent this comment to you in this chat");
+          }
+        }
+        assert.strictEqual(harness.chat.frameCalls, 0);
+        assert.strictEqual((yield* stateOf(harness, here.comment.id)).comment.state, "sent");
+        assert.strictEqual((yield* stateOf(harness, lost.comment.id)).comment.state, "open");
+        assert.deepInclude((yield* stateOf(harness, done.comment.id)).comment.resolution, {
+          threadId,
+          note: "Done",
+        });
+
+        // The first chat still has all three.
+        harness.inFirstChat();
+        assert.sameMembers(
+          listed(yield* harness.call("video_comments", { all: true })).map(({ id }) => id),
+          [here.comment.id, lost.comment.id, done.comment.id],
+        );
+        assert.strictEqual((yield* harness.comments.list(projectId)).comments.length, 3);
+      }),
+    ),
+  );
+
+  it.effect("a comment sent in a second chat too is that chat's as well", () =>
+    withProject((harness) =>
+      Effect.gen(function* () {
+        // Queued in the first chat while the second chat sends it: the store's one mark names
+        // the second chat, and the first chat's own message shows it got the comment later.
+        const both = yield* harness.comment(120, "sent in both chats");
+        harness.inOtherChat("claudeAgent");
+        yield* harness.send([both]);
+        assert.deepInclude((yield* stateOf(harness, both.comment.id)).comment.sent, {
+          threadId: otherThreadId,
+        });
+        harness.inFirstChat();
+        assert.deepEqual(listed(yield* harness.call("video_comments")), []);
+        yield* harness.send([both], { marked: false });
+
+        const ids = (result: McpSchema.CallToolResult) => listed(result).map(({ id }) => id);
+        assert.deepEqual(ids(yield* harness.call("video_comments")), [both.comment.id]);
+        harness.inOtherChat("claudeAgent");
+        assert.deepEqual(ids(yield* harness.call("video_comments")), [both.comment.id]);
+
+        // Resolved from the first chat: both chats see it resolved, and the mark stays.
+        harness.inFirstChat();
+        const resolved = yield* harness.call("video_comment_resolve", {
+          commentId: both.comment.id,
+          note: "Done",
+        });
+        assert.isNotTrue(resolved.isError);
+        const { comment } = yield* stateOf(harness, both.comment.id);
+        assert.deepInclude(comment.sent, { threadId: otherThreadId });
+        assert.deepInclude(comment.resolution, { threadId });
+        harness.inOtherChat("claudeAgent");
+        assert.deepEqual(
+          listed(yield* harness.call("video_comments", { all: true })).map(({ state }) => state),
+          ["resolved"],
+        );
+      }),
+    ),
+  );
+
+  it.effect("a start the provider refused is no delivery; one it answered is", () =>
+    withProject((harness) =>
+      Effect.gen(function* () {
+        const refused = yield* harness.comment(120, "the provider never took this");
+        const stopped = yield* harness.comment(150, "the run was stopped at once");
+        const undone = yield* harness.comment(180, "the run was rolled back");
+        const answered = yield* harness.comment(210, "the run failed after it answered");
+        const turned = yield* harness.comment(240, "the run failed after its turn began");
+        // A refused start is written `running` with a start time first, and ends `failed`.
+        yield* harness.send([refused], { marked: false, run: run(2), status: "failed" });
+        yield* harness.send([stopped], { marked: false, run: run(3), status: "cancelled" });
+        yield* harness.send([undone], { marked: false, run: run(4), status: "rolled_back" });
+        yield* harness.send([answered], { marked: false, run: run(5), status: "failed" });
+        yield* harness.send([turned], { marked: false, run: run(6), status: "failed" });
+        harness.chat.messages.push({
+          threadId,
+          id: MessageId.make("reply-5"),
+          role: "assistant",
+          runId: run(5),
+          text: "I looked at it.",
+          createdAt: yield* DateTime.now,
+        });
+        harness.chat.attempts.push({ id: "attempt-6", runId: run(6) });
+        harness.chat.providerTurns.push({ runAttemptId: "attempt-6" });
+
+        assert.sameMembers(
+          listed(yield* harness.call("video_comments")).map(({ id }) => id),
+          [answered.comment.id, turned.comment.id],
+        );
+        for (const view of [refused, stopped, undone]) {
+          const result = yield* harness.call("video_comment_resolve", {
+            commentId: view.comment.id,
+            note: "Done",
+          });
+          assert.isTrue(result.isError);
+          assert.include(textOf(result), "has not sent this comment");
+          assert.strictEqual((yield* stateOf(harness, view.comment.id)).comment.state, "open");
+        }
       }),
     ),
   );
@@ -570,6 +761,7 @@ describe("video_comment_resolve", () => {
         const resolve = () =>
           harness.call("video_comment_resolve", { commentId: comment.comment.id, note: "Done" });
         yield* resolve();
+        yield* TestClock.adjust("1 minute");
         yield* harness.comments.reopen(projectId, comment.comment.id);
 
         // The old message still tags it, but the user reopened it after that message.
@@ -577,6 +769,22 @@ describe("video_comment_resolve", () => {
         assert.isTrue(early.isError);
         assert.include(textOf(early), "has not sent this comment");
         assert.deepEqual(listed(yield* harness.call("video_comments", { all: true })), []);
+
+        // The user changes the note and resolves it by hand: the assistant was sent the old
+        // note, so the new one and its picture are not its to read.
+        yield* harness.comments.update(projectId, comment.comment.id, {
+          note: "a new private note",
+        });
+        yield* harness.comments.resolve(projectId, comment.comment.id, { by: "you" });
+        const byHand = yield* harness.call("video_comments", { all: true });
+        assert.deepEqual(listed(byHand), []);
+        assert.notInclude(textOf(byHand), "a new private note");
+        const picture = yield* harness.call("video_comment_picture", {
+          commentId: comment.comment.id,
+        });
+        assert.isTrue(picture.isError);
+        assert.include(textOf(picture), "has not sent this comment");
+        yield* harness.comments.reopen(projectId, comment.comment.id);
 
         harness.chat.activeRunId = run(2);
         yield* TestClock.adjust("1 minute");
@@ -727,6 +935,47 @@ describe("video_comment_picture", () => {
         });
         assert.isTrue(unsent.isError);
         assert.include(textOf(unsent), "has not sent this comment");
+      }),
+    ),
+  );
+});
+
+describe("video_comment_picture and a picture the user removed", () => {
+  it.effect("is not shown for that message, and is shown again once sent with it", () =>
+    withProject((harness) =>
+      Effect.gen(function* () {
+        const { projectId } = harness.chat;
+        const removed = yield* harness.comment(120, "the user took the picture out");
+        const leftOut = yield* harness.comment(150, "past the tenth, no room for it");
+        yield* harness.send([removed], { picturesRemoved: true });
+        // Left out for room: the record says only `stillLeftOut`.
+        yield* harness.send([leftOut], { run: run(2) });
+        const pictureOf = (view: CommentView) =>
+          harness.call("video_comment_picture", { commentId: view.comment.id });
+
+        const refused = yield* pictureOf(removed);
+        assert.isTrue(refused.isError);
+        assert.include(textOf(refused), "took this comment's picture out of their message");
+        assert.deepEqual(
+          refused.content.map((entry) => entry.type),
+          ["text"],
+        );
+        // No frame is drawn in its place either.
+        assert.strictEqual(harness.chat.frameCalls, 0);
+        assert.isNotTrue((yield* pictureOf(leftOut)).isError);
+        // The comment itself is still listed and can be resolved.
+        assert.include(textOf(yield* harness.call("video_comments")), removed.comment.id);
+
+        // Reopened and sent again with its picture: that message's delivery decides.
+        yield* harness.call("video_comment_resolve", {
+          commentId: removed.comment.id,
+          note: "Done",
+        });
+        yield* TestClock.adjust("1 minute");
+        yield* harness.comments.reopen(projectId, removed.comment.id);
+        yield* TestClock.adjust("1 minute");
+        yield* harness.send([removed], { run: run(3) });
+        assert.isNotTrue((yield* pictureOf(removed)).isError);
       }),
     ),
   );

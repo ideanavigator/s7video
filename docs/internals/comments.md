@@ -178,7 +178,11 @@ Each version's placements are cached by its object id, which never changes: 100 
   `picture:` line of its own.
 - **Editing a queued message never adds a picture.** The edit keeps the message's records; when
   the creator takes a comment's picture out of it, that comment's record loses `stillContextId`
-  and gets `stillLeftOut` (`unbindMissingCommentPictures`), so the text stops naming the file.
+  and gets `stillLeftOut` and `stillRemoved` (`unbindMissingCommentPictures`), so the text stops
+  naming the file. `stillLeftOut` alone means the send had no room for the picture (past the
+  tenth, a text-only provider); `stillRemoved` is the creator's own act, which the assistant's
+  picture tool respects ([below](#the-assistants-tools)). A message from before S7V-085 has no
+  `stillRemoved` and is read as "left out for room".
 - **Sent means a provider accepted the message.** `ProviderTurnStartService` wraps the session's
   `startTurn`, and `ProviderTurnControlService` follows `steerTurn`; both offer the message to
   `SentComments` only after success. A queued message reports when its own turn starts, and a
@@ -208,21 +212,39 @@ Three video tools (S7V-085) call `apps/server/src/comments/AgentComments.ts` and
 `video_comments` (list), `video_comment_picture` (one comment's picture) and
 `video_comment_resolve`. The first two read and work in plan mode; resolve refuses plan mode.
 
-- **Only what the creator sent.** A comment that was never sent, or was dismissed, is not listed,
-  shown or resolved, and the refusal says so. The store's file is still readable by an agent's own
-  shell (see "Locks and outside changes"); the tools are the supported way.
-- **"Sent" is the store's mark, or the chat's own messages.** Because the sent mark is
-  best-effort, a comment the store lists as `open` also counts when a user message of the calling
-  chat tags it and that message's reply has started (its run is past `queued` and `starting`). A
-  queued message does not count. Resolving such a comment first marks it sent in that message.
-  The messages are read only when an `open` comment has to be judged.
+- **Only what the creator sent, and only in the calling chat.** A comment that was never sent in
+  the chat whose assistant calls, or was dismissed, is not listed, shown or resolved, and the
+  refusal says so. A comment sent in chat A is as good as unsent to chat B's assistant, whatever
+  its provider, until the creator sends it there too. The calling chat comes from the server's
+  MCP scope, never from the agent. The store's file is still readable by an agent's own shell
+  (see "Locks and outside changes"); the tools are the supported way.
+- **"Sent here" is the store's mark naming this chat, or the chat's own messages.** The mark
+  (`sent.threadId`) is best-effort and holds only the last chat a comment went to, so a comment
+  also counts when a user message of the calling chat tags it and the provider took that message.
+  Resolving a comment the store still lists as `open` first marks it sent in that message. The
+  chat's messages are read only when some comment is not already marked for it.
+- **A comment sent in two chats is both chats'.** That needs no second mark: `markSent` only
+  marks an `open` comment, so the mark names one chat and the other chat is found through its own
+  message. In the app this happens when a comment waits in chat A's queue while chat B sends it.
+- **"The provider took the message"** means its run is past `queued` and `starting` and has a
+  start time. A run that ended `failed`, `cancelled` or `rolled_back` counts only with an
+  assistant message or a provider turn of its own: a start the provider refused is written
+  `running` first and ends `failed` with its start time kept, and a refused start delivered
+  nothing (S7V-084's rule).
 - **A reopened comment must be sent again.** Reopening stamps `reopenedAt`; a message from before
-  it no longer counts, so the assistant cannot tick off again what the creator just reopened.
+  it no longer counts, and neither does a sent mark older than it. So the assistant cannot tick
+  off again what the creator just reopened, and a reopened comment the creator changed and then
+  resolved by hand is not listed with its new note or shown with its new picture.
 - **A resolution names the reply, not a version.** It stores `{threadId, runId}`. "Fixed in vN" is
   looked up on every read (`CommentView.fixedInVersion`): the newest version that reply made. The
   edit's newest version would be wrong when the reply changed nothing, when the creator edited
   while it ran, and when it resolved before it fixed. With no version from that reply, or for a
   comment resolved by hand, the tab says "Resolved".
+- **The number names the version that held the fix, not what Main holds now.** It stays after an
+  undo or a Make main of an older version, although Main no longer has the fix; Reopen is how the
+  creator says so. A history clean-up that removes the version leaves "Resolved". If the reply
+  itself undoes after fixing (`video_undo`), the number is the undo's version, the reply's
+  newest.
 - **The picture is found by the comment's id.** The agent names no file. A saved picture is sent
   as it is stored (PNG, 960 px), after `soundPngSize` has checked every chunk's CRC and inflated
   the pixel data: the store checks only the signature, and a picture a provider cannot decode
@@ -230,6 +252,12 @@ Three video tools (S7V-085) call `apps/server/src/comments/AgentComments.ts` and
   [`edit.frame`](edit-frame.md) at the moment it plays now, and the result says the marks are not
   on it. That is one attempt: far into an MPEG-TS or MPEG-PS clip it can take 25 s and fail, and
   the failure tells the assistant to go on from the note.
+- **The tool serves pictures the message went without, but not one the creator removed.** A
+  picture past the tenth comment, or for an assistant that takes no pictures with a message, can
+  be fetched. When the newest message of the calling chat that carried the comment has
+  `stillRemoved` on its record, the tool refuses and draws no frame in its place; sending the
+  comment again with its picture lifts that. `video_frame` can still show the bare frame of any
+  moment: only the saved picture with the marks is held back.
 - **The picture reaches the model as MCP image content**, through the same registration as
   `video_frame`. Claude Code and Codex are the MCP clients and pass it on themselves. Antigravity
   and ACP agents get the same tools; whether their model sees an image from a tool depends on the
@@ -240,6 +268,15 @@ are user-triggered like the others: the listing says "Use only if the user asks"
 tell the assistant to work only on the comments in the message. Built-in skills are
 offered to Claude and Codex only (`BuiltInSkills.ts`); Antigravity and ACP agents get the three
 tools and the one sentence in the video edit line, and the creator's own words decide.
+
+- **Two texts per skill.** The model reads the `description` in `SKILL.md` (it is in the skills
+  listing, which has a byte ceiling). The person reads `short_description` in the skill's
+  `agents/openai.yaml` in the / menu, for Codex and, since S7V-085, for Claude too
+  (`ClaudeSkills.ts` sends it as `shortDescription`). Changing the menu line costs the listing
+  nothing.
+- **The chat box knows the two skills by name** (`apps/web/src/editor/commentSkills.ts`), for two
+  things a provider cannot do: the / menu of an assistant without them says where they work, and
+  a send that picks one with no comment tagged is held with a toast, before any turn is paid.
 
 ## States
 

@@ -123,6 +123,10 @@ describe("video comment context", () => {
     expect(formatVideoCommentProviderPayload(record())).toContain(
       "picture: none attached; video_comment_picture shows the frame",
     );
+    // A picture the creator removed is not offered again.
+    expect(
+      formatVideoCommentProviderPayload(record({ stillLeftOut: true, stillRemoved: true })),
+    ).toContain("picture: the user took it out of this message; go on from the note and marks");
   });
 
   it("keeps a note with markdown, brackets and line breaks on its own line", () => {
