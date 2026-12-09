@@ -195,6 +195,14 @@ export const cutTagsToast = (count: number) => ({
       : "They were taken out of your message. They stay in the Comments tab.",
 });
 
+/**
+ * Whether a provider's adapter takes a message's images. An ACP agent that did not negotiate
+ * image prompts refuses the whole turn, and the page can't see that, so only Claude and Codex
+ * get pictures; every other provider gets the comments as text.
+ */
+export const providerTakesCommentPictures = (provider: string) =>
+  provider === "claudeAgent" || provider === "codex";
+
 export interface CommentSend {
   /** The message text, without the tags that were dropped and with every tag's current words. */
   readonly prompt: string;

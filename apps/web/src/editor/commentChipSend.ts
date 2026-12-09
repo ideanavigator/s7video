@@ -20,6 +20,7 @@ import {
   cutTagsToast,
   isVideoCommentRecord,
   prepareCommentSend,
+  providerTakesCommentPictures,
   unchangedCommentSend,
 } from "./commentChips";
 import { commentPictureJpeg } from "./commentPicture";
@@ -32,13 +33,6 @@ const dataUrlOf = (file: File) =>
     reader.addEventListener("error", () => reject(reader.error ?? new Error("unreadable")));
     reader.readAsDataURL(file);
   });
-
-/**
- * The providers whose adapters take a message's images. An ACP agent that did not negotiate
- * image prompts refuses the whole turn, and the page can't see that, so every other provider
- * gets the comments as text.
- */
-const PICTURE_PROVIDERS: ReadonlySet<string> = new Set(["claudeAgent", "codex"]);
 
 /** Drafts whose comments are being read for a send, so a second Enter does not send twice. */
 const preparing = new Set<string>();
@@ -95,7 +89,7 @@ export function useCommentChipSend(input: {
           prompt: send.prompt,
           records: send.records,
           attachmentCount: send.attachmentCount,
-          pictures: PICTURE_PROVIDERS.has(send.provider),
+          pictures: providerTakesCommentPictures(send.provider),
           comments: listed?._tag === "Success" ? listed.value.comments : null,
           loadPicture,
         });

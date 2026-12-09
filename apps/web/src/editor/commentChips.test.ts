@@ -28,6 +28,7 @@ import {
   type CommentPictureLoader,
   isVideoCommentRecord,
   prepareCommentSend,
+  providerTakesCommentPictures,
   removeCommentFromChat,
   syncCommentTags,
   unchangedCommentSend,
@@ -465,6 +466,13 @@ describe("sending comments", () => {
     });
     expect(unread.images).toHaveLength(0);
     expect([...commentIdsInChat(unread.records)]).toEqual(["a", "b", "c"]);
+  });
+
+  it("gives pictures to Claude and Codex, and text to every other provider", () => {
+    expect(["claudeAgent", "codex"].map(providerTakesCommentPictures)).toEqual([true, true]);
+    expect(
+      ["acpRegistry", "antigravity", "cursor", "opencode", ""].map(providerTakesCommentPictures),
+    ).toEqual([false, false, false, false, false]);
   });
 
   it("sends text only to a provider that takes no pictures", async () => {
