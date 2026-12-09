@@ -97,6 +97,11 @@ const frameKeyParts = (
             zoom: item.zoom ?? null,
             rampFrame: item.zoom === undefined ? 0 : Math.min(into, item.zoom.rampFrames),
             media: media ?? null,
+            // The export reads a clip's sound when one of its items is heard, and on MPEG-TS and
+            // MPEG-PS that moves which source frame it draws, so a mute or unmute redraws.
+            heard:
+              videoTracks[0]?.muted !== true &&
+              items.some((entry) => entry.media === item.media && entry.muted !== true),
           },
     // What the export refuses to draw is refused here too, never served from an older picture.
     otherTracks: [
