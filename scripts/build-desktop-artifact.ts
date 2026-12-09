@@ -1039,6 +1039,8 @@ export const ENGINE_RUNTIME_STAGE_DIR = "engine-runtime";
 export const MAC_EXTRA_RESOURCES = [
   { from: `${ENGINE_RUNTIME_STAGE_DIR}/python`, to: "python" },
   { from: `${ENGINE_RUNTIME_STAGE_DIR}/engine`, to: "engine" },
+  // The LGPL FFmpeg helper with its sources (S7V-016): separate programs and dylibs.
+  { from: `${ENGINE_RUNTIME_STAGE_DIR}/ffmpeg`, to: "ffmpeg" },
 ] as const;
 /** The bundled runtime's wheels are chosen for this macOS; older Macs get macOS's own message. */
 export const MAC_MINIMUM_SYSTEM_VERSION = engineRuntimeLock.macosMinimum;
@@ -2103,7 +2105,37 @@ export const stageEngineRuntime = Effect.fn("stageEngineRuntime")(function* (inp
   );
 });
 
-/** Every packaged `.app`: Mach-O minimum macOS and links, Info.plist minimum, the engine imports. */
+/**
+ * Builds (or reuses the cached) LGPL FFmpeg helper into `<outDir>/ffmpeg` for `MAC_EXTRA_RESOURCES`,
+ * under the helper cache's lock, and checks the staged copy (S7V-016).
+ */
+export const stageFfmpegHelper = Effect.fn("stageFfmpegHelper")(function* (input: {
+  readonly repoRoot: string;
+  readonly outDir: string;
+  readonly verbose: boolean;
+}) {
+  const path = yield* Path.Path;
+  yield* runCommand(
+    ChildProcess.make(
+      process.execPath,
+      [
+        path.join(input.repoRoot, "scripts/build-ffmpeg-helper.ts"),
+        "--out",
+        path.join(input.outDir, "ffmpeg"),
+      ],
+      { cwd: input.repoRoot },
+    ),
+    {
+      label: "build the LGPL FFmpeg helper (scripts/build-ffmpeg-helper.ts)",
+      verbose: input.verbose,
+    },
+  );
+});
+
+/**
+ * Every packaged `.app`: Mach-O minimum macOS and links, Info.plist minimum, the engine imports,
+ * and the FFmpeg helper's own checks.
+ */
 export const checkMacBundledEngine = Effect.fn("checkMacBundledEngine")(function* (input: {
   readonly repoRoot: string;
   readonly stageDistDir: string;
@@ -2127,6 +2159,19 @@ export const checkMacBundledEngine = Effect.fn("checkMacBundledEngine")(function
           { cwd: input.repoRoot },
         ),
         { label: `check the bundled engine in ${app}`, verbose: input.verbose },
+      );
+      // The FFmpeg helper as it ships, with today's checker (S7V-016): links, signatures, no
+      // build-Mac paths, licences and sources; no test render.
+      yield* runCommand(
+        ChildProcess.make(
+          "bash",
+          [
+            path.join(input.repoRoot, "packages/engine/ffmpeg/check.sh"),
+            path.join(outputDir, app, "Contents/Resources/ffmpeg"),
+          ],
+          { cwd: input.repoRoot },
+        ),
+        { label: `check the FFmpeg helper in ${app}`, verbose: input.verbose },
       );
     }
   }
@@ -3513,6 +3558,11 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   });
   if (options.platform === "mac") {
     yield* stageEngineRuntime({
+      repoRoot,
+      outDir: path.join(stageAppDir, ENGINE_RUNTIME_STAGE_DIR),
+      verbose: options.verbose,
+    });
+    yield* stageFfmpegHelper({
       repoRoot,
       outDir: path.join(stageAppDir, ENGINE_RUNTIME_STAGE_DIR),
       verbose: options.verbose,

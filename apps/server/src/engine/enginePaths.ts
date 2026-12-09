@@ -23,7 +23,7 @@ const ENGINE_DIR_ENV_VAR = "S7VIDEO_ENGINE_DIR";
  * The desktop sets `S7VIDEO_PACKAGED=1` when it runs from an installed app (S7V-016, S7V-112). Then
  * the engine runs on the app's own Python and tools, and no install folder is searched.
  */
-const isPackagedServer = (env: Readonly<Record<string, string | undefined>>) =>
+export const isPackagedServer = (env: Readonly<Record<string, string | undefined>>) =>
   env.S7VIDEO_PACKAGED === "1";
 
 /** The engine's PATH: system folders only, never the parent's PATH. */

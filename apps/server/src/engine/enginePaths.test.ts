@@ -168,6 +168,30 @@ describe("enginePaths", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("a packaged ffprobe comes from the bundled helper, never Homebrew (S7V-016)", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "engine-paths-" });
+      const homebrew = path.join(root, "opt/homebrew/bin");
+      yield* makeTools(homebrew, ["ffmpeg", "ffprobe"]);
+      const bundle = path.join(root, "Resources");
+      yield* makeTools(path.join(bundle, "python/bin"), ["python3.12"]);
+      yield* makeTools(path.join(bundle, "ffmpeg/bin"), ["ffmpeg"]);
+      const missing = yield* resolveEngineTools({
+        env: {
+          S7VIDEO_PACKAGED: "1",
+          S7VIDEO_PYTHON: path.join(bundle, "python/bin/python3.12"),
+          S7VIDEO_FFMPEG: path.join(bundle, "ffmpeg/bin/ffmpeg"),
+        },
+        homeDir: path.join(root, "home"),
+        knownDirs: [homebrew],
+      }).pipe(Effect.flip);
+      expect(missing).toMatchObject({ reason: "missing_tool", tool: "ffprobe", packaged: true });
+      expect(missing.message).not.toContain("brew");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("a missing bundled Python gives the reinstall message", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

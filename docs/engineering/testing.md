@@ -95,13 +95,17 @@ two scripts check a built app; copy it out of the DMG first, as a user would get
   matches; the `.pyc` files survived; and the app's Python imports the engine. The DMG build runs
   it on every Apple Silicon app; run it again after signing.
 - `pnpm smoke:packaged-engine -- --app <app>` copies the app to a scratch folder with read-only
-  `Resources/python` and `Resources/engine`, starts it with a temp `HOME`, `S7VIDEO_HOME` and a
-  system-only `PATH`, and asks its server for `transcribe.models.status` over the WebSocket RPC. It
-  passes when the engine log names the bundled Python, no file inside the app changed and no
-  `~/.cache/huggingface` appeared; it stops the app by its own PID. Without `--ffmpeg-dir DIR` it
-  expects the "reinstall" error until the app ships FFmpeg (S7V-016); `--ffmpeg-dir` passes a stand-in
-  ffmpeg and ffprobe. `--models-from DIR` clones an `HF_HOME` holding the speech model into the temp
-  data folder, and the default profile must then be ready. `--keep` keeps the scratch folder.
+  `Resources/python`, `Resources/engine` and `Resources/ffmpeg`, starts it with a temp `HOME`,
+  `S7VIDEO_HOME` and a system-only `PATH`, and asks its server for `transcribe.models.status` over
+  the WebSocket RPC. It passes when the engine log names the bundled Python and FFmpeg (S7V-016), no
+  file inside the app changed and no `~/.cache/huggingface` appeared; it stops the app by its own
+  PID. `--ffmpeg-dir DIR` passes another ffmpeg and ffprobe instead of the bundled ones.
+  `--models-from DIR` clones an `HF_HOME` holding the speech model into the temp data folder, and
+  the default profile must then be ready. `--keep` keeps the scratch folder.
+- `packages/engine/ffmpeg/check.sh <app>/Contents/Resources/ffmpeg [--render]` checks the FFmpeg
+  helper as it ships: links, signatures, no build-Mac paths, licence texts and the LGPL sources in
+  `sources/`; `--render` also encodes a captioned test clip. The DMG build runs it on every Apple
+  Silicon app.
 
 ## Providers and cost
 

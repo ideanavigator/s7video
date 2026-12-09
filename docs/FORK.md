@@ -376,6 +376,39 @@ folder for Python, uv or FFmpeg (`apps/server/src/engine/enginePaths.ts`); dev k
   `apps/desktop/src/backend/DesktopBackendConfiguration.ts` (`S7VIDEO_PACKAGED`, `S7VIDEO_PYTHON`
   and `S7VIDEO_ENGINE_DIR` when packaged).
 
+## LGPL FFmpeg helper (S7V-016)
+
+Packaged Mac builds ship their own FFmpeg in `Contents/Resources/ffmpeg/`: `bin/ffmpeg`,
+`bin/ffprobe`, `lib/*.dylib`, `LICENSES/`, `SOURCES.md`, and `sources/` with the exact source
+tarballs, FFmpeg's signature, `SHA256SUMS` and the recipe, which runs from a copy of that folder.
+The LGPL is met by running FFmpeg as separate programs with dynamically linked libraries and
+shipping those exact sources inside the app (about 39 MB); there is no setting to choose another
+FFmpeg (PO, 2026-11-18).
+
+- `packages/engine/ffmpeg/build.sh` builds it from the pinned sources in `versions.lock`: FFmpeg
+  (LGPL-2.1-or-later, VideoToolbox, AudioToolbox), libass with CoreText fonts and no fontconfig,
+  FreeType, FriBidi, HarfBuzz, zimg, and dav1d (FFmpeg's own AV1 decoder needs hardware M1 and M2
+  Macs lack). It needs only Xcode tools and uv; meson, ninja, pkgconf and PGPy come from
+  `build-tools.txt`, pinned by sha256. FFmpeg's tarball must be signed by the primary key of the
+  release key kept in `keys/` (pinned by sha256). It installs under the fixed prefix
+  `/s7video-ffmpeg` through `DESTDIR`, so no folder of the build Mac is built in, and builds one
+  at a time per cache, under the same `mkdir` lock protocol as `scripts/lib/cache-lock.ts`.
+  `--sources-archive FILE.tar.gz` writes `sources/`, `SOURCES.md` and `LICENSES/` as one archive;
+  publishing it beside the DMG is S7V-011's.
+- `check.sh` checks a built or packaged helper: links, rpaths, minimum macOS, signatures, no
+  build-Mac paths in any file, licence texts, sources and features. The DMG build runs it on the
+  staged copy and on each packaged app's `Resources/ffmpeg`.
+- The upstream files changed: `scripts/build-desktop-artifact.ts` (`stageFfmpegHelper`, which runs
+  `scripts/build-ffmpeg-helper.ts` under the cache lock into `engine-runtime/ffmpeg`, the `ffmpeg`
+  extra resource beside S7V-112's, and the check in `checkMacBundledEngine`) and
+  `apps/desktop/src/backend/DesktopBackendConfiguration.ts` (`S7VIDEO_PACKAGED`, `S7VIDEO_FFMPEG`,
+  `S7VIDEO_FFPROBE`). With `S7VIDEO_PACKAGED=1` the server's `resolveEngineTools` takes FFmpeg and
+  ffprobe only from those variables, never from Homebrew or other install folders, and a missing
+  one tells the user to reinstall the app.
+- `pnpm licenses:check` checks `versions.lock` (LGPL only for dynamically linked helper libraries,
+  WTFPL only for zimg, build tools matching `build-tools.txt`) and, when this recipe's helper is
+  built, its `ffmpeg -buildconf`.
+
 ## Video agent tools (S7V-023)
 
 The `video` toolkit is new code in `apps/server/src/mcp/toolkits/video/` and

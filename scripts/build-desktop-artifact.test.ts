@@ -570,6 +570,11 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         from: "engine-runtime/engine",
         to: "engine",
       });
+      // The LGPL FFmpeg helper and its sources, beside app.asar, not inside it (S7V-016).
+      assert.deepInclude(mac.extraResources as ReadonlyArray<unknown>, {
+        from: "engine-runtime/ffmpeg",
+        to: "ffmpeg",
+      });
       assert.equal((mac.mac as { minimumSystemVersion: string }).minimumSystemVersion, "14.0");
       assert.include(mac.files as ReadonlyArray<string>, "!engine-runtime/**/*");
       const linux = yield* createBuildConfig(
