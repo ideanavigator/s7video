@@ -698,10 +698,20 @@ describe("Editor comments", () => {
       await using screen = await layout();
       await expect.element(commentButton()).toBeVisible();
       const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
-      // A height the viewer dragged the timeline to; the panel clamps it once it has measured.
+      // The stored height is one the viewer dragged the timeline to. The panel clamps it once it
+      // has measured itself: then the player has its share, the timeline is inside the panel and
+      // the tabs have a whole row or none.
       const panelBox = () => box("[data-testid=editor-panel]");
       await expect
-        .poll(() => box("[data-testid=editor-timeline]").bottom <= panelBox().bottom + 0.5)
+        .poll(() => {
+          const area = document.querySelector<HTMLElement>("[data-testid=editor-player-area]")!;
+          const room = document.querySelector<HTMLElement>("[data-testid=editor-tab-room]")!;
+          return (
+            area.style.minHeight !== "" &&
+            box("[data-testid=editor-timeline]").bottom <= panelBox().bottom + 0.5 &&
+            (room.hidden || room.getBoundingClientRect().height >= 62)
+          );
+        })
         .toBe(true);
       const before = { picture: picture(), timeline: box("[data-testid=editor-timeline]") };
       await commentButton().click();
