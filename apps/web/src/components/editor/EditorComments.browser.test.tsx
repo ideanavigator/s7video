@@ -577,6 +577,62 @@ describe("Editor comments", () => {
     expect(screen.getByRole("textbox", { name: "Comment", exact: true }).query()).toBeNull();
   });
 
+  it.for([
+    ["the dimmed timeline", "[data-testid=editor-timeline]"],
+    ["the dimmed player controls", "[role=group][aria-label^=Player] > [inert]"],
+    ["the panel's own background", null],
+  ] as const)(
+    "keeps the keys in the note after a click on %s, away from the chat box",
+    async ([, selector]) => {
+      for (const [w, h] of [
+        [1180, 760],
+        [1440, 900],
+      ] as const) {
+        await page.viewport(w, h);
+        reset();
+        await using screen = await layout();
+        await expect.element(commentButton()).toBeVisible();
+        await pressC();
+        await expect.element(screen.getByTestId("comment-still")).toBeVisible();
+        await userEvent.keyboard("abc");
+
+        // What waits is inert, so the press lands on the panel around it: aim by position.
+        const panel = screen.getByTestId("editor-panel");
+        const box = panel.element().getBoundingClientRect();
+        const waiting = selector === null ? null : document.querySelector<HTMLElement>(selector);
+        if (selector !== null) expect(waiting?.inert).toBe(true);
+        const spot = waiting?.getBoundingClientRect();
+        const position =
+          spot === undefined
+            ? { x: 3, y: box.height - 3 }
+            : {
+                x: spot.left + spot.width / 2 - box.left,
+                y: spot.top + spot.height / 2 - box.top,
+              };
+        const seen: Array<readonly [string, boolean]> = [];
+        const listen = (event: KeyboardEvent) =>
+          seen.push([event.key, shouldTypeToFocusComposer(event)]);
+        window.addEventListener("keydown", listen, true);
+        try {
+          await panel.click({ position });
+          await expect.element(note()).toHaveFocus();
+          await userEvent.keyboard("xs");
+        } finally {
+          window.removeEventListener("keydown", listen, true);
+        }
+        // Every letter is the note's; none was offered to the chat box.
+        await expect.element(note()).toHaveValue("abcxs");
+        expect(seen).toEqual([
+          ["x", false],
+          ["s", false],
+        ]);
+        await userEvent.keyboard("{Escape}");
+        expect(document.querySelector("[data-testid=comment-bar]")).toBeNull();
+        await expect.poll(() => document.activeElement).toBe(player());
+      }
+    },
+  );
+
   it("saves one comment with its marks as shares of the frame and the picture with them burned in", async () => {
     await page.viewport(1440, 900);
     reset();

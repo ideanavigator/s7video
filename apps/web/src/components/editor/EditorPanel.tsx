@@ -39,6 +39,7 @@ import {
   useState,
   type DragEvent,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 
@@ -1388,6 +1389,17 @@ export default function EditorPanel(props: {
     event.preventDefault();
     startComment();
   };
+  // A press on what waits while a comment is open (the timeline, the player's controls, the
+  // panel's own background) would take focus out of the Editor, and the next letters would go
+  // to the chat box. The note keeps the keys; the picture and the comment bar have their own rules.
+  const keepNoteFocused = (event: MouseEvent<HTMLDivElement>) => {
+    if (!commenting) return;
+    // A dialog opened from the Editor is elsewhere on the page; its presses are its own.
+    if (!(event.target instanceof Element) || !event.currentTarget.contains(event.target)) return;
+    if (event.target.closest("[data-testid=comment-layer], [data-testid=comment-bar]")) return;
+    event.preventDefault();
+    noteRef.current?.focus({ preventScroll: true });
+  };
 
   return (
     <div
@@ -1399,6 +1411,7 @@ export default function EditorPanel(props: {
       data-dragging={dragging}
       data-commenting={commenting}
       onKeyDown={onEditorKeyDown}
+      onMouseDownCapture={keepNoteFocused}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
