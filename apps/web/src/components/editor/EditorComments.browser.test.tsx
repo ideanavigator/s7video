@@ -691,9 +691,18 @@ describe("Editor comments", () => {
     async (w, h, shape, canvas) => {
       await page.viewport(w, h);
       reset(canvas);
+      localStorage.setItem("editor-timeline-height:v1", "272");
+      using _height = {
+        [Symbol.dispose]: () => localStorage.removeItem("editor-timeline-height:v1"),
+      };
       await using screen = await layout();
       await expect.element(commentButton()).toBeVisible();
       const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+      // A height the viewer dragged the timeline to; the panel clamps it once it has measured.
+      const panelBox = () => box("[data-testid=editor-panel]");
+      await expect
+        .poll(() => box("[data-testid=editor-timeline]").bottom <= panelBox().bottom + 0.5)
+        .toBe(true);
       const before = { picture: picture(), timeline: box("[data-testid=editor-timeline]") };
       await commentButton().click();
       await expect.element(screen.getByTestId("comment-still")).toBeVisible();

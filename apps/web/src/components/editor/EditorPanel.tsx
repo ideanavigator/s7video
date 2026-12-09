@@ -1297,6 +1297,8 @@ export default function EditorPanel(props: {
         };
   const onEditorKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented) return;
+    // A dialog opened from the Editor is elsewhere on the page; its keys are its own.
+    if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
     if (event.key === "Escape" && commenting) {
       event.preventDefault();
       commentMode.cancel();
