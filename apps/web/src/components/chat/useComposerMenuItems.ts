@@ -411,7 +411,7 @@ export function useComposerMenuItems({
     // s7video (S7V-085): a comment skill this assistant does not get says where it works.
     const unavailable =
       videoProject && composerTrigger?.kind === "slash-command"
-        ? commentSkillUnavailableText(composerTrigger.query)
+        ? commentSkillUnavailableText(composerTrigger.query, selectedProvider)
         : null;
     return unavailable ?? "No matching command.";
   })();

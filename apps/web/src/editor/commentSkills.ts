@@ -14,11 +14,16 @@ const COMMENT_SKILLS = [
   { slug: "review-comments", name: "Review comments", example: "tell me what you think of these" },
 ] as const;
 
+/** The assistants that get the built-in skills; their menu already lists both. */
+const SKILL_PROVIDERS = new Set<string>(["claudeAgent", "codex"]);
+
 /**
  * What the / menu says when the typed words name a comment skill the current assistant does not
- * get (the menu has no match). Null for any other words.
+ * get (the menu has no match). Null for any other words, and for Claude and Codex, whose empty
+ * menu means something else (skills hidden, turned off or still loading).
  */
-export function commentSkillUnavailableText(query: string): string | null {
+export function commentSkillUnavailableText(query: string, provider: string): string | null {
+  if (SKILL_PROVIDERS.has(provider)) return null;
   const typed = query
     .trim()
     .toLowerCase()
@@ -39,11 +44,16 @@ export function commentSkillUnavailableText(query: string): string | null {
   return `${subject} with Claude and Codex. Here, type what you want, for example: ${first.example}.`;
 }
 
-/** The message picks a comment skill and tags no comment. */
+/**
+ * The message picks a comment skill and tags no comment. Only in a video project: elsewhere a
+ * skill of the same name is someone's own and is sent as it is.
+ */
 export function isCommentSkillWithoutComments(
   prompt: string,
   records: ReadonlyArray<ComposerContextRecord>,
+  videoProject: boolean,
 ): boolean {
+  if (!videoProject) return false;
   const picked = [...prompt.matchAll(SKILL_MENTION_PATTERN)].some((match) =>
     COMMENT_SKILLS.some(
       (skill) => match[2] === skill.slug || match[2]?.endsWith(`:${skill.slug}`) === true,

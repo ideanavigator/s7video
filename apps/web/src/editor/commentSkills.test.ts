@@ -19,28 +19,37 @@ describe("commentSkillUnavailableText", () => {
       "Fix comments works with Claude and Codex. Here, type what you want, for example: fix these.";
     const review =
       "Review comments works with Claude and Codex. Here, type what you want, for example: tell me what you think of these.";
-    expect(commentSkillUnavailableText("fix")).toBe(fix);
-    expect(commentSkillUnavailableText("/Fix-Comments")).toBe(fix);
-    expect(commentSkillUnavailableText("review c")).toBe(review);
-    expect(commentSkillUnavailableText("comments")).toBe(
+    expect(commentSkillUnavailableText("fix", "acpRegistry")).toBe(fix);
+    expect(commentSkillUnavailableText("/Fix-Comments", "acpRegistry")).toBe(fix);
+    expect(commentSkillUnavailableText("review c", "acpRegistry")).toBe(review);
+    expect(commentSkillUnavailableText("comments", "acpRegistry")).toBe(
       "Fix comments and Review comments work with Claude and Codex. Here, type what you want, for example: fix these.",
     );
+    // Claude and Codex get the skills: an empty menu there means something else.
+    expect(commentSkillUnavailableText("fix", "claudeAgent")).toBeNull();
+    expect(commentSkillUnavailableText("review", "codex")).toBeNull();
     for (const other of ["", "f", "fixx", "model", "captions", "fix comments now"]) {
-      expect(commentSkillUnavailableText(other), other).toBeNull();
+      expect(commentSkillUnavailableText(other, "acpRegistry"), other).toBeNull();
     }
   });
 });
 
 describe("isCommentSkillWithoutComments", () => {
   it("holds a comment skill only when no comment is tagged in the text", () => {
-    expect(isCommentSkillWithoutComments("$video:fix-comments ", [])).toBe(true);
-    expect(isCommentSkillWithoutComments("$review-comments", [])).toBe(true);
+    expect(isCommentSkillWithoutComments("$video:fix-comments ", [], true)).toBe(true);
+    expect(isCommentSkillWithoutComments("$review-comments", [], true)).toBe(true);
     // A record whose tag was deleted from the text is not in the message.
-    expect(isCommentSkillWithoutComments("$video:fix-comments be gentle", [record])).toBe(true);
-    expect(isCommentSkillWithoutComments(`$video:fix-comments ${tag} `, [record])).toBe(false);
+    expect(isCommentSkillWithoutComments("$video:fix-comments be gentle", [record], true)).toBe(
+      true,
+    );
+    expect(isCommentSkillWithoutComments(`$video:fix-comments ${tag} `, [record], true)).toBe(
+      false,
+    );
+    // Outside a video project a skill of that name is the person's own.
+    expect(isCommentSkillWithoutComments("$review-comments", [], false)).toBe(false);
     // Another skill, or no skill, is never held.
-    expect(isCommentSkillWithoutComments("$video:remove-silences ", [])).toBe(false);
-    expect(isCommentSkillWithoutComments("fix these comments please", [])).toBe(false);
-    expect(isCommentSkillWithoutComments("$video:fix-comments-later ", [])).toBe(false);
+    expect(isCommentSkillWithoutComments("$video:remove-silences ", [], true)).toBe(false);
+    expect(isCommentSkillWithoutComments("fix these comments please", [], true)).toBe(false);
+    expect(isCommentSkillWithoutComments("$video:fix-comments-later ", [], true)).toBe(false);
   });
 });
