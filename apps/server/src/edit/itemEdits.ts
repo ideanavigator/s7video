@@ -33,6 +33,16 @@ const ITEM_LIST_MAX = 200;
 const ITEM_OPS_FORMAT =
   'Each op is an object with "op": trim {itemId, edge: "start" or "end", frame}, move {itemId, start, toTrackId?}, split {itemId, atFrame}, delete {itemIds, ripple}, captionText {itemId, text} or volume {itemId, gainDb?, muted?}. Frames are edit frames.';
 
+/** The keys each op takes, as `ITEM_OPS_FORMAT` names them. */
+const OP_KEYS = new Map<string, ReadonlyArray<string>>([
+  ["trim", ["itemId", "edge", "frame"]],
+  ["move", ["itemId", "start", "toTrackId"]],
+  ["split", ["itemId", "atFrame"]],
+  ["delete", ["itemIds", "ripple"]],
+  ["captionText", ["itemId", "text"]],
+  ["volume", ["itemId", "gainDb", "muted"]],
+]);
+
 const READ_IDS = "Read the ids with video_edit_read and items.";
 
 export type ItemEdits =
@@ -131,6 +141,9 @@ const fixFor = (
     from: changed.from + shift,
     to: changed.to + shift,
     words: changed.words.map((word) => ({ ...word, start: word.start + shift })),
+    // A stretch at the run's edge may start or end with a word the edge cut (`fixedWords`).
+    ...(changed.from === run.start ? { cutStart: true } : {}),
+    ...(changed.to === run.start + run.frames ? { cutEnd: true } : {}),
   };
 };
 
@@ -141,6 +154,12 @@ const opsFor = (
   raw: unknown,
 ): { readonly ops: EditOp[]; readonly phrase: string } => {
   const { name, fields } = shapeOf(raw);
+  // The ops are bare objects, so a misnamed key would be dropped without a word: refuse it.
+  const keys = OP_KEYS.get(name) ?? refuse(ITEM_OPS_FORMAT);
+  const unknown = Object.keys(fields).find((key) => key !== "op" && !keys.includes(key));
+  if (unknown !== undefined) {
+    refuse(`${name} has no "${unknown}". It takes ${keys.join(", ")}.`);
+  }
   switch (name) {
     case "trim": {
       const itemId = idOf(fields, "itemId", name);

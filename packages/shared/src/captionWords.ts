@@ -90,6 +90,12 @@ export interface CaptionFix {
     readonly start: number;
     readonly duration: number;
   }>;
+  /**
+   * True when the clip's edge cut the stretch's first (`cutStart`) or last (`cutEnd`) word as the
+   * fix was made: that word reaches past the stretch, however little of it showed, and goes whole.
+   */
+  readonly cutStart?: boolean;
+  readonly cutEnd?: boolean;
 }
 
 const isFrame = (value: unknown): value is number =>
@@ -126,14 +132,18 @@ export function captionFixesOf(document: EditDocument): CaptionFix[] {
 
 /**
  * `words` with one fix applied. A word is replaced when at least half of it, or at least half of
- * the fixed stretch, lies in the other: so a word the caption showed only partly (clipped by a
- * cut when it was fixed) is still replaced after the cut is undone, and a neighbour that only
- * touches the stretch is not.
+ * the fixed stretch, lies in the other (so a neighbour that only touches the stretch stays, and a
+ * new transcript's words there go), and when it holds the frame at an end of the stretch that the
+ * clip's edge had cut: such a word showed only its piece inside the stretch, of any length.
  */
 function fixedWords(words: ReadonlyArray<ClipWord>, fix: CaptionFix): ClipWord[] {
+  const holds = (word: ClipWord, frame: number) => word.start <= frame && frame < word.end;
   const kept = words.filter((word) => {
     const overlap = Math.min(word.end, fix.to) - Math.max(word.start, fix.from);
-    return overlap <= 0 || overlap * 2 < Math.min(word.end - word.start, fix.to - fix.from);
+    if (overlap <= 0) return true;
+    if (fix.cutStart === true && holds(word, fix.from)) return false;
+    if (fix.cutEnd === true && holds(word, fix.to - 1)) return false;
+    return overlap * 2 < Math.min(word.end - word.start, fix.to - fix.from);
   });
   return [
     ...kept,
@@ -145,12 +155,19 @@ function fixedWords(words: ReadonlyArray<ClipWord>, fix: CaptionFix): ClipWord[]
   ];
 }
 
-/** `fixes` plus `fix`: an older fix of the same clip lying wholly inside the new one is replaced. */
+/**
+ * `fixes` plus `fix`. An older fix of the same clip lying wholly inside the new one is replaced,
+ * unless it holds back a word the clip's edge had cut that the new fix does not: a cut word
+ * reaches outside the stretch, so only a fix cut at that same frame stands for it.
+ */
 export function withCaptionFix(fixes: ReadonlyArray<CaptionFix>, fix: CaptionFix): CaptionFix[] {
-  return [
-    ...fixes.filter((old) => old.media !== fix.media || old.from < fix.from || old.to > fix.to),
-    fix,
-  ];
+  const replaces = (old: CaptionFix) =>
+    old.media === fix.media &&
+    old.from >= fix.from &&
+    old.to <= fix.to &&
+    (old.cutStart !== true || (fix.cutStart === true && fix.from === old.from)) &&
+    (old.cutEnd !== true || (fix.cutEnd === true && fix.to === old.to));
+  return [...fixes.filter((old) => !replaces(old)), fix];
 }
 
 type CaptionWord = NonNullable<CaptionItemDraft["words"]>[number];
@@ -169,6 +186,9 @@ export function retextCaptionWords(
   readonly changed: { readonly from: number; readonly to: number; readonly words: CaptionWord[] };
 } | null {
   const next = text.split(/\s+/u).filter((token) => token !== "");
+  // A slot can hold several words (below), so the same text is judged on the joined words.
+  const shown = words.flatMap((word) => word.text.split(/\s+/u)).filter((token) => token !== "");
+  if (shown.join(" ") === next.join(" ")) return null;
   const same = (index: number, token: number) => words[index]!.text.trim() === next[token];
   let head = 0;
   while (head < words.length && head < next.length && same(head, head)) head++;

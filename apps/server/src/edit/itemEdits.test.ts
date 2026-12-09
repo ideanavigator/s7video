@@ -216,6 +216,13 @@ describe("retextCaptionWords: a caption's words keep their timing (S7V-086 decis
 
   it("answers null for the same words, whatever the spacing", () => {
     expect(retextCaptionWords(words, "  there are\ttwo  cats. ")).toBeNull();
+    // Also when a slot holds several words: the same text again must not regroup them.
+    const crowded = retextCaptionWords(
+      [{ text: "a", start: 5, duration: 2 }, words[3]!],
+      "t0 t1 t2 t3 t4 cats.",
+    )!;
+    expect(crowded.words.map((word) => word.text)).toEqual(["t0 t1 t2", "t3 t4", "cats."]);
+    expect(retextCaptionWords(crowded.words, "t0 t1 t2 t3 t4 cats.")).toBeNull();
   });
 });
 
@@ -330,6 +337,21 @@ describe("itemEditOps: an invalid op refuses the whole call (AC-3)", () => {
       "empty caption text",
       [{ op: "captionText", itemId: "c1", text: "  " }],
       "0: captionText needs text: the caption's words as they should read.",
+    ],
+    [
+      "a key the op does not have, by its name",
+      [{ op: "move", itemId: "m1", start: 30, trackId: "M1" }],
+      '0: move has no "trackId". It takes itemId, start, toTrackId.',
+    ],
+    [
+      "an unknown key beside a known one",
+      [{ op: "volume", itemId: "v1", muted: true, gain: -6 }],
+      '0: volume has no "gain". It takes itemId, gainDb, muted.',
+    ],
+    [
+      "an unknown key in an op wrapped by its name",
+      [{ delete: { itemIds: ["v2"], ripple: true, items: ["v3"] } }],
+      '0: delete has no "items". It takes itemIds, ripple.',
     ],
     [
       "a frame that is not a whole number",
@@ -449,6 +471,53 @@ describe("a caption text fix lasts (S7V-086 decision 1)", () => {
     expect(wordAt(longer, "FIXED")).toEqual([[60, 10]]);
   });
 
+  const firstId = (document: EditDocument) => captionTrack(document).items[0]!.id;
+  const retext = (document: EditDocument, text: string) =>
+    call(document, [{ op: "captionText", itemId: firstId(document), text }]);
+
+  it("replaces a first word the clip's start clips to under half, in a fix of several words", () => {
+    // v1 starts at clip frame 30: a1 (20 to 35) shows its last 5 of 15 frames.
+    const clipped = call(edit(), [{ op: "trim", itemId: "v1", edge: "start", frame: 30 }]);
+    expect(wordAt(clipped, "a1")).toEqual([[30, 5]]);
+    const want = "their names a3 a4 a5 a6 a7 a8 a9";
+    const mended = retext(clipped, want);
+    expect(texts(mended)[0]).toBe(want);
+    expect(captionFixesOf(mended)).toMatchObject([{ from: 30, to: 55, cutStart: true }]);
+    // A later rebuild, and the clip made longer again: a1 does not come back.
+    const cut = call(mended, [{ op: "trim", itemId: "v3", edge: "end", frame: 450 }]);
+    expect(texts(cut)[0]).toBe(want);
+    const longer = call(cut, [{ op: "trim", itemId: "v1", edge: "start", frame: 0 }]);
+    expect(texts(longer)[0]).toBe(`a0 ${want}`);
+  });
+
+  it("replaces a last word the clip's end clips to under half, in a fix of several words", () => {
+    // v1 ends at 65: a3 (60 to 75) shows its first 5 of 15 frames.
+    const clipped = call(edit(), [{ op: "trim", itemId: "v1", edge: "end", frame: 65 }]);
+    expect(wordAt(clipped, "a3")).toEqual([[60, 5]]);
+    const mended = retext(clipped, "a0 a1 TWO THREE");
+    expect(texts(mended)[0]).toBe("a0 a1 TWO THREE");
+    expect(captionFixesOf(mended)).toMatchObject([{ from: 40, to: 65, cutEnd: true }]);
+    const longer = call(mended, [{ op: "trim", itemId: "v1", edge: "end", frame: 200 }]);
+    expect(texts(longer)[0]).toBe("a0 a1 TWO THREE a4 a5 a6 a7 a8 a9");
+  });
+
+  it("a wider second fix over a fix of a clipped word keeps that word replaced", () => {
+    const clipped = call(edit(), [{ op: "trim", itemId: "v1", edge: "start", frame: 30 }]);
+    const one = retext(clipped, "ONE a2 a3 a4 a5 a6 a7 a8 a9");
+    // Wider at the same clipped edge: the new fix stands for the old one.
+    const wider = retext(one, "X Y a3 a4 a5 a6 a7 a8 a9");
+    expect(texts(wider)[0]).toBe("X Y a3 a4 a5 a6 a7 a8 a9");
+    expect(captionFixesOf(wider)).toHaveLength(1);
+    // Wider once the clip is longer: the edge is gone, so the old fix stays to hold a1 back.
+    const longer = call(one, [{ op: "trim", itemId: "v1", edge: "start", frame: 0 }]);
+    expect(texts(longer)[0]).toBe("a0 ONE a2 a3 a4 a5 a6 a7 a8 a9");
+    const later = retext(longer, "a0 X Y a3 a4 a5 a6 a7 a8 a9");
+    expect(texts(later)[0]).toBe("a0 X Y a3 a4 a5 a6 a7 a8 a9");
+    expect(captionFixesOf(later)).toHaveLength(2);
+    const cut = call(later, [{ op: "split", itemId: "v1", atFrame: 100 }]);
+    expect(texts(cut)[0]).toBe("a0 X Y a3 a4 a5 a6 a7 a8 a9");
+  });
+
   it("shows on every place the edit plays that speech", () => {
     const twice = change(edit(), [
       { _tag: "insertItem", trackId: "V1", item: item("v4", "a", 500, 100, 40) },
@@ -528,6 +597,98 @@ describe("a caption text fix lasts (S7V-086 decision 1)", () => {
       ["three words", 40, { text: "three", start: 560, duration: 20 }],
     ]);
     expect(captionFixesOf(after)).toEqual([]);
+  });
+});
+
+describe("after captionText the caption reads the requested text (S7V-086 review finding 1)", () => {
+  /**
+   * Seeded: 3,000 edits of one clip in three runs over an irregular transcript whose words don't
+   * overlap, four captionText calls each (a word changed, added, removed or a stretch replaced; one
+   * call in three at a caption's first or last word, where the clip's edge clips the speech).
+   */
+  it("in 12,000 seeded calls, also after a later rebuild", () => {
+    let seed = 86;
+    const random = (below: number) => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return (seed >> 8) % below;
+    };
+    const failures: string[] = [];
+    let calls = 0;
+    for (let round = 0; round < 3000; round++) {
+      const words: Array<CaptionTranscript["words"][number]> = [];
+      let frame = random(5);
+      for (let index = 0; index < 40; index++) {
+        const length = 1 + random(14);
+        words.push({ text: `w${index}`, startFrame: frame, endFrame: frame + length });
+        frame += length + random(7);
+      }
+      const transcripts = new Map([["a", { fps: FPS, words }]]);
+      const third = Math.floor(frame / 3);
+      let at = 0;
+      const clips = [0, third + random(9), 2 * third + random(9)].map((from, index) => {
+        const placed = item(`v${index}`, "a", at, third - 12 - random(6), from);
+        at += placed.duration;
+        return placed;
+      });
+      const placed = applied(
+        {
+          version: 1,
+          fps: FPS,
+          canvas: { width: 1080, height: 1920 },
+          media: [media("a")],
+          tracks: [{ kind: "video", id: "V1", items: [] }],
+          markers: [],
+          metadata: {},
+        },
+        clips.map((clip) => ({ _tag: "insertItem", trackId: "V1", item: clip })),
+      );
+      let document = applied(placed, captionTrackOps(placed, transcripts));
+      const textAt = (now: EditDocument, from: number, to: number) =>
+        captionTrack(now).items.find(
+          (entry) => entry.start < to && entry.start + entry.duration > from,
+        )?.text;
+      for (let step = 0; step < 4; step++) {
+        const items = captionTrack(document).items;
+        const target = items[random(items.length)]!;
+        const tokens = target.text.split(" ");
+        const edge = random(3) === 0;
+        const index = edge ? random(2) * (tokens.length - 1) : random(tokens.length);
+        const kind = random(4);
+        const next = [...tokens];
+        if (kind === 0) next[index] = `F${step}`;
+        else if (kind === 1) next.splice(index, 0, `N${step}`, `M${step}`);
+        else if (kind === 2 && tokens.length > 1) next.splice(index, 1);
+        else next.splice(index, 2, `R${step}`, `S${step}`, `T${step}`);
+        const want = next.join(" ");
+        const [from, to] = [target.start, target.start + target.duration];
+        calls++;
+        document = call(
+          document,
+          [{ op: "captionText", itemId: target.id, text: want }],
+          transcripts,
+        );
+        const got = textAt(document, from, to);
+        // A later rebuild: another clip trimmed in and back out.
+        const other = clips[random(3)]!;
+        const end = other.start + other.duration;
+        const trimmed = change(
+          change(
+            document,
+            [{ _tag: "trimItem", itemId: other.id, edge: "end", frame: end - 7 }],
+            transcripts,
+          ),
+          [{ _tag: "trimItem", itemId: other.id, edge: "end", frame: end }],
+          transcripts,
+        );
+        const later = textAt(trimmed, from, to);
+        if (got !== want || later !== want) {
+          failures.push(JSON.stringify({ round, step, was: target.text, want, got, later }));
+        }
+      }
+    }
+    expect(calls).toBe(12_000);
+    expect(failures.length).toBe(0);
+    expect(failures.slice(0, 5)).toEqual([]);
   });
 });
 

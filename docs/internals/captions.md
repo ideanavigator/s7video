@@ -66,8 +66,15 @@ whole uncut run and is rebuilt after every cut, so the fix can't live on the ite
   words; undo and redo restore whole documents, fixes included. With no fixes the words and the
   output are exactly as before (`captionCarry.test.ts`, the caption goldens).
 - **Which words a fix replaces:** a transcript word goes when at least half of it, or at least
-  half of the fixed stretch, lies in the other. A word a cut had clipped when it was fixed is
-  still replaced once the clip is longer, and a neighbour that only touches the stretch is not.
+  half of the fixed stretch, lies in the other; a neighbour that only touches the stretch stays.
+- **A word the clip's edge had cut:** a caption shows only the piece of it inside the clip, so the
+  stretch holds that piece and the half rule can miss the word. A fix whose stretch starts at its
+  run's first frame or ends at its last is marked `cutStart` or `cutEnd`, and then the word
+  holding the stretch's first or last frame goes whole, however little of it showed. So after a
+  fix the caption reads exactly the new text, for one word or many, and still does once the clip
+  is longer (`itemEdits.test.ts`: 12,000 seeded calls). This holds for transcripts whose words
+  don't overlap, as ours don't; where two words share frames at a stretch's end, the half rule
+  decides and can take or leave the neighbour.
 - **Cut speech:** the fix's words are clipped by a cut like any word. Partly cut, the words with
   frames left stay; wholly cut, nothing shows; put back (a trim outwards, a restore), the fix is
   there again. It is never dropped from the track.
@@ -76,7 +83,8 @@ whole uncut run and is rebuilt after every cut, so the fix can't live on the ite
 - **A new transcript of the clip** keeps the fix: it belongs to the moment in the clip, and
   replaces whatever words the new transcript has there.
 - **A later fix** is applied after the earlier ones; an earlier fix lying wholly inside it is
-  removed from the list.
+  removed from the list, unless it holds back a cut word (`cutStart`, `cutEnd`) that the later
+  fix does not: only a fix cut at that same frame stands for it.
 - **A clip whose transcript can't be read** keeps its items (above), so the op also sets the
   item's own `text` and `words`; `carryCaptions` then carries the fixed words through cuts.
 - **Word timing is kept** (`retextCaptionWords`). The old and new words are compared from both
