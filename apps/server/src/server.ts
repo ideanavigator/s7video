@@ -52,7 +52,6 @@ import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRe
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
-import * as CommentService from "./comments/CommentService.ts";
 import * as SentComments from "./comments/SentComments.ts";
 import * as SentCommentsReactor from "./comments/SentCommentsReactor.ts";
 import * as EditDocumentService from "./edit/EditDocumentService.ts";
@@ -481,7 +480,8 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(ProviderUsageAnalytics.layer),
   Layer.provide(layerCheckpointStore),
   Layer.provide(layerGitWorkflow),
-  // s7video (S7V-084): where a started turn reports its message; the reactor below reads it.
+  // s7video (S7V-084): where a started turn reports its message. It must stay this very layer
+  // value, unwrapped: `SentCommentsReactor.layerWithStore` below reads the same queue only then.
   Layer.provide(SentComments.layer),
   Layer.provide(
     RunFinalizationService.layerObserver.pipe(
@@ -622,11 +622,9 @@ const layerRuntimeDependencies = MediaLibraryService.layer.pipe(
       AudioTrackService.layer,
       ClipPlacementService.layer,
       ZoomService.layer,
-      // The reactor marks a delivered message's comments as sent (S7V-084).
-      SentCommentsReactor.layer.pipe(
-        Layer.provide(SentComments.layer),
-        Layer.provideMerge(CommentService.layer),
-      ),
+      // The reactor marks a delivered message's comments as sent (S7V-084). It shares its queue
+      // with the orchestration above through the one `SentComments.layer` value.
+      SentCommentsReactor.layerWithStore,
     ),
   ),
   Layer.provideMerge(Layer.mergeAll(CaptionStillsService.layer, EditFrameService.layer)),

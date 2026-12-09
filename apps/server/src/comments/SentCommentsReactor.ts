@@ -33,9 +33,20 @@ const markDelivered = Effect.fn("SentComments.markDelivered")(function* (
 });
 
 /** Reads the queue for as long as the server runs. */
-export const layer = Layer.effectDiscard(
+const layerReactor = Layer.effectDiscard(
   Effect.gen(function* () {
     const sent = yield* SentComments.SentComments;
     yield* sent.take.pipe(Effect.flatMap(markDelivered), Effect.forever, Effect.forkScoped);
   }),
+);
+
+/**
+ * The reactor with the comment store, as the server runs it. It reads the queue the orchestration
+ * writes only because both sides are given the one `SentComments.layer` value, which a layer
+ * build makes once; a fresh or wrapped copy on either side would be a second queue nobody reads.
+ * `SentComments.test.ts` builds both sides this way.
+ */
+export const layerWithStore = layerReactor.pipe(
+  Layer.provide(SentComments.layer),
+  Layer.provideMerge(CommentService.layer),
 );

@@ -206,10 +206,11 @@ describe("SentCommentsReactor", () => {
             ),
         });
       }).pipe(
+        // Wired as `server.ts` wires it: the side that reports (here the test, there the
+        // orchestration) and the reactor are each given `SentComments.layer` on their own, and
+        // must still share one queue. A second queue would leave every comment below `open`.
         Effect.provide(
-          SentCommentsReactor.layer.pipe(
-            Layer.provideMerge(SentComments.layer),
-            Layer.provideMerge(CommentService.layer),
+          Layer.mergeAll(SentComments.layer, SentCommentsReactor.layerWithStore).pipe(
             Layer.provideMerge(layerEditTest(baseDir)),
           ),
         ),
