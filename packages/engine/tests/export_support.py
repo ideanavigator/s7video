@@ -15,6 +15,7 @@ from typing import Any
 
 from engine_support import FFMPEG, FFPROBE
 
+from s7engine import mix
 from s7engine.ffmpeg import tool_path
 from s7engine.jobs import JobContext
 from s7engine.methods import edit_frame, export
@@ -157,8 +158,9 @@ def reference_stills(
     transcripts: list[dict[str, Any]] | None = None,
 ) -> dict[int, bytes]:
     """Timeline frames of the export's own picture, never encoded: the whole edit through
-    ``export.render``'s filter graph, decoded from each source's start as the export does, with the
-    wanted frames turned into ``edit.frame``'s RGB still. Raw rgb24, by frame.
+    ``export.render``'s filter graph, sound included (FFmpeg times an MPEG-TS file by the streams it
+    reads), decoded from each source's start as the export does, with the wanted frames turned into
+    ``edit.frame``'s RGB still. Raw rgb24, by frame.
 
     Needs ``S7_FFMPEG`` and ``S7_FFPROBE`` (the ``tools`` fixture)."""
     params: dict[str, Any] = {"edit": edit, "projectDir": str(project)}
@@ -169,13 +171,16 @@ def reference_stills(
     plan = export.checked_plan(params)
     export.probe_sources(plan, edit, str(project), job, caps)
     inputs, assignment = export.assign_inputs(plan)
+    input_args = export.video_input_args(plan, inputs)
+    media = {entry["id"]: entry for entry in edit["media"]}
+    for item in plan.audio:
+        input_args += ["-t", export._seconds(mix.read_seconds(item, plan.rate)), "-i", export._media_path(media[item.media], str(project))]
     wanted = sorted(set(frames))
     assert wanted and 0 <= wanted[0] and wanted[-1] < plan.total_frames, (wanted, plan.total_frames)
     width, height = edit_frame.still_size(plan.width, plan.height, max_side)
     with tempfile.TemporaryDirectory(prefix="s7reference-") as workdir:
         ass_file = export.write_captions(workdir, export.export_chunks(edit, plan, params), plan, edit)
-        graph = export.build_graph(plan, inputs, assignment, video=True, ass_file=ass_file, audio=False)
-        assert graph.endswith("[vout]")
+        graph = export.build_graph(plan, inputs, assignment, video=True, ass_file=ass_file)
         # As runs: FFmpeg 9 refuses an expression of a few hundred terms.
         runs: list[list[int]] = []
         for frame in wanted:
@@ -185,12 +190,12 @@ def reference_stills(
                 runs.append([frame, frame])
         select = "+".join(f"between(n\\,{first}\\,{last})" for first, last in runs)
         Path(workdir, "reference.txt").write_text(
-            f"{graph[: -len('[vout]')]}[vfull];\n[vfull]select={select}[vout];\n{edit_frame.still_chain(plan, max_side)}",
+            f"{graph};\n[vout]select={select}[vpick];\n{edit_frame.still_chain(plan, max_side, source='vpick')};\n[amix]anullsink",
             encoding="utf-8",
         )
         raw = subprocess.run(
             [
-                tool_path("ffmpeg"), "-v", "error", "-nostdin", *export.video_input_args(plan, inputs),
+                tool_path("ffmpeg"), "-v", "error", "-nostdin", *input_args,
                 export.script_flag(caps), "reference.txt", "-map", "[still]", "-fps_mode", "passthrough",
                 # Without a frame limit FFmpeg 7.1 keeps decoding (and once asserted) after the last pick.
                 "-frames:v", str(len(wanted)), "-f", "rawvideo", "-",

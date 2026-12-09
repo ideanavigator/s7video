@@ -53,6 +53,8 @@ MAX_GAIN_DB = 30.0
 LIMIT_DBFS = -1.5
 FADE_SECONDS = Fraction(1, 100)
 HDR_TRANSFERS = {"smpte2084", "arib-std-b67"}
+#: FFprobe's names for the demuxers `edit.frame`'s seek is proven on (``Source.steady_origin``).
+STEADY_ORIGIN_FORMATS = {"mov,mp4,m4a,3gp,3g2,mj2", "matroska,webm"}
 REFERENCE_BITRATE = 12_000_000  # 1080×1920 at 30 fps; scaled by pixels per second.
 
 _STAGES = (("measure", 0.0, 0.1), ("render", 0.1, 0.97), ("check", 0.97, 1.0))
@@ -116,6 +118,9 @@ class Source:
     hdr: bool
     #: No colour matrix tag: read as Rec.709 (media-standards.md), not swscale's BT.601 default.
     untagged_matrix: bool = False
+    #: The container keeps one time origin whichever streams are read and through a seek (MP4, MOV,
+    #: Matroska, WebM). MPEG-TS and MPEG-PS do not, so `edit.frame` never seeks in the others.
+    steady_origin: bool = False
 
 
 @dataclass(frozen=True)
@@ -585,7 +590,7 @@ def _probe_source(path: str, job: JobContext) -> Source:
     info = ffprobe_json(
         [
             "-show_entries",
-            "format=start_time:stream=index,codec_type,start_pts,time_base,color_transfer,color_space"
+            "format=start_time,format_name:stream=index,codec_type,start_pts,time_base,color_transfer,color_space"
             ":stream_disposition=attached_pic",
             path,
         ],
@@ -610,6 +615,7 @@ def _probe_source(path: str, job: JobContext) -> Source:
         has_audio=any(s.get("codec_type") == "audio" for s in streams),
         hdr=video.get("color_transfer") in HDR_TRANSFERS,
         untagged_matrix=video.get("color_space") in (None, "", "unknown"),
+        steady_origin=(info.get("format") or {}).get("format_name") in STEADY_ORIGIN_FORMATS,
     )
 
 

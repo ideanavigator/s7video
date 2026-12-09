@@ -146,6 +146,8 @@ const withFrames = <A, E>(
     readonly calls: Calls;
     readonly edits: EditDocumentService.EditDocumentService["Service"];
     readonly frames: EditFrameService.EditFrameService["Service"];
+    /** The service as the next app version runs it, on the same project and cache. */
+    readonly updated: EditFrameService.EditFrameService["Service"];
   }) => Effect.Effect<A, E>,
 ) =>
   Effect.gen(function* () {
@@ -163,11 +165,14 @@ const withFrames = <A, E>(
         calls,
         edits,
         frames: yield* EditFrameService.EditFrameService,
+        updated: yield* EditFrameService.EditFrameService.pipe(
+          Effect.provide(EditFrameService.layerFor("next app version")),
+        ),
       });
     }).pipe(
       Effect.provide(
         EditFrameService.layer.pipe(
-          Layer.provide(fakeEngine(calls)),
+          Layer.provideMerge(fakeEngine(calls)),
           Layer.provideMerge(layerEditTest(baseDir)),
         ),
       ),
@@ -202,6 +207,27 @@ describe("EditFrameService (S7V-082)", () => {
         // Another frame is another picture.
         assert.strictEqual(noteOf((yield* frames.render(projectId, 101)).pngBase64), "render 2");
         assert.strictEqual(cacheFiles(root).length, 2);
+      }),
+    ),
+  );
+
+  it.effect("never serves a picture that another version of the app drew", () =>
+    withFrames(({ projectId, root, calls, frames, updated, edits }) =>
+      Effect.gen(function* () {
+        yield* apply(edits, projectId, [...video, ...captionTrack("hello")]);
+        const before = yield* frames.render(projectId, 100);
+        // After an update the export may draw the same edit differently: drawn again, kept apart.
+        const after = yield* updated.render(projectId, 100);
+        assert.deepStrictEqual(
+          [noteOf(before.pngBase64), noteOf(after.pngBase64), calls.frames.length],
+          ["render 1", "render 2", 2],
+        );
+        assert.notStrictEqual(calls.frames[0]!.outputPath, calls.frames[1]!.outputPath);
+        assert.strictEqual(cacheFiles(root).length, 2);
+        // Each version still reads its own picture back.
+        assert.deepStrictEqual(yield* updated.render(projectId, 100), after);
+        assert.deepStrictEqual(yield* frames.render(projectId, 100), before);
+        assert.strictEqual(calls.frames.length, 2);
       }),
     ),
   );

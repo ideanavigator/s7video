@@ -11,6 +11,12 @@ converted to RGB, scaled down last (captions laid out at another size would diff
 Only the seek differs. The export decodes each source from its start; this seeks to whole seconds
 about a second before the frame, puts the seek back on the timestamps and lets ``fps`` round them on
 the same grid (``export._grid_chain``), so sources at another rate than the edit give the same frame.
+
+That holds only where the container keeps one time origin (``Source.steady_origin``: MP4, MOV,
+Matroska, WebM). In MPEG-TS and MPEG-PS FFmpeg moves the origin with the streams it reads and
+re-bases timestamps after a seek, so any other source is decoded from its start as the export
+decodes it, reading the sound the export reads (``origin_chain``). That costs the decoding of
+everything before the frame.
 """
 
 from __future__ import annotations
@@ -48,13 +54,38 @@ def frame_plan(plan: export.Plan, frame: int) -> tuple[export.Plan, list[export.
         one = export.Segment(frame, 1)
         return export.Plan(plan.rate, plan.width, plan.height, plan.total_frames, [one]), [], [None]
     local = frame - segment.timeline_start
-    # The frame's place on the source's grid, counted from the container start as FFmpeg's seek is.
-    grid = export.first_grid(plan.sources[segment.media], plan.rate) + segment.source_in + local
-    seek = max(0, int(Fraction(grid) / plan.rate) - SEEK_LEAD_SECONDS)
+    source = plan.sources[segment.media]
     zoom = segment.zoom and Zoom(scale_at(segment.zoom, local), segment.zoom.anchor_x, segment.zoom.anchor_y)
+    if source.steady_origin:
+        # The frame's place on the source's grid, counted from the container start as FFmpeg's seek is.
+        grid = export.first_grid(source, plan.rate) + segment.source_in + local
+        entry = export.Input(segment.media, Fraction(0), max(0, int(Fraction(grid) / plan.rate) - SEEK_LEAD_SECONDS))
+    else:
+        # The export's own way: from the file's start, counted from the first video frame.
+        grid = segment.source_in + local
+        entry = export.Input(segment.media, source.video_offset + Fraction(grid + 1) / plan.rate + 1)
     one = export.Segment(frame, 1, segment.media, grid, zoom=zoom)
-    only = export.Plan(plan.rate, plan.width, plan.height, plan.total_frames, [one], {segment.media: plan.sources[segment.media]})
-    return only, [export.Input(segment.media, Fraction(0), seek)], [0]
+    only = export.Plan(plan.rate, plan.width, plan.height, plan.total_frames, [one], {segment.media: source})
+    return only, [entry], [0]
+
+
+def origin_chain(plan: export.Plan, frame: int) -> str:
+    """For a source decoded from its start: the line that reads its sound when the export reads it.
+
+    FFmpeg starts an MPEG-TS or MPEG-PS file's clock at the earliest stream it reads, so the picture
+    alone can start on another tick than in the export, and ``fps`` then rounds a source at another
+    rate onto other frames. The export reads the sound of an input with an unmuted segment.
+    """
+    segment = export.segment_at(plan, frame)
+    if segment is None or segment.media is None:
+        return ""
+    source = plan.sources[segment.media]
+    if source.steady_origin or not source.has_audio:
+        return ""
+    _, assignment = export.assign_inputs(plan)
+    index = assignment[plan.segments.index(segment)]
+    heard = any(not other.muted for other, used in zip(plan.segments, assignment, strict=True) if used == index)
+    return ";\n[0:a:0]anullsink" if heard else ""
 
 
 def still_size(width: int, height: int, max_side: int) -> tuple[int, int]:
@@ -105,6 +136,7 @@ def _frame(params: dict[str, Any], job: JobContext) -> dict[str, Any]:
     export.probe_sources(under, edit, params["projectDir"], job, caps)
     plan.sources = under.sources
     only, inputs, assignment = frame_plan(plan, frame)
+    origin = origin_chain(plan, frame)
 
     partial = f"{output}.{os.getpid()}.{threading.get_ident()}.part"
     job.track_output(partial)
@@ -113,7 +145,7 @@ def _frame(params: dict[str, Any], job: JobContext) -> dict[str, Any]:
         ass_file = export.write_captions(workdir, chunks, plan, edit)
         with open(os.path.join(workdir, "frame.txt"), "w", encoding="utf-8") as file:
             file.write(export.build_graph(only, inputs, assignment, video=True, ass_file=ass_file, audio=False))
-            file.write(f";\n{still_chain(plan, params.get('maxSide', DEFAULT_MAX_SIDE))}")
+            file.write(f";\n{still_chain(plan, params.get('maxSide', DEFAULT_MAX_SIDE))}{origin}")
         run_tool(
             "ffmpeg",
             [

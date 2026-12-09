@@ -21,6 +21,12 @@ frames of the ramp, and late in the last range.
 through the place where a source frame falls exactly between two frames of the edit (source frame
 400, S7V-082's seek check), and sampled frames match the H.264 export loosely.
 
+**MPEG-TS and MPEG-PS.** Synthetic MPEG-2 clips with MP2 sound that starts 0.31 s before the
+picture, at 25 fps in a 30 fps edit with a cut back in the source. FFmpeg times these files from
+the earliest stream it reads and re-bases them after a seek, so ``edit.frame`` reads them from the
+start with their sound, as the export does: **every** frame is bit for bit the export graph's, and
+sampled frames match the H.264 export loosely.
+
 **HDR.** A synthetic HLG clip: the still is the export graph's tone-mapped frame.
 
 No stored reference: both sides are drawn by the FFmpeg under test, the developer's or the
@@ -224,6 +230,28 @@ def test_every_frame_of_23_976_media_in_a_30_fps_edit(tmp_path: Path, capsys: py
     sampled = [0, 119, 120, 179, 180, 181, 239, 240, total - 1]
     scores = _assert_loose({frame: stills[frame] for frame in sampled}, _exported_frames(edit, sampled, tmp_path))
     _say(capsys, f"23.976 in 30: {total} frames bit-exact", scores)
+
+
+@pytest.mark.parametrize("name", ["camera.ts", "camera.mpg"])
+def test_every_frame_of_mpeg_ts_and_ps_media(tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str) -> None:
+    width, height = 540, 960
+    source = _synthetic(
+        tmp_path / name, f"testsrc2=s={width // 2}x{height // 2}:r=25:d=12,scale={width}:{height}",
+        ["-c:v", "mpeg2video", "-q:v", "4", "-g", "15", "-bf", "2", "-c:a", "mp2"], offset="0.31", seconds=12,
+    )
+    assert not export._probe_source(str(source), JobContext.detached()).steady_origin
+    # Past the first seconds, where a seek went wrong, then back in the source.
+    ranges = [(150, 210), (6, 36), (300, 330)]
+    edit = make_edit(source=source, ranges=ranges, fps=Fraction(30), duration_frames=360, width=width, height=height)
+    total = sum(end - start for start, end in ranges)
+    reference = reference_stills(edit, list(range(total)), tmp_path)
+    stills = {frame: _still(edit, frame, tmp_path, maxSide=edit_frame.MAX_SIDE)[0] for frame in range(total)}
+    assert [frame for frame, path in stills.items() if still_pixels(path) != reference[frame]] == []
+    # 25 in 30 repeats every sixth frame.
+    assert sum(reference[frame] != reference[frame + 1] for frame in range(total - 1)) > total * 3 // 4
+    sampled = [0, 59, 60, 89, 90, total - 1]
+    scores = _assert_loose({frame: stills[frame] for frame in sampled}, _exported_frames(edit, sampled, tmp_path))
+    _say(capsys, f"{name}, 25 in 30: {total} frames bit-exact", scores)
 
 
 def test_hdr_source_is_tone_mapped_as_the_export_does(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

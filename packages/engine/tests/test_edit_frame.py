@@ -3,9 +3,10 @@
 """`edit.frame` (S7V-082): one timeline frame, drawn by the export's own filter graph.
 
 The reference for every picture is ``reference_stills``: the whole edit through that graph from
-each source's start, as the export decodes it, never encoded. ``edit.frame`` seeks instead, so the
-frames compared are the ones a seek could get wrong: after a cut, back in a source, at another
-frame rate than the edit's, late in a clip. The golden ``edit-frame-parity`` does the same on real
+each source's start, sound included, as the export decodes it, never encoded. ``edit.frame`` seeks
+instead, so the frames compared are the ones a seek could get wrong: after a cut, back in a source,
+at another frame rate than the edit's, late in a clip, and in MPEG-TS and MPEG-PS files, where it
+must not seek at all. The golden ``edit-frame-parity`` does the same on real
 footage and against the H.264 export.
 """
 
@@ -17,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from engine_support import FFMPEG, Wire
+from engine_support import FFMPEG, Wire, make_clip
 from export_support import make_edit, reference_stills, still_pixels
 
 from s7engine import rpc
@@ -30,13 +31,18 @@ W, H = 180, 320
 pytestmark = pytest.mark.usefixtures("tools")
 
 
-def moving_clip(path: Path, fps: str, seconds: float, *, offset: str | None = None) -> Path:
+MPEG4_AAC = ["-c:v", "mpeg4", "-q:v", "5", "-g", "24", "-c:a", "aac"]
+#: For MPEG-TS and MPEG-PS files, with B-frames; both encoders are in the bundled FFmpeg too.
+MPEG2_MP2 = ["-c:v", "mpeg2video", "-q:v", "5", "-g", "15", "-bf", "2", "-c:a", "mp2"]
+
+
+def moving_clip(path: Path, fps: str, seconds: float, *, offset: str | None = None, codecs: list[str] = MPEG4_AAC) -> Path:
     """``testsrc2`` (every frame differs) with sound; ``offset`` starts the picture that much later."""
     assert FFMPEG is not None
     video = ["-f", "lavfi", "-i", f"testsrc2=s=320x240:r={fps}:d={seconds}"]
     subprocess.run(
         [FFMPEG, "-v", "error", "-y", *(["-itsoffset", offset] if offset else []), *video, "-f", "lavfi", "-i",
-         f"sine=r=48000:d={seconds}", "-c:v", "mpeg4", "-q:v", "5", "-g", "24", "-c:a", "aac", str(path)],
+         f"sine=r=48000:d={seconds}", *codecs, str(path)],
         check=True,
     )
     return path
@@ -72,11 +78,13 @@ def assert_frames_match(edit: dict[str, Any], frames: list[int], out: Path, **pa
 # --- The one-frame plan (no FFmpeg) ---------------------------------------------------------------
 
 
-def planned(tmp_path: Path, ranges: list[tuple[int, int]], rate: Fraction, offset: Fraction = Fraction(0)) -> export.Plan:
+def planned(
+    tmp_path: Path, ranges: list[tuple[int, int]], rate: Fraction, offset: Fraction = Fraction(0), *, steady: bool = True, sound: bool = True
+) -> export.Plan:
     source = tmp_path / "cam.mp4"
     source.write_bytes(b"x")
     plan = export.plan_segments(make_edit(source=source, ranges=ranges, fps=rate, duration_frames=100_000), 1080, 1920)
-    plan.sources["cam"] = export.Source(str(source), offset, True, False)
+    plan.sources["cam"] = export.Source(str(source), offset, sound, False, steady_origin=steady)
     return plan
 
 
@@ -104,6 +112,37 @@ def test_a_frame_in_the_first_second_is_not_seeked(tmp_path: Path) -> None:
     assert (only.segments[0].source_in, inputs[0].seek_seconds) == (10, 0)
     assert export.video_input_args(only, inputs) == ["-i", str(tmp_path / "cam.mp4")]
     assert export.build_graph(only, inputs, [0], video=True, ass_file=None, audio=False).startswith("[0:v:0]fps=30/1:start_time=0,")
+
+
+def test_a_source_with_no_steady_time_origin_is_read_from_its_start_as_the_export_reads_it(tmp_path: Path) -> None:
+    # MPEG-TS and MPEG-PS: no seek, the export's plain `fps`, frames counted from the first video frame.
+    plan = planned(tmp_path, [(10, 40), (3000, 3100)], Fraction(30000, 1001), offset=Fraction(271, 500), steady=False)
+    only, inputs, assignment = edit_frame.frame_plan(plan, 35)
+    assert only.segments == [export.Segment(35, 1, "cam", 3005)]
+    # Read up to a second past the frame: 0.542 + 3006 × 1001/30000 + 1.
+    assert (inputs, assignment) == ([export.Input("cam", Fraction(271, 500) + Fraction(3006 * 1001, 30000) + 1)], [0])
+    assert export.video_input_args(only, inputs) == ["-t", "101.842200", "-i", str(tmp_path / "cam.mp4")]
+    graph = export.build_graph(only, inputs, assignment, video=True, ass_file=None, audio=False).split(";\n")
+    assert graph[0] == "[0:v:0]fps=30000/1001,split=1[v0]"
+    assert graph[1].startswith("[v0]trim=start_frame=3005:end_frame=3006,setpts=PTS-STARTPTS,")
+
+
+def test_the_sound_is_read_when_the_export_reads_it(tmp_path: Path) -> None:
+    line = ";\n[0:a:0]anullsink"
+    # The second range goes back in the source, so the export opens the file again for it.
+    plan = planned(tmp_path, [(100, 130), (10, 40)], Fraction(30), steady=False)
+    assert export.assign_inputs(plan)[1] == [0, 1]
+    assert [edit_frame.origin_chain(plan, frame) for frame in (0, 35)] == [line, line]
+    # A muted item on an input of its own: the export reads that input's picture alone.
+    plan.segments[1] = export.Segment(30, 30, "cam", 10, muted=True)
+    assert [edit_frame.origin_chain(plan, frame) for frame in (0, 35)] == [line, ""]
+    # In source order both ranges share one input, and its sound is read for the first.
+    shared = planned(tmp_path, [(10, 40), (100, 130)], Fraction(30), steady=False)
+    shared.segments[1] = export.Segment(30, 30, "cam", 100, muted=True)
+    assert [edit_frame.origin_chain(shared, frame) for frame in (0, 35)] == [line, line]
+    # Nothing to read, or a container whose time origin does not move.
+    assert edit_frame.origin_chain(planned(tmp_path, [(10, 40)], Fraction(30), steady=False, sound=False), 0) == ""
+    assert edit_frame.origin_chain(planned(tmp_path, [(10, 40)], Fraction(30)), 0) == ""
 
 
 def test_the_export_graph_is_unchanged(tmp_path: Path) -> None:
@@ -181,6 +220,21 @@ def test_the_default_picture_is_at_most_960_on_its_long_side(tmp_path: Path) -> 
     assert (render(edit, 7, tmp_path, maxSide=320)["width"], render(edit, 7, tmp_path, maxSide=1920)["width"]) == (320, 1920)
 
 
+def test_the_still_is_rec_709_tv_range_rgb(tmp_path: Path) -> None:
+    # Not through `reference_stills`, which shares `still_chain`: a flat Y 120, Cb 90, Cr 200 with no
+    # colour tags is RGB (250, 91, 41) in Rec.709 TV range. BT.601 would give (236, 77, 44); full
+    # range is as far off.
+    source = make_clip(
+        tmp_path / "flat.mkv", "color=c=black:s=64x64:r=30:d=1,format=yuv420p,geq=lum=120:cb=90:cr=200", ["-c:v", "ffv1"]
+    )
+    edit = make_edit(source=source, ranges=[(0, 10)], fps=Fraction(30), duration_frames=30, width=64, height=64, has_audio=False)
+    pixels = still_pixels(Path(render(edit, 4, tmp_path)["path"]))
+    assert len(pixels) == 64 * 64 * 3
+    for channel, wanted in enumerate((250, 91, 41)):
+        values = set(pixels[channel::3])
+        assert min(values) >= wanted - 2 and max(values) <= wanted + 2, (channel, sorted(values))
+
+
 # --- Tier 2 ------------------------------------------------------------------------------------
 
 
@@ -231,6 +285,37 @@ def test_odd_fps_media(tmp_path: Path, source_fps: str, edit_fps: Fraction, offs
     edit = make_edit(source=source, ranges=ranges, fps=edit_fps, duration_frames=10_000, width=W, height=H)
     total = sum(end - start for start, end in ranges)
     assert_frames_match(edit, list(range(total)), tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("name", "source_fps", "edit_fps", "offset", "muted"),
+    [
+        # FFmpeg times these files from the earliest stream it reads, and re-bases them after a seek.
+        # Same rate, past the first second, where a seek showed a frame up to 43 away.
+        ("cam.ts", "30", Fraction(30), None, False),
+        # The sound starts 0.31 s before the picture: the picture alone would start on another tick,
+        # and at another rate than the edit's a third of the frames would be a neighbour.
+        ("cam.ts", "25", Fraction(30), "0.31", False),
+        # Muted, the export reads the picture alone, and so does the still.
+        ("cam.ts", "24000/1001", Fraction(30), "0.71", True),
+        ("cam.mpg", "25", Fraction(30000, 1001), "0.31", False),
+    ],
+)
+def test_mpeg_ts_and_ps_media(tmp_path: Path, name: str, source_fps: str, edit_fps: Fraction, offset: str | None, muted: bool) -> None:
+    source = moving_clip(tmp_path / name, source_fps, 8, offset=offset, codecs=MPEG2_MP2)
+    assert not export._probe_source(str(source), JobContext.detached()).steady_origin
+    ranges = [(96, 110), (2, 12), (150, 160)]
+    edit = make_edit(source=source, ranges=ranges, fps=edit_fps, duration_frames=10_000, width=W, height=H)
+    for item in edit["tracks"][0]["items"]:
+        item["muted"] = muted
+    stills = assert_frames_match(edit, list(range(34)), tmp_path)
+    assert len(set(stills.values())) > 25
+
+
+def test_mp4_and_matroska_keep_the_seek(clip_30: Path, tmp_path: Path) -> None:
+    job = JobContext.detached()
+    matroska = moving_clip(tmp_path / "cam.mkv", "30", 1)
+    assert export._probe_source(str(clip_30), job).steady_origin and export._probe_source(str(matroska), job).steady_origin
 
 
 def test_output_rules(clip_30: Path, tmp_path: Path) -> None:

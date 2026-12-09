@@ -26,6 +26,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import packageJson from "../../package.json" with { type: "json" };
 import { openMediaFile } from "../assets/MediaFile.ts";
 import { loadCaptionTranscripts } from "../edit/captionTrack.ts";
 import * as EditDocumentService from "../edit/EditDocumentService.ts";
@@ -40,7 +41,11 @@ const encodeKeyInput = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown)
 const FRAME_MAX_SIDE = 960;
 /** Pictures kept per project; the oldest go first. One is 200 to 600 KB. */
 const FRAME_CACHE_FILES = 200;
-/** Raise when the engine draws the same edit differently, so older pictures are not served. */
+/**
+ * The app's version is in the key too, so an update that changes a caption look, the export graph
+ * or the bundled FFmpeg leaves no older picture answering. Raise this for such a change between
+ * two versions, in development.
+ */
 const RENDER_VERSION = 1;
 const FRAME_NAME = /^[0-9a-f]{32}\.png$/;
 /** A 960 px PNG is well under 2 MB; anything much bigger is not one of ours. */
@@ -63,6 +68,7 @@ type FrameTranscripts = ReadonlyArray<{
  * edit with no caption items) are placed through every cut, so then the whole video track counts.
  */
 const frameKeyParts = (
+  appVersion: string,
   document: EditDocument,
   timelineFrame: number,
   transcripts: FrameTranscripts,
@@ -76,6 +82,7 @@ const frameKeyParts = (
   const into = item === undefined ? 0 : timelineFrame - item.start;
   return {
     version: RENDER_VERSION,
+    appVersion,
     maxSide: FRAME_MAX_SIDE,
     fps: document.fps,
     canvas: document.canvas,
@@ -127,7 +134,7 @@ export class EditFrameService extends Context.Service<
   }
 >()("t3/export/EditFrameService") {}
 
-const make = Effect.gen(function* () {
+const make = Effect.fn("EditFrameService.make")(function* (appVersion: string) {
   const edits = yield* EditDocumentService.EditDocumentService;
   const projects = yield* ProjectService.ProjectService;
   const engine = yield* EngineService.EngineService;
@@ -219,7 +226,7 @@ const make = Effect.gen(function* () {
         })),
       }));
       const keyText = yield* encodeKeyInput(
-        frameKeyParts(document, timelineFrame, transcripts),
+        frameKeyParts(appVersion, document, timelineFrame, transcripts),
       ).pipe(Effect.orDie);
       const key = yield* crypto
         .digest("SHA-256", new TextEncoder().encode(keyText))
@@ -258,4 +265,7 @@ const make = Effect.gen(function* () {
   return EditFrameService.of({ render });
 });
 
-export const layer = Layer.effect(EditFrameService, make);
+/** The service for one app version: a picture drawn by another version is never served. */
+export const layerFor = (appVersion: string) => Layer.effect(EditFrameService, make(appVersion));
+
+export const layer = layerFor(packageJson.version);

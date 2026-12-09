@@ -31,8 +31,9 @@ edit showed a neighbour). What keeps it exact:
 
 - **Seek whole seconds, about one second early,** with `-noaccurate_seek` and no `-t` (with `-t`
   after a seek FFmpeg 7.1 writes no frame; `-frames:v 1` ends the run). `setpts=PTS+<seconds>/TB`
-  then puts the seek back on the timestamps. Whole seconds are exact in any stream time base; a
-  seek of `m` frames is not.
+  then puts the seek back on the timestamps. Whole seconds are a whole number of ticks in the
+  time bases these files use; a seek of `m` frames is not. This holds only in a container with
+  one time origin (below).
 - **`fps=<rate>:start_time=0`, never another start.** `fps` rounds each timestamp to the edit's
   grid relative to `start_time`, converted to the source's time base first. Any start that is
   not a whole number of source ticks moves the rounding by a fraction of a tick: with
@@ -42,10 +43,40 @@ edit showed a neighbour). What keeps it exact:
   `first_grid + source_in + frames into the item`. `first_grid` is where `fps` puts the source's
   first frame when the picture starts after the file does (a 0.542 s start is frame 16 at 30 fps).
 
+## MPEG-TS and MPEG-PS are read from the start
+
+The seek is used only for MP4, MOV, Matroska and WebM (`Source.steady_origin`, from FFprobe's
+format name). Any other file is drawn the export's way: no seek, plain `fps`, `trim` counted from
+the first video frame, and `-t` to stop a second after the frame.
+
+- **Why.** In `.ts`, `.mts`, `.m2ts`, `.mpg` and `.vob` files FFmpeg has no fixed time origin:
+  - It starts the clock at the earliest stream it reads. The picture alone starts at 0; with
+    sound that starts 0.71 s earlier it starts at 0.71.
+  - After a seek it re-bases the timestamps: `-ss 5` gave a first frame at 1.61 s on FFmpeg 7.1.1
+    and 0.21 s on 9.0.2.
+  - With the seek, a 30 fps clip showed a frame up to 43 away on 7.1.1. On 9.0.2 it was one
+    frame late with sound 21 ms early and 21 frames late with sound 0.7 s early.
+- **The sound is read when the export reads it** (`origin_chain` adds `[0:a:0]anullsink`). The
+  start tick moves `fps`'s rounding for a source at another rate than the edit: without the sound,
+  75 of 200 frames of a 23.976 fps `.ts` in a 30 fps edit were a neighbour. The export reads an
+  input's sound when one of that input's items is not muted, so the same rule is used here.
+- **It costs the decoding of everything before the frame.** A 1080p H.264 `.ts` on an M4 Max takes
+  about 0.03 s per second of clip before the frame: 0.5 s at 10 s in, 1.9 s at one minute, 8.9 s at
+  five minutes, 17 s at ten.
+- **Past about 14 minutes into such a clip there is no picture.** `run_tool` stops FFmpeg after
+  25 s (the engine's limit for a quick call) and the call fails with "ffmpeg took too long". A
+  slower Mac or a 4K clip gets there sooner. Nothing wrong is shown; a longer limit or a seekable
+  copy made on import would lift it.
+
+## Tests
+
 The unit tests compare every frame of three rate pairs with the export graph's frames, bit for
-bit, through the exact tie (23.976 in 30: source frame 400 is at 500.5) and the near one above.
-Golden `edit-frame-parity` does it on real footage at 9:16, 1:1 and 16:9, on a gap, zooms and an
-HDR clip, and compares loosely (SSIM ≥ 0.95) with the H.264 MP4. The H.264 comparison can't be
+bit, through the exact tie (23.976 in 30: source frame 400 is at 500.5) and the near one above,
+and do the same for MPEG-TS and MPEG-PS clips whose sound starts before the picture. The reference
+(`reference_stills`) is the export's render graph with its sound, so it has the export's time
+origin. One flat colour pins the still's RGB (Rec.709, TV range) on its own.
+Golden `edit-frame-parity` does it on real footage at 9:16, 1:1 and 16:9, on a gap, zooms, an
+HDR clip and MPEG-TS and MPEG-PS clips, and compares loosely (SSIM ≥ 0.95) with the H.264 MP4. The H.264 comparison can't be
 tight: against the encoded file a frame scores 0.96 to 1.0 and its neighbours 0.98, so only the
 lossless comparison tells frames apart.
 
@@ -58,9 +89,14 @@ long side, and prunes to the newest 200.
   frame under the frame with its clip and zoom, and the caption tracks. A cut or trim elsewhere
   keeps the picture. With no caption items the transcripts caption the edit and are placed
   through every cut, so then the whole video track is in the key.
-- **Refusals are not cached around.** Whether the frame is inside the edit and whether a track the
-  export refuses is in use are in the key, so an older picture never answers for a frame the
-  engine would now refuse.
+- **Two refusals are in the key:** a frame past the end of the edit, and a second video track or
+  an overlay track in use. An older picture never answers for those. The engine's other refusals
+  (an image or sound file on the video track elsewhere, a sound-track file with no sound, a
+  document that fails validation) are not in the key, so a picture cached before them still
+  answers.
 - **Read as the asset routes read:** from the real path, no link followed, and only a PNG. The
   reply is base64, so the browser can draw on it and export the result on a LAN connection too.
-- `RENDER_VERSION` is in the key: raise it when the engine draws the same edit differently.
+- **The app's version is in the key**, so an update that changes a caption look, the graph or the
+  bundled FFmpeg serves no older picture. `RENDER_VERSION` is there for the same change between
+  two versions, in development. The FFmpeg binary is not in the key: swapping the developer's
+  FFmpeg keeps the pictures.
