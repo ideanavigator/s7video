@@ -1,0 +1,126 @@
+// SPDX-FileCopyrightText: 2026 s7video contributors
+// SPDX-License-Identifier: MIT
+/**
+ * A comment's tag in the chat (S7V-084): in the chat box before it is sent, and in the creator's
+ * own message afterwards. Hovering or focusing it shows the picture with the marks and the whole
+ * note; pressing it shows the comment in the Editor.
+ */
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentId, VideoCommentContextRecord } from "@t3tools/contracts";
+import { videoCommentClock } from "@t3tools/shared/videoCommentContext";
+import { MessageSquareIcon } from "lucide-react";
+import { use, useEffect, useState } from "react";
+
+import { useCommentCommand } from "../../editor/commentCommand";
+import { useCommentStillLoader } from "../../editor/commentStill";
+import { useStableCallback } from "../../hooks/useStableCallback";
+import { ComposerContextActionsContext } from "../composerContextPresentation";
+import { ContextChip, ContextChipLabel } from "../ContextChip";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+
+/** The card's width: the picture at 240 px, as the ticket's hover card. */
+const CARD_CLASS = "flex w-60 max-w-60 flex-col gap-1.5 p-1 text-start";
+
+function CommentCard(props: {
+  readonly record: VideoCommentContextRecord;
+  readonly environmentId: EnvironmentId | null;
+  /** The picture the message carries, when it does. */
+  readonly sentPictureUrl?: string | null | undefined;
+  readonly canShow: boolean;
+}) {
+  const { record, environmentId, sentPictureUrl } = props;
+  const loadStill = useStableCallback(useCommentStillLoader());
+  // undefined: still looking; null: this comment has no picture to show.
+  const [stored, setStored] = useState<string | null | undefined>(undefined);
+  const wantsStored = sentPictureUrl == null && environmentId !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the picture from the comment store (an RPC, outside React) when the card opens; the card is only mounted while it shows
+  useEffect(() => {
+    if (!wantsStored || environmentId === null) return;
+    let live = true;
+    void loadStill(scopeProjectRef(environmentId, record.projectId), record.commentId).then(
+      (url) => (live ? setStored(url) : undefined),
+    );
+    return () => {
+      live = false;
+    };
+  }, [wantsStored, environmentId, record.projectId, record.commentId, loadStill]);
+  const url = sentPictureUrl ?? (wantsStored ? stored : null);
+  return (
+    <span className={CARD_CLASS} data-testid="video-comment-card">
+      {url == null ? null : (
+        <img
+          src={url}
+          alt={`The frame at ${videoCommentClock(record.timecode)}, with the marks`}
+          className="max-h-60 w-full rounded-sm bg-muted object-contain"
+        />
+      )}
+      <span className="font-medium tabular-nums">
+        {videoCommentClock(record.timecode)}
+        {record.originalTimecode === undefined ? null : (
+          <span className="font-normal text-muted-foreground">
+            {` · was ${videoCommentClock(record.originalTimecode)}`}
+          </span>
+        )}
+      </span>
+      <span className="whitespace-pre-wrap wrap-anywhere">{record.note}</span>
+      {url === null && record.stillContextId === undefined ? (
+        <span className="text-muted-foreground">
+          {record.stillLeftOut === true ? "Sent without its picture" : "No picture"}
+        </span>
+      ) : null}
+      {props.canShow ? (
+        <span className="text-muted-foreground">Click to show it in the Editor</span>
+      ) : null}
+    </span>
+  );
+}
+
+export function VideoCommentChip(props: {
+  readonly record: VideoCommentContextRecord;
+  /** A sent message's chip: its environment, what a copy carries, and its picture. */
+  readonly sent?:
+    | {
+        readonly environmentId: EnvironmentId;
+        readonly copyMarkdown: string;
+        readonly pictureUrl: string | null;
+      }
+    | undefined;
+}) {
+  const { record, sent } = props;
+  const composer = use(ComposerContextActionsContext);
+  const environmentId = sent?.environmentId ?? composer.environmentId;
+  const show = useCommentCommand((state) => state.show);
+  const canShow = show !== null;
+  const name = `Comment at ${videoCommentClock(record.timecode)}: ${record.note}`;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <ContextChip
+            kind="video"
+            data-video-comment={record.commentId}
+            data-markdown-copy={sent?.copyMarkdown}
+            aria-label={canShow ? `${name}. Show it in the Editor` : name}
+            {...(canShow
+              ? {
+                  render: <button type="button" />,
+                  onClick: () => show(record.projectId, record.commentId),
+                }
+              : { tabIndex: 0 })}
+          >
+            <MessageSquareIcon aria-hidden />
+            <ContextChipLabel>{record.label}</ContextChipLabel>
+          </ContextChip>
+        }
+      />
+      <TooltipPopup side="top">
+        <CommentCard
+          record={record}
+          environmentId={environmentId}
+          sentPictureUrl={sent === undefined ? undefined : sent.pictureUrl}
+          canShow={canShow}
+        />
+      </TooltipPopup>
+    </Tooltip>
+  );
+}

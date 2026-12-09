@@ -462,6 +462,9 @@ export function useComposerStash(input: {
     const files = [...attachmentDraft.files];
     const stashedRecords: ComposerContextRecord[] = [
       ...composerThreadContexts,
+      // s7video (S7V-084)
+      ...(useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.extraContexts ??
+        []),
       ...readTerminalContexts().map(terminalContextRecord),
       ...composerReviewComments.map(reviewCommentContextRecord),
       ...composerPreviewAnnotations.map((annotation) =>
@@ -565,6 +568,7 @@ export function useComposerStash(input: {
       clearComposerDraftPromptAndImages(stashTarget);
       clearComposerDraftTerminalContexts(stashTarget);
       setComposerDraftThreadContexts(stashTarget, []);
+      useComposerDraftStore.getState().setExtraContexts(stashTarget, []);
       for (const comment of composerReviewComments) {
         removeComposerDraftReviewComment(stashTarget, comment.id);
       }

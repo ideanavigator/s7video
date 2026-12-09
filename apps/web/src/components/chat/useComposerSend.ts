@@ -43,6 +43,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { createModelSelection } from "@t3tools/shared/model";
 import { type SetStateAction, useLayoutEffect, useRef } from "react";
+import { useCommentChipSend } from "../../editor/commentChipSend";
 import { flushSync } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -358,6 +359,12 @@ export function useComposerSend(input: ComposerSendInput) {
   const setComposerDraftEnvironmentContexts = useComposerDraftStore(
     (store) => store.setEnvironmentContexts,
   );
+  const setComposerDraftExtraContexts = useComposerDraftStore((store) => store.setExtraContexts);
+  const commentChipSend = useCommentChipSend({
+    environmentId,
+    projectId: activeProject?.id ?? null,
+    draftKey: routeThreadKey,
+  });
   const clearComposerDraftContent = useComposerDraftStore((store) => store.clearComposerContent);
   const sendToMultipleModels = useMultipleModelSend({
     environmentId,
@@ -509,7 +516,8 @@ export function useComposerSend(input: ComposerSendInput) {
         sendCtx.previewAnnotations.length > 0 ||
         sendCtx.reviewComments.length > 0 ||
         sendCtx.threadContexts.length > 0 ||
-        sendCtx.environmentContexts.length > 0
+        sendCtx.environmentContexts.length > 0 ||
+        sendCtx.extraContexts.length > 0
       ) {
         toastManager.add(
           stackedThreadToast({
@@ -593,7 +601,7 @@ export function useComposerSend(input: ComposerSendInput) {
       interactionMode: sendInteractionMode,
       interactionModeEnabled: sendInteractionModeEnabled,
     } = sendCtx;
-    const { images: composerImages, previewAnnotations: composerPreviewAnnotations } =
+    const { images: draftImages, previewAnnotations: composerPreviewAnnotations } =
       mergeDirectPreviewAnnotation({
         images: sendContextImages,
         fileCount: composerFiles.length,
@@ -602,11 +610,27 @@ export function useComposerSend(input: ComposerSendInput) {
       });
     // A direct "send annotation" writes the draft and sends in the same tick; the reference
     // must be in the text now, not after the next render.
-    const promptForSend = directAnnotation
+    const draftPromptForSend = directAnnotation
       ? ensureInlineContextReferences(promptRef.current, [
           previewAnnotationContextReference(directAnnotation.annotation),
         ])
       : promptRef.current;
+    // s7video (S7V-084): comments go out as they are now, the first ten with their picture. Only
+    // a draft that holds comment tags waits here; every other send stays in one tick.
+    let commentSend = commentChipSend.unchanged(draftPromptForSend, sendCtx.extraContexts);
+    if (commentChipSend.needsPreparing(sendCtx.extraContexts)) {
+      const prepared = await commentChipSend.prepare({
+        prompt: draftPromptForSend,
+        records: sendCtx.extraContexts,
+        attachmentCount: draftImages.length + composerFiles.length,
+      });
+      // Null: this draft is already being sent. An edited prompt is no longer what was sent.
+      if (prepared === null || promptRef.current !== promptAtSend) return;
+      commentSend = prepared;
+    }
+    const composerImages = [...draftImages, ...commentSend.images];
+    const promptForSend = commentSend.prompt;
+    const composerExtraContexts = commentSend.records;
     const strandedThread = threadContextsOutsideEnvironment({
       text: promptForSend,
       records: composerThreadContexts,
@@ -639,6 +663,7 @@ export function useComposerSend(input: ComposerSendInput) {
           previewAnnotations: composerPreviewAnnotations,
           threadContexts: composerThreadContexts,
           environmentContexts: composerEnvironmentContexts,
+          extraContexts: composerExtraContexts,
         },
         setThreadError,
       );
@@ -657,7 +682,8 @@ export function useComposerSend(input: ComposerSendInput) {
         composerPreviewAnnotations.length +
         composerReviewComments.length +
         composerThreadContexts.length +
-        composerEnvironmentContexts.length,
+        composerEnvironmentContexts.length +
+        composerExtraContexts.length,
     });
     const feedbackCommand =
       ctxSelectedProvider === "codex" &&
@@ -667,7 +693,8 @@ export function useComposerSend(input: ComposerSendInput) {
       composerPreviewAnnotations.length === 0 &&
       composerReviewComments.length === 0 &&
       composerThreadContexts.length === 0 &&
-      composerEnvironmentContexts.length === 0
+      composerEnvironmentContexts.length === 0 &&
+      composerExtraContexts.length === 0
         ? parseCodexFeedbackCommand(trimmed)
         : null;
     if (feedbackCommand && multipleModelSelections === null) {
@@ -744,6 +771,7 @@ export function useComposerSend(input: ComposerSendInput) {
       const followUpPreviewAnnotations = [...composerPreviewAnnotations];
       const followUpThreadContexts = [...composerThreadContexts];
       const followUpEnvironmentContexts = [...composerEnvironmentContexts];
+      const followUpExtraContexts = [...commentSend.restorable];
       promptRef.current = "";
       clearComposerDraftContent(composerDraftTarget);
       composerRef.current?.resetCursorState();
@@ -755,6 +783,7 @@ export function useComposerSend(input: ComposerSendInput) {
           previewAnnotations: composerPreviewAnnotations,
           threadContexts: composerThreadContexts,
           environmentContexts: composerEnvironmentContexts,
+          extraContexts: composerExtraContexts,
         }),
         interactionMode: followUp.interactionMode,
       });
@@ -767,6 +796,7 @@ export function useComposerSend(input: ComposerSendInput) {
             previewAnnotations: followUpPreviewAnnotations,
             threadContexts: followUpThreadContexts,
             environmentContexts: followUpEnvironmentContexts,
+            extraContexts: followUpExtraContexts,
           },
           draftHasUserContent: composerDraftHasUserContent(
             useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
@@ -787,6 +817,8 @@ export function useComposerSend(input: ComposerSendInput) {
             setComposerDraftThreadContexts(composerDraftTarget, [...records]),
           writeEnvironmentContexts: (records) =>
             setComposerDraftEnvironmentContexts(composerDraftTarget, [...records]),
+          writeExtraContexts: (records) =>
+            setComposerDraftExtraContexts(composerDraftTarget, records),
           resetCursor: (options) => composerRef.current?.resetCursorState(options),
         });
       } else if (
@@ -805,7 +837,8 @@ export function useComposerSend(input: ComposerSendInput) {
       composerPreviewAnnotations.length === 0 &&
       composerReviewComments.length === 0 &&
       composerThreadContexts.length === 0 &&
-      composerEnvironmentContexts.length === 0
+      composerEnvironmentContexts.length === 0 &&
+      composerExtraContexts.length === 0
         ? parseStandaloneComposerSlashCommand(trimmed)
         : null;
     if (standaloneSlashCommand && multipleModelSelections === null) {
@@ -852,6 +885,9 @@ export function useComposerSend(input: ComposerSendInput) {
       reviewComments: composerReviewComments,
       threadContexts: composerThreadContexts,
       environmentContexts: composerEnvironmentContexts,
+      extraContexts: composerExtraContexts,
+      restorableExtraContexts: commentSend.restorable,
+      sendOnlyImageIds: commentSend.sendOnlyImageIds,
     });
     const {
       files: composerFilesSnapshot,
@@ -896,6 +932,7 @@ export function useComposerSend(input: ComposerSendInput) {
         previewAnnotations: composerPreviewAnnotationsSnapshot,
         threadContexts: composerThreadContextsSnapshot,
         environmentContexts: composerEnvironmentContextsSnapshot,
+        extraContexts: sendSnapshot.extraContexts,
         attachments: composerAttachmentsSnapshot.map((attachment, index) => ({
           attachment,
           attachmentId: attachmentIds[index] ?? attachment.id,
@@ -1041,7 +1078,9 @@ export function useComposerSend(input: ComposerSendInput) {
     if (approvalsToDecline.length > 0 || approvalFeedbackTarget !== undefined) {
       // A draft edited since send, or a paste still landing in it, is no longer the message
       // the user sent.
-      const attachmentIdsAtSend = composerAttachmentsSnapshot.map((attachment) => attachment.id);
+      const attachmentIdsAtSend = composerAttachmentsSnapshot
+        .map((attachment) => attachment.id)
+        .filter((id) => !commentSend.sendOnlyImageIds.has(id));
       // A direct annotation send writes its image and reference into the draft as it sends,
       // so the live draft may still lack them; anything else differing is a real edit.
       const annotationImageId = directAnnotation?.image?.id;

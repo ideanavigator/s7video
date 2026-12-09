@@ -28,6 +28,11 @@ export const commentEnvironment = {
     label: "environment-data:comments:subscribe",
     tag: WS_METHODS.commentsSubscribe,
   }),
+  /** The list once, as it is now: what a message about to be sent checks its comments against. */
+  list: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:comments:list",
+    tag: WS_METHODS.commentsList,
+  }),
   create: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-data:comments:create",
     tag: WS_METHODS.commentsCreate,

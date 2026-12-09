@@ -44,6 +44,13 @@ import {
 } from "react";
 
 import { useAssetUrlState } from "../../assets/assetUrls";
+import { DraftId, useComposerThreadDraft } from "../../composerDraftStore";
+import {
+  addCommentToChat,
+  commentIdsInChat,
+  cutTagsToast,
+  syncCommentTags,
+} from "../../editor/commentChips";
 import { useCommentCommand } from "../../editor/commentCommand";
 import {
   commentFrame,
@@ -122,6 +129,9 @@ const TABS: ReadonlyArray<{ readonly id: EditorTab; readonly label: string }> = 
   { id: "transcript", label: "Transcript" },
   { id: "media", label: "Media" },
 ];
+
+/** An Editor with no chat beside it has no chat box to tag comments in. */
+const NO_CHAT = DraftId.make("editor-without-chat");
 
 /** Why Comment is off while an older version or a clip from Media plays (PRD-003 §5.2). */
 export const COMMENT_OFF_TEXT = "Comments go on the main edit";
@@ -1220,6 +1230,10 @@ export default function EditorPanel(props: {
       setTab("comments");
       setShownCommentId(saved.comment.id);
       revealCommentRow(saved.comment.id);
+      // Every new comment is tagged in this chat's box (S7V-084). The tag is added to the end
+      // of the draft without asking the chat box for its caret, so the keys stay in the Editor.
+      if (props.threadRef !== undefined)
+        addCommentToChat(props.threadRef, projectRef.projectId, saved);
     },
     onClosed: () => {
       // The keys go back to the player, so Space plays and C comments again (UX guide rule 12).
@@ -1305,6 +1319,34 @@ export default function EditorPanel(props: {
     }
     setShownCommentId(target.comment.id);
   };
+  // The comments tagged in this chat's box, so a row can say it waits there or offer to add it.
+  const chatDraft = useComposerThreadDraft(props.threadRef ?? NO_CHAT);
+  const taggedIds = commentIdsInChat(chatDraft.extraContexts);
+  const tagsReady = comments._tag === "ready";
+  const syncTags = useStableCallback(
+    (views: ReadonlyArray<CommentView>, forChat: string | null) => {
+      if (props.threadRef === undefined || forChat === null) return;
+      const { cut } = syncCommentTags(props.threadRef, projectRef.projectId, views);
+      if (cut > 0) toastManager.add(cutTagsToast(cut));
+    },
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the chat box's draft is a store outside this panel: when the comments or the edit change, a tag shows its comment's new note and time, and one whose moment was cut is taken out (S7V-084 AC-4)
+  useEffect(() => {
+    if (tagsReady) syncTags(commentViews, threadKey);
+  }, [tagsReady, commentViews, threadKey, syncTags]);
+  const showFromChat = useStableCallback((forProject: string, id: string) => {
+    if (forProject !== projectRef.projectId) return;
+    const target = commentViews.find((entry) => entry.comment.id === id);
+    if (target === undefined) return;
+    setTab("comments");
+    showComment(target);
+    revealCommentRow(id);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- offers "show this comment" to the comment tags in the chat, outside this panel, while this Editor is open
+  useEffect(() => {
+    useCommentCommand.setState({ show: showFromChat });
+    return () => useCommentCommand.setState({ show: null });
+  }, [showFromChat]);
   const playerComment = {
     frozen: commenting,
     overlay:
@@ -1751,6 +1793,12 @@ export default function EditorPanel(props: {
               fps={fps}
               shownId={shownCommentId}
               onShow={showComment}
+              taggedIds={taggedIds}
+              onAddToChat={
+                props.threadRef === undefined
+                  ? undefined
+                  : (target) => addCommentToChat(props.threadRef!, projectRef.projectId, target)
+              }
             />
           )}
         </div>

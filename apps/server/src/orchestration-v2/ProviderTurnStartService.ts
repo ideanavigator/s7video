@@ -25,6 +25,7 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
+import * as SentComments from "../comments/SentComments.ts";
 import * as ServerConfig from "../config.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
@@ -161,6 +162,7 @@ export const layer: Layer.Layer<
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
+    const sentComments = yield* Effect.serviceOption(SentComments.SentComments);
     const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
 
     const resolveRecreateBase = Effect.fn("ProviderTurnStartService.resolveRecreateBase")(
@@ -1660,7 +1662,14 @@ export const layer: Layer.Layer<
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
         providerSessionId,
-        session: deliverySession,
+        // s7video (S7V-084): the message's comments are marked sent once this turn is accepted.
+        session: SentComments.reportingAcceptedTurn(deliverySession, sentComments, {
+          projectId: projection.thread.projectId,
+          threadId: projection.thread.id,
+          messageId: message.id,
+          text: message.text,
+          records: message.context?.records ?? [],
+        }),
         run: runningRun,
         rootNode: runningRootNode,
         checkpointScope,

@@ -17,6 +17,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as SentComments from "../comments/SentComments.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
@@ -92,6 +93,7 @@ export const layer: Layer.Layer<
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const sentComments = yield* Effect.serviceOption(SentComments.SentComments);
 
     const load = Effect.fn("ProviderTurnControlService.load")(function* (input: {
       readonly threadId: ThreadId;
@@ -406,6 +408,22 @@ export const layer: Layer.Layer<
                 }),
               ),
             );
+          // s7video (S7V-084): a steered message is with the assistant now, so its comments are sent.
+          const records = message.context?.records ?? [];
+          if (Option.isSome(sentComments) && records.some((r) => r.kind === "video-comment")) {
+            yield* projections.getThreadRecords(input.threadId, []).pipe(
+              Effect.flatMap(({ thread }) =>
+                sentComments.value.delivered({
+                  projectId: thread.projectId,
+                  threadId: input.threadId,
+                  messageId: message.id,
+                  text: message.text,
+                  records,
+                }),
+              ),
+              Effect.ignoreCause,
+            );
+          }
         },
         (effect, input) =>
           effect.pipe(
