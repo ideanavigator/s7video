@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // @effect-diagnostics nodeBuiltinImport:off -- Builds project folders, symlinks and PNG files on disk.
 import { NodeHttpServer } from "@effect/platform-node";
+import * as AgentComments from "../../../comments/AgentComments.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
@@ -481,6 +482,7 @@ const layerFor = (fixture: Fixture, cancelSignal: Deferred.Deferred<string>) => 
           return { mediaId: "shared-sound" };
         }),
     }),
+    Layer.mock(AgentComments.AgentComments)({}),
     Layer.mock(ThreadManagementService.ThreadManagementService)({
       getThreadShell: (threadId) =>
         Effect.succeed({

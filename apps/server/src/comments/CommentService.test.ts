@@ -174,7 +174,6 @@ describe("CommentService", () => {
           resolution: {
             by: "you",
             at: resolved.comment.resolution!.at,
-            version: 1,
             note: "done by hand",
           },
         });
@@ -482,7 +481,6 @@ describe("CommentService", () => {
         });
         assert.deepInclude(resolved.comment.resolution, {
           by: "assistant",
-          version: 1,
           note: "Cut 0:04 to 0:05.",
         });
         assert.strictEqual(

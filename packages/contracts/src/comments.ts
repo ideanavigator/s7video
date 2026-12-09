@@ -7,7 +7,7 @@
  */
 import * as Schema from "effect/Schema";
 
-import { MessageId, ProjectId, ThreadId } from "./baseSchemas.ts";
+import { MessageId, ProjectId, RunId, ThreadId } from "./baseSchemas.ts";
 import { EditId, EditRational } from "./edit.ts";
 
 export const COMMENTS_FILE_VERSION = 1;
@@ -90,8 +90,12 @@ export type CommentSent = typeof CommentSent.Type;
 export const CommentResolution = Schema.Struct({
   by: CommentAuthor,
   at: Schema.Int,
-  /** The edit version that was current when it was resolved ("Fixed in v15"). */
-  version: Schema.optionalKey(Schema.Int),
+  /**
+   * The assistant's reply that resolved it (S7V-085). "Fixed in v15" is looked up on read: the
+   * newest version that reply made, if it made one.
+   */
+  threadId: Schema.optionalKey(ThreadId),
+  runId: Schema.optionalKey(RunId),
   note: Schema.String.check(Schema.isMaxLength(COMMENT_NOTE_MAX)),
 });
 export type CommentResolution = typeof CommentResolution.Type;
@@ -108,6 +112,8 @@ export const CommentRecord = Schema.Struct({
   /** The last message it went to the assistant in. */
   sent: Schema.optionalKey(CommentSent),
   resolution: Schema.optionalKey(CommentResolution),
+  /** When it was last reopened: a message from before then no longer counts as sending it. */
+  reopenedAt: Schema.optionalKey(Schema.Int),
   /** The annotated picture, relative to the project: always `commentStillPath(id)`. */
   stillPath: Schema.optionalKey(Schema.String),
 }).check(
@@ -142,7 +148,12 @@ export const CommentPlace = Schema.Union([
 ]);
 export type CommentPlace = typeof CommentPlace.Type;
 
-export const CommentView = Schema.Struct({ comment: CommentRecord, place: CommentPlace });
+export const CommentView = Schema.Struct({
+  comment: CommentRecord,
+  place: CommentPlace,
+  /** The newest version the resolving reply made; absent when that reply changed nothing. */
+  fixedInVersion: Schema.optionalKey(Schema.Int),
+});
 export type CommentView = typeof CommentView.Type;
 
 export const CommentsSnapshot = Schema.Struct({

@@ -104,9 +104,10 @@ export function formatVideoCommentProviderPayload(record: VideoCommentContextRec
   lines.push(
     record.stillContextId !== undefined
       ? `picture: attached as "${videoCommentPictureName(record.commentId)}" (the frame with the marks drawn on it)`
-      : record.stillLeftOut === true
-        ? "picture: not attached to this message"
-        : "picture: none",
+      : // S7V-085: the assistant can ask for the frame by the comment's id.
+        record.stillLeftOut === true
+        ? "picture: not attached to this message; video_comment_picture shows it"
+        : "picture: none attached; video_comment_picture shows the frame",
   );
   return lines.join("\n");
 }

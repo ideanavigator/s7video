@@ -3,6 +3,7 @@ import * as Layer from "effect/Layer";
 import { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSessions";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { ServerConfig } from "../config.ts";
+import { AgentComments } from "../comments/AgentComments.ts";
 import { DeviceService } from "../device/DeviceService.ts";
 import { EditDocumentService } from "../edit/EditDocumentService.ts";
 import { EngineService } from "../engine/EngineService.ts";
@@ -44,6 +45,7 @@ import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 
 /** Every tool handler's service, mocked: registering and listing tools never calls them. */
 export const toolHandlerServices = Layer.mergeAll(
+  Layer.mock(AgentComments)({}),
   Layer.mock(DeviceService)({}),
   Layer.mock(DocumentText)({}),
   Layer.mock(EditDocumentService)({}),
