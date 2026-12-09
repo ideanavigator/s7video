@@ -24,9 +24,11 @@ import { buildMessageContext } from "../lib/composerContextRecords";
 import {
   addCommentToChat,
   commentIdsInChat,
+  commentIdsInQueue,
   type CommentPictureLoader,
   isVideoCommentRecord,
   prepareCommentSend,
+  removeCommentFromChat,
   syncCommentTags,
   unchangedCommentSend,
   videoCommentRecord,
@@ -237,6 +239,45 @@ describe("comment tags in the chat box", () => {
   });
 });
 
+describe("comments in the chat's queue", () => {
+  it("names the comments of queued messages only, and only while their tag is in the text", () => {
+    const [queued, untagged, started] = ["queued", "untagged", "started"].map((id) =>
+      videoCommentRecord(projectId, view(id, 30))!,
+    );
+    const tag = (record: ComposerContextRecord) =>
+      `[${record.label}](t3-context://v1/video-comment/${record.contextId})`;
+    expect([
+      ...commentIdsInQueue({
+        runs: [
+          { status: "running", userMessageId: "m-1" },
+          { status: "queued", userMessageId: "m-2" },
+        ],
+        messages: [
+          { id: "m-1", text: `go ${tag(started!)}`, context: { records: [started!] } },
+          {
+            id: "m-2",
+            text: `and ${tag(queued!)}`,
+            // The second tag was deleted while the message was edited in the queue.
+            context: { records: [queued!, untagged!] },
+          },
+          { id: "m-3", text: "no context at all" },
+        ],
+      }),
+    ]).toEqual(["queued"]);
+    expect(commentIdsInQueue(null).size).toBe(0);
+  });
+
+  it("takes one comment's tag out of the chat box and leaves the rest", () => {
+    addCommentToChat(threadRef, projectId, view("c1", 372, { note: "cut this" }));
+    addCommentToChat(threadRef, projectId, view("c2", 30, { note: "too loud" }));
+    removeCommentFromChat(threadRef, "c1");
+    expect([...commentIdsInChat(draft()?.extraContexts)]).toEqual(["c2"]);
+    const settled = draft();
+    removeCommentFromChat(threadRef, "not-there");
+    expect(draft()).toBe(settled);
+  });
+});
+
 describe("sending comments", () => {
   const picture: CommentPictureLoader = async (record) => ({
     file: new File([new Uint8Array(8)], `comment-${record.commentId}.jpg`, { type: "image/jpeg" }),
@@ -259,6 +300,7 @@ describe("sending comments", () => {
       records,
       comments: views,
       attachmentCount: 0,
+      pictures: true,
       loadPicture: picture,
     });
     const sent = prepared.records.filter(isVideoCommentRecord);
@@ -323,6 +365,7 @@ describe("sending comments", () => {
         view("moved", 150, { note: "still here", madeAt: 300 }),
       ],
       attachmentCount: 0,
+      pictures: true,
       loadPicture: picture,
     });
     expect(prepared.cut).toBe(1);
@@ -349,6 +392,7 @@ describe("sending comments", () => {
         view("open", 30),
       ],
       attachmentCount: 0,
+      pictures: true,
       loadPicture: picture,
     });
     expect(prepared.cut).toBe(0);
@@ -364,6 +408,7 @@ describe("sending comments", () => {
       records,
       comments: views,
       attachmentCount: 0,
+      pictures: true,
       loadPicture: async (record) => {
         if (record.commentId === "broken") throw new Error("not a picture");
         return picture(record);
@@ -387,6 +432,7 @@ describe("sending comments", () => {
       records: [thread, ...records],
       comments: views,
       attachmentCount: 0,
+      pictures: true,
       loadPicture: picture,
     });
     expect(prepared.records.map((record) => record.kind)).toEqual(["thread", "video-comment"]);
@@ -401,6 +447,7 @@ describe("sending comments", () => {
       records,
       comments: views,
       attachmentCount: 98,
+      pictures: true,
       loadPicture: picture,
     });
     expect(crowded.images).toHaveLength(2);
@@ -413,10 +460,31 @@ describe("sending comments", () => {
       records,
       comments: null,
       attachmentCount: 0,
+      pictures: true,
       loadPicture: picture,
     });
     expect(unread.images).toHaveLength(0);
     expect([...commentIdsInChat(unread.records)]).toEqual(["a", "b", "c"]);
+  });
+
+  it("sends text only to a provider that takes no pictures", async () => {
+    const views = [view("a", 30), view("b", 60)];
+    const records = recordsFor(views);
+    const prepared = await prepareCommentSend({
+      prompt: promptFor(records),
+      records,
+      comments: views,
+      attachmentCount: 0,
+      pictures: false,
+      loadPicture: () => Promise.reject(new Error("no picture is read for this provider")),
+    });
+    expect(prepared.images).toEqual([]);
+    const text = projectComposerContextForProvider({
+      text: prepared.prompt,
+      records: prepared.records,
+    });
+    expect(text.match(/picture: not attached to this message/g)).toHaveLength(2);
+    expect(text).toContain('note: "note of a"');
   });
 
   it("passes a message without comment tags through untouched", () => {

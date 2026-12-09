@@ -114,6 +114,8 @@ from; the per-ticket entries and how this file is compiled are in
   volume. A caption you had fixed stays fixed when you cut the video later. (S7V-086)
 - Pause, press C, mark the frame and type what you want. Comments show as pins on the timeline
   and in a Comments tab. (S7V-083)
+- Each comment appears as a tag in the chat box and goes to the agent with your next message, with
+  its moment, note and a picture of what you marked. (S7V-084)
 
 ### Changed
 

@@ -139,6 +139,38 @@ Each version's placements are cached by its object id, which never changes: 100 
   for notices apply unchanged.
 - **The tab's count** is the comments that are open or sent and still play somewhere.
 
+## In the chat
+
+- **A tag is a record in the draft, not a copy of the comment.** Saving a comment adds a
+  `video-comment` record to the `extraContexts` of the draft of the chat the Editor belongs to
+  (`threadRef`, never the composer's own draft target, which switches while a queued message is
+  edited). It is appended without asking the chat box for its caret, so focus stays in the Editor.
+  The Editor keeps the tags in step with the list: a changed note or a moved moment shows on the
+  tag, and a comment that is cut, sent, closed or deleted loses its tag (`syncCommentTags`).
+- **Nothing is read for a provider until a send.** `useCommentChipSend` runs inside the send the
+  creator started. It reads the list once more (`comments.list`), rebuilds every tagged comment's
+  record from it, drops the ones that can no longer be sent, and only then reads pictures. With no
+  comment tag in the draft the send has no extra `await`.
+- **The picture is made, not passed on.** The store checks only a saved picture's PNG signature.
+  The browser decodes the bytes from `comments.still` and draws them again as a JPEG, 960 px on
+  the long side (`commentPicture.ts`); bytes that do not decode, a side over 8192 px or a result
+  over 1 MB give no picture. It rides as an ordinary image attachment named `comment-<id>.jpg`,
+  and the comment's text names that file. The first ten comments in a message, in the order of
+  their tags, get one.
+- **Pictures go to Claude and Codex only.** An ACP agent that did not negotiate image prompts
+  refuses the whole turn (`provider-acp`), and the page cannot see that negotiation, so Antigravity
+  and registry agents get every comment as text.
+- **Sent means a provider accepted the message.** `ProviderTurnStartService` wraps the session's
+  `startTurn`, and `ProviderTurnControlService` follows `steerTurn`; both offer the message to
+  `SentComments` only after success. A queued message reports when its own turn starts, and a
+  refused start reports nothing. The comment store sits above the orchestration in the layers, so
+  `SentCommentsReactor` reads that queue and calls `markSent`; only records the message's text
+  still tags count. The orchestration reads the service with `Effect.serviceOption`.
+- **A queued comment is still `open` in the store.** The Comments tab reads the chat's queued
+  messages and shows such a comment as "Waiting to send", without Edit or Add to chat.
+- **An older client drops the record.** `UnknownContextRecord` needs a `payload`, so a client from
+  before this kind keeps the message and its text and shows the tag as unavailable.
+
 ## States
 
 `open` → `sent` (`markSent`, server-side only, when a turn starts) → `resolved`, or `dismissed`.

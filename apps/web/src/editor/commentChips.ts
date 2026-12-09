@@ -110,6 +110,50 @@ export function addCommentToChat(
 }
 
 /**
+ * The comments of messages that wait in the chat's queue: sent by the creator, not yet with the
+ * assistant, so still "open" in the store. A tag deleted from a queued message does not count.
+ */
+export function commentIdsInQueue(
+  thread: {
+    readonly runs: ReadonlyArray<{ readonly status: string; readonly userMessageId: string }>;
+    readonly messages: ReadonlyArray<{
+      readonly id: string;
+      readonly text: string;
+      readonly context?: { readonly records: ReadonlyArray<ComposerContextRecord> } | undefined;
+    }>;
+  } | null,
+): ReadonlySet<string> {
+  const waiting = new Set<string>();
+  if (thread === null) return waiting;
+  const queued = new Set(
+    thread.runs.filter((run) => run.status === "queued").map((run) => run.userMessageId),
+  );
+  for (const message of thread.messages) {
+    if (!queued.has(message.id)) continue;
+    const tagged = new Set<string>(
+      collectComposerContextReferences(message.text).map((occurrence) => occurrence.contextId),
+    );
+    for (const record of message.context?.records ?? []) {
+      if (isVideoCommentRecord(record) && tagged.has(record.contextId)) {
+        waiting.add(record.commentId);
+      }
+    }
+  }
+  return waiting;
+}
+
+/** Takes a comment's tag out of the chat box; the comment stays, not sent. */
+export function removeCommentFromChat(threadRef: ScopedThreadRef, commentId: string): void {
+  const held = draftRecords(threadRef);
+  const next = held.filter(
+    (record) => !isVideoCommentRecord(record) || record.commentId !== commentId,
+  );
+  if (next.length !== held.length) {
+    useComposerDraftStore.getState().setExtraContexts(threadRef, next);
+  }
+}
+
+/**
  * Brings the draft's comment tags in step with the comments as they are now: a tag whose comment
  * was edited or moved shows the new note and time; one whose comment can no longer be sent is
  * removed. Returns how many were removed because their moment was cut, for the creator to be
@@ -198,6 +242,8 @@ export async function prepareCommentSend(input: {
   readonly comments: ReadonlyArray<CommentView> | null;
   /** Images and files the message already carries. */
   readonly attachmentCount: number;
+  /** False for a provider that takes no pictures: every comment goes as text. */
+  readonly pictures: boolean;
   readonly loadPicture: CommentPictureLoader;
 }): Promise<CommentSend> {
   const views =
@@ -234,13 +280,15 @@ export async function prepareCommentSend(input: {
     current.set(record.contextId, fresh);
   }
 
-  const pictureSlots = Math.max(
-    0,
-    Math.min(
-      VIDEO_COMMENT_PICTURES_PER_MESSAGE,
-      PROVIDER_SEND_TURN_MAX_ATTACHMENTS - input.attachmentCount,
-    ),
-  );
+  const pictureSlots = input.pictures
+    ? Math.max(
+        0,
+        Math.min(
+          VIDEO_COMMENT_PICTURES_PER_MESSAGE,
+          PROVIDER_SEND_TURN_MAX_ATTACHMENTS - input.attachmentCount,
+        ),
+      )
+    : 0;
   const inMessageOrder = [...current.values()].toSorted((a, b) => position(a) - position(b));
   const hasPicture = (record: VideoCommentContextRecord) =>
     views?.get(record.commentId)?.comment.stillPath !== undefined;

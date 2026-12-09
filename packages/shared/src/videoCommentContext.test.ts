@@ -118,7 +118,7 @@ describe("video comment context", () => {
         "time: 0:12.4 (frame 372 at 29.97 fps; was 0:14.0 when it was made)",
         'note: "cut this look-away"',
         "marks: none",
-        "picture: not attached (only the first 10 comments in a message carry one)",
+        "picture: not attached to this message",
       ].join("\n"),
     );
     expect(formatVideoCommentProviderPayload(record())).toContain("picture: none");

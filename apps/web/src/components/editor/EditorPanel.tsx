@@ -48,10 +48,13 @@ import { DraftId, useComposerThreadDraft } from "../../composerDraftStore";
 import {
   addCommentToChat,
   commentIdsInChat,
+  commentIdsInQueue,
   cutTagsToast,
+  removeCommentFromChat,
   syncCommentTags,
 } from "../../editor/commentChips";
 import { useCommentCommand } from "../../editor/commentCommand";
+import { useQuietThreadProjection } from "../../state/entities";
 import {
   commentFrame,
   commentsInTimelineOrder,
@@ -1322,6 +1325,9 @@ export default function EditorPanel(props: {
   // The comments tagged in this chat's box, so a row can say it waits there or offer to add it.
   const chatDraft = useComposerThreadDraft(props.threadRef ?? NO_CHAT);
   const taggedIds = commentIdsInChat(chatDraft.extraContexts);
+  const queuedIds = commentIdsInQueue(
+    useQuietThreadProjection(props.threadRef ?? null)?.projection ?? null,
+  );
   const tagsReady = comments._tag === "ready";
   const syncTags = useStableCallback(
     (views: ReadonlyArray<CommentView>, forChat: string | null) => {
@@ -1794,10 +1800,16 @@ export default function EditorPanel(props: {
               shownId={shownCommentId}
               onShow={showComment}
               taggedIds={taggedIds}
+              queuedIds={queuedIds}
               onAddToChat={
                 props.threadRef === undefined
                   ? undefined
                   : (target) => addCommentToChat(props.threadRef!, projectRef.projectId, target)
+              }
+              onRemoveFromChat={
+                props.threadRef === undefined
+                  ? undefined
+                  : (target) => removeCommentFromChat(props.threadRef!, target.comment.id)
               }
             />
           )}

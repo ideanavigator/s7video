@@ -103,7 +103,7 @@ export function formatVideoCommentProviderPayload(record: VideoCommentContextRec
     record.stillContextId !== undefined
       ? `picture: attached as "${videoCommentPictureName(record.commentId)}" (the frame with the marks drawn on it)`
       : record.stillLeftOut === true
-        ? `picture: not attached (only the first ${VIDEO_COMMENT_PICTURES_PER_MESSAGE} comments in a message carry one)`
+        ? "picture: not attached to this message"
         : "picture: none",
   );
   return lines.join("\n");

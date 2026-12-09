@@ -18,6 +18,7 @@ import { ComposerContextActionsContext } from "../composerContextPresentation";
 import { ContextChip, ContextChipLabel } from "../ContextChip";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
+const HOVER_DELAY_MS = 350;
 /** The card's width: the picture at 240 px, as the ticket's hover card. */
 const CARD_CLASS = "flex w-60 max-w-60 flex-col gap-1.5 p-1 text-start";
 
@@ -92,11 +93,33 @@ export function VideoCommentChip(props: {
   const show = useCommentCommand((state) => state.show);
   const canShow = show !== null;
   const name = `Comment at ${videoCommentClock(record.timecode)}: ${record.note}`;
+  // The chat box draws its tags inside the text editor, where the tooltip's own hover does not
+  // open it; the pointer is followed here instead. Focus still opens it through the tooltip.
+  const [open, setOpen] = useState(false);
+  const followPointer = (element: HTMLElement | null) => {
+    if (element === null) return undefined;
+    let timer: number | undefined;
+    const enter = () => {
+      timer = window.setTimeout(() => setOpen(true), HOVER_DELAY_MS);
+    };
+    const leave = () => {
+      window.clearTimeout(timer);
+      setOpen(false);
+    };
+    element.addEventListener("pointerenter", enter);
+    element.addEventListener("pointerleave", leave);
+    return () => {
+      window.clearTimeout(timer);
+      element.removeEventListener("pointerenter", enter);
+      element.removeEventListener("pointerleave", leave);
+    };
+  };
   return (
-    <Tooltip>
+    <Tooltip open={open} onOpenChange={setOpen}>
       <TooltipTrigger
         render={
           <ContextChip
+            ref={followPointer}
             kind="video"
             data-video-comment={record.commentId}
             data-markdown-copy={sent?.copyMarkdown}

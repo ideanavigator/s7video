@@ -257,7 +257,7 @@ export const VideoCommentContextRecord = Schema.Struct({
   ),
   /** The image record of the comment's picture, when the message carries it. */
   stillContextId: Schema.optionalKey(ComposerContextId),
-  /** The comment has a picture this message left out (only the first few carry one). */
+  /** The comment has a picture this message left out: past the first few, or a text-only provider. */
   stillLeftOut: Schema.optionalKey(Schema.Boolean),
 });
 export type VideoCommentContextRecord = typeof VideoCommentContextRecord.Type;

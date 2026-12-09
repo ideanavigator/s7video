@@ -623,6 +623,7 @@ export function useComposerSend(input: ComposerSendInput) {
         prompt: draftPromptForSend,
         records: sendCtx.extraContexts,
         attachmentCount: draftImages.length + composerFiles.length,
+        provider: sendCtx.selectedProvider,
       });
       // Null: this draft is already being sent. An edited prompt is no longer what was sent.
       if (prepared === null || promptRef.current !== promptAtSend) return;

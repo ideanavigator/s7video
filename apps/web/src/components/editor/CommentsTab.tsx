@@ -18,6 +18,7 @@ import {
   ArchiveIcon,
   CheckIcon,
   ImageOffIcon,
+  MessageSquareOffIcon,
   MessageSquarePlusIcon,
   PencilIcon,
   RotateCcwIcon,
@@ -70,6 +71,8 @@ const STATE_WORDS: Record<CommentState, string> = {
 };
 /** An open comment whose tag is in the chat box: it goes with the next message. */
 const IN_CHAT_WORDS = "In your message";
+/** Sent by the creator in a message the assistant has not started on yet. */
+const IN_QUEUE_WORDS = "Waiting to send";
 const STATE_BADGE: Record<CommentState, "outline" | "info" | "success" | "secondary"> = {
   open: "outline",
   sent: "info",
@@ -216,6 +219,8 @@ interface RowActions {
   readonly onOpenPicture: (view: CommentView, url: string) => void;
   /** Tags the comment in the chat box again; absent when the Editor has no chat. */
   readonly onAddToChat: ((view: CommentView) => void) | undefined;
+  /** Takes the comment's tag out of the chat box. */
+  readonly onRemoveFromChat: ((view: CommentView) => void) | undefined;
 }
 
 function CommentRow(
@@ -229,6 +234,8 @@ function CommentRow(
     readonly editing: boolean;
     /** Its tag waits in the chat box, to go with the next message. */
     readonly tagged: boolean;
+    /** It is in a message that waits for the assistant to finish its current work. */
+    readonly queued: boolean;
     readonly onCurrent: () => void;
   },
 ) {
@@ -241,7 +248,8 @@ function CommentRow(
   const closed = comment.state === "resolved" || comment.state === "dismissed";
   // An open comment whose tag waits in the chat box is on its way; without one it is "Not sent".
   const inChat = comment.state === "open" && time !== null && props.tagged;
-  const stateWords = inChat ? IN_CHAT_WORDS : STATE_WORDS[comment.state];
+  const inQueue = comment.state === "open" && !inChat && props.queued;
+  const stateWords = inChat ? IN_CHAT_WORDS : inQueue ? IN_QUEUE_WORDS : STATE_WORDS[comment.state];
   return (
     <div
       role="listitem"
@@ -284,7 +292,10 @@ function CommentRow(
               {time === null ? null : (
                 <span className="shrink-0 font-medium tabular-nums">{time}</span>
               )}
-              <Badge variant={time === null ? "warning" : STATE_BADGE[comment.state]} size="sm">
+              <Badge
+                variant={time === null ? "warning" : inQueue ? "info" : STATE_BADGE[comment.state]}
+                size="sm"
+              >
                 {time === null ? "Cut" : stateWords}
               </Badge>
             </span>
@@ -307,6 +318,7 @@ function CommentRow(
             {comment.state === "open" &&
             time !== null &&
             !props.tagged &&
+            !inQueue &&
             props.onAddToChat !== undefined ? (
               <IconAction
                 label={`Add the ${name} to chat`}
@@ -316,7 +328,17 @@ function CommentRow(
                 <MessageSquarePlusIcon aria-hidden />
               </IconAction>
             ) : null}
-            {comment.state === "open" ? (
+            {inChat && props.onRemoveFromChat !== undefined ? (
+              <IconAction
+                label={`Take the ${name} out of chat`}
+                tabIndex={tabIndex}
+                onClick={() => props.onRemoveFromChat?.(view)}
+              >
+                <MessageSquareOffIcon aria-hidden />
+              </IconAction>
+            ) : null}
+            {/* A queued message already carries the note as it was, so it is not edited then. */}
+            {comment.state === "open" && !inQueue ? (
               <IconAction
                 label={`Edit ${name}`}
                 tabIndex={tabIndex}
@@ -370,6 +392,9 @@ export function CommentsTab(props: {
   readonly taggedIds?: ReadonlySet<string> | undefined;
   /** Tags a comment in the chat box again after its tag was removed. */
   readonly onAddToChat?: ((view: CommentView) => void) | undefined;
+  readonly onRemoveFromChat?: ((view: CommentView) => void) | undefined;
+  /** The comments in messages that wait in this chat's queue. */
+  readonly queuedIds?: ReadonlySet<string> | undefined;
 }) {
   const { projectRef, state, fps } = props;
   const { environmentId, projectId } = projectRef;
@@ -519,6 +544,7 @@ export function CommentsTab(props: {
                 shown={view.comment.id === props.shownId}
                 editing={view.comment.id === editing}
                 tagged={props.taggedIds?.has(view.comment.id) ?? false}
+                queued={props.queuedIds?.has(view.comment.id) ?? false}
                 onAddToChat={
                   props.onAddToChat === undefined
                     ? undefined
@@ -526,6 +552,14 @@ export function CommentsTab(props: {
                         // The button goes away with the tag's return; its row keeps focus.
                         mainOf(target.comment.id)?.focus({ preventScroll: true });
                         props.onAddToChat?.(target);
+                      }
+                }
+                onRemoveFromChat={
+                  props.onRemoveFromChat === undefined
+                    ? undefined
+                    : (target) => {
+                        mainOf(target.comment.id)?.focus({ preventScroll: true });
+                        props.onRemoveFromChat?.(target);
                       }
                 }
                 onCurrent={() => setCurrent(view.comment.id)}

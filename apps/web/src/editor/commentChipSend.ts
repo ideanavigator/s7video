@@ -33,8 +33,26 @@ const dataUrlOf = (file: File) =>
     reader.readAsDataURL(file);
   });
 
+/**
+ * The providers whose adapters take a message's images. An ACP agent that did not negotiate
+ * image prompts refuses the whole turn, and the page can't see that, so every other provider
+ * gets the comments as text.
+ */
+const PICTURE_PROVIDERS: ReadonlySet<string> = new Set(["claudeAgent", "codex"]);
+
 /** Drafts whose comments are being read for a send, so a second Enter does not send twice. */
 const preparing = new Set<string>();
+
+/** Runs `work` unless this draft's earlier send is still being made ready; then null. */
+async function oncePerDraft<A>(draftKey: string, work: () => Promise<A>): Promise<A | null> {
+  if (preparing.has(draftKey)) return null;
+  preparing.add(draftKey);
+  try {
+    return await work();
+  } finally {
+    preparing.delete(draftKey);
+  }
+}
 
 export function useCommentChipSend(input: {
   readonly environmentId: EnvironmentId;
@@ -62,28 +80,27 @@ export function useCommentChipSend(input: {
     needsPreparing: (records: ReadonlyArray<ComposerContextRecord>) =>
       records.some(isVideoCommentRecord),
     /** Null while an earlier send of this draft is still being made ready. */
-    prepare: async (send: {
+    prepare: (send: {
       readonly prompt: string;
       readonly records: ReadonlyArray<ComposerContextRecord>;
       readonly attachmentCount: number;
-    }): Promise<CommentSend | null> => {
-      if (preparing.has(draftKey)) return null;
-      preparing.add(draftKey);
-      try {
+      readonly provider: string;
+    }): Promise<CommentSend | null> =>
+      oncePerDraft(draftKey, async () => {
         const projectId =
           send.records.find(isVideoCommentRecord)?.projectId ?? input.projectId ?? null;
         const listed =
           projectId === null ? null : await list({ environmentId, input: { projectId } });
         const prepared = await prepareCommentSend({
-          ...send,
+          prompt: send.prompt,
+          records: send.records,
+          attachmentCount: send.attachmentCount,
+          pictures: PICTURE_PROVIDERS.has(send.provider),
           comments: listed?._tag === "Success" ? listed.value.comments : null,
           loadPicture,
         });
         if (prepared.cut > 0) toastManager.add(cutTagsToast(prepared.cut));
         return prepared;
-      } finally {
-        preparing.delete(draftKey);
-      }
-    },
+      }),
   };
 }
