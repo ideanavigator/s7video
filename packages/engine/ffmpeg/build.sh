@@ -6,7 +6,7 @@
 # ffmpeg and ffprobe with VideoToolbox, AudioToolbox, libass (CoreText fonts, no fontconfig), zimg
 # and dav1d, from the pinned sources in versions.lock, for Apple Silicon and the minimum macOS there.
 #
-#   packages/engine/ffmpeg/build.sh [--out DIR] [--force]
+#   packages/engine/ffmpeg/build.sh [--out DIR] [--sources-archive FILE.tar.gz] [--force]
 #   packages/engine/ffmpeg/build.sh --print-dir   # where this recipe's helper is (or would be) cached
 #
 # Needs only Xcode's command line tools and uv: meson, ninja, pkgconf and PGPy come from PyPI,
@@ -18,7 +18,8 @@
 # under one lock; a finished helper is cached there by a hash of this recipe, so a second run only
 # copies it. --out copies the helper to DIR. The last line printed is the cached helper's folder
 # (scripts/build-desktop-artifact.ts and pnpm licenses:check read it). The helper ships its exact
-# sources and this recipe in sources/, for the LGPL.
+# sources and this recipe in sources/, for the LGPL; --sources-archive writes the same folder, with
+# SOURCES.md and LICENSES/, as one .tar.gz to publish beside a release (S7V-011).
 set -euo pipefail
 
 die() {
@@ -48,6 +49,7 @@ if [ -z "${S7V_FFMPEG_CLEAN_ENV:-}" ]; then
 fi
 
 OUT=""
+ARCHIVE=""
 FORCE=0
 PRINT_DIR=0
 while [ $# -gt 0 ]; do
@@ -55,6 +57,11 @@ while [ $# -gt 0 ]; do
     --out)
       [ $# -ge 2 ] || die "--out needs a folder"
       OUT="$2"
+      shift 2
+      ;;
+    --sources-archive)
+      [ $# -ge 2 ] || die "--sources-archive needs a file name"
+      ARCHIVE="$2"
       shift 2
       ;;
     --force)
@@ -490,5 +497,14 @@ if [ -n "$OUT" ]; then
   mkdir -p "$(dirname "$OUT")"
   /usr/bin/ditto "$HELPER" "$OUT"
   rm -f "$OUT/.complete"
+fi
+if [ -n "$ARCHIVE" ]; then
+  # What the helper was built from, as it ships in the app: sources/ (tarballs, SHA256SUMS,
+  # FFmpeg's signature, the recipe), SOURCES.md and LICENSES/. No macOS metadata files.
+  mkdir -p "$(dirname "$ARCHIVE")"
+  COPYFILE_DISABLE=1 /usr/bin/tar -czf "$ARCHIVE.part" --no-xattrs --uid 0 --gid 0 \
+    -s ",^\.,s7video-ffmpeg-sources," -C "$HELPER" ./SOURCES.md ./LICENSES ./sources
+  mv "$ARCHIVE.part" "$ARCHIVE"
+  echo "build.sh: wrote the sources archive $ARCHIVE ($(sha256_of "$ARCHIVE"))"
 fi
 echo "$HELPER"

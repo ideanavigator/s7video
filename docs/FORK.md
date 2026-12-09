@@ -393,6 +393,8 @@ FFmpeg (PO, 2026-11-18).
   release key kept in `keys/` (pinned by sha256). It installs under the fixed prefix
   `/s7video-ffmpeg` through `DESTDIR`, so no folder of the build Mac is built in, and builds one
   at a time per cache, under the same `mkdir` lock protocol as `scripts/lib/cache-lock.ts`.
+  `--sources-archive FILE.tar.gz` writes `sources/`, `SOURCES.md` and `LICENSES/` as one archive;
+  publishing it beside the DMG is S7V-011's.
 - `check.sh` checks a built or packaged helper: links, rpaths, minimum macOS, signatures, no
   build-Mac paths in any file, licence texts, sources and features. The DMG build runs it on the
   staged copy and on each packaged app's `Resources/ffmpeg`.
