@@ -665,6 +665,7 @@ describe("video toolkit", () => {
           "video_canvas",
           "video_caption_style",
           "video_duck_music",
+          "video_edit_items",
           "video_edit_read",
           "video_export",
           "video_export_interchange",
@@ -697,6 +698,7 @@ describe("video toolkit", () => {
         // S7V-061: exports and shape changes are user-triggered only.
         expect(described.video_export).toContain("only if user asks");
         expect(described.video_canvas).toContain("only if user asks");
+        expect(described.video_edit_items).toContain("only if user asks");
         const exportTool = tools.find((tool) => tool.name === "video_export");
         expect(Object.keys(exportTool?.inputSchema.properties ?? {})).toEqual(["captions"]);
         // S7V-040: user-triggered only, like video_export.
@@ -1138,6 +1140,7 @@ describe("video toolkit", () => {
           ["video_version_restore", { version: "v1" }],
           ["video_zoom", { range: "0-30" }],
           ["video_caption_style", { preset: "s7-box" }],
+          ["video_edit_items", { ops: [{ op: "delete", itemIds: ["v1"] }] }],
         ] as const) {
           // A hidden tool is not callable at all: the server answers as for an unknown tool.
           const error = yield* call(threadA, tool, args, ["orchestration"]).pipe(Effect.flip);
@@ -1835,6 +1838,7 @@ it.effect("should hide tools without the video capability", () =>
         "video_canvas",
         "video_caption_style",
         "video_duck_music",
+        "video_edit_items",
         "video_edit_read",
         "video_export",
         "video_export_interchange",

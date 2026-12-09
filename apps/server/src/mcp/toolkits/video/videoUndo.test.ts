@@ -492,6 +492,7 @@ describe("video_undo and video_redo", () => {
           ["video_version_restore", { version: "v1" }],
           ["video_zoom", { range: "0-30" }],
           ["video_caption_style", { preset: "s7-box" }],
+          ["video_edit_items", { ops: [{ op: "delete", itemIds: ["v1"] }] }],
         ];
         for (const [tool, args] of changing) {
           const result = yield* call(tool, args);

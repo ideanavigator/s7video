@@ -58,7 +58,7 @@ export const T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = deviceToolInstr
 
 // s7video (S7V-041): only sessions holding the `video` capability get this, so edits keep their undo history.
 const videoEditInstructions = (loadTools: string) =>
-  `In this video project, change, undo or redo the edit only with video_ tools${loadTools}. Never edit, restore or commit edit.json or project.json with git or a shell; that skips undo.`;
+  `In this video project, change, undo or redo the edit only with video_ tools${loadTools}. Never edit, restore or commit edit.json or project.json with git or a shell; that skips undo. Use video_edit_items for trims, moves, splits, deletes, caption words and volume; read item ids and frames with video_edit_read items first.`;
 
 export const T3_CODE_VIDEO_EDIT_INSTRUCTIONS = videoEditInstructions("");
 

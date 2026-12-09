@@ -66,6 +66,152 @@ const CAPTION_TRACK_LABEL = "Captions";
 /** `metadata.s7.source` of a caption track rebuilt from the transcripts after every cut. */
 const TRANSCRIPT_CAPTION_SOURCE = "transcript";
 
+/** A word in clip frames at the edit's rate, `end` exclusive. */
+interface ClipWord {
+  readonly text: string;
+  readonly start: number;
+  readonly end: number;
+}
+
+/**
+ * A caption text fix (S7V-086), kept in the transcript caption track's `metadata.s7.fixes`: the
+ * words shown for one stretch of a clip's speech instead of the transcript's. It is tied to the
+ * clip's own frames (at the edit's rate), not to a caption item, because items are rebuilt after
+ * every cut; so the fix follows its speech through cuts, moves, undo and a fresh "add captions".
+ */
+export interface CaptionFix {
+  readonly media: string;
+  /** The speech the fix replaces, in clip frames; `to` is exclusive. */
+  readonly from: number;
+  readonly to: number;
+  /** The words shown instead, in clip frames inside `[from, to)`; none hides the speech's words. */
+  readonly words: ReadonlyArray<{
+    readonly text: string;
+    readonly start: number;
+    readonly duration: number;
+  }>;
+}
+
+const isFrame = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0;
+
+function isCaptionFix(value: unknown): value is CaptionFix {
+  if (typeof value !== "object" || value === null) return false;
+  const fix = value as Record<string, unknown>;
+  return (
+    typeof fix["media"] === "string" &&
+    isFrame(fix["from"]) &&
+    isFrame(fix["to"]) &&
+    fix["to"] > fix["from"] &&
+    Array.isArray(fix["words"]) &&
+    fix["words"].every(
+      (word: Record<string, unknown> | null) =>
+        typeof word === "object" &&
+        word !== null &&
+        typeof word["text"] === "string" &&
+        isFrame(word["start"]) &&
+        isFrame(word["duration"]) &&
+        word["duration"] > 0,
+    )
+  );
+}
+
+/** The edit's caption text fixes, oldest first; anything malformed in the metadata is left out. */
+export function captionFixesOf(document: EditDocument): CaptionFix[] {
+  const s7 = transcriptCaptionTrackOf(document)?.metadata?.["s7"] as
+    | { readonly fixes?: unknown }
+    | undefined;
+  return Array.isArray(s7?.fixes) ? s7.fixes.filter(isCaptionFix) : [];
+}
+
+/**
+ * `words` with one fix applied. A word is replaced when at least half of it, or at least half of
+ * the fixed stretch, lies in the other: so a word the caption showed only partly (clipped by a
+ * cut when it was fixed) is still replaced after the cut is undone, and a neighbour that only
+ * touches the stretch is not.
+ */
+function fixedWords(words: ReadonlyArray<ClipWord>, fix: CaptionFix): ClipWord[] {
+  const kept = words.filter((word) => {
+    const overlap = Math.min(word.end, fix.to) - Math.max(word.start, fix.from);
+    return overlap <= 0 || overlap * 2 < Math.min(word.end - word.start, fix.to - fix.from);
+  });
+  return [
+    ...kept,
+    ...fix.words.map((word) => ({
+      text: word.text.trim(),
+      start: word.start,
+      end: word.start + word.duration,
+    })),
+  ];
+}
+
+/** `fixes` plus `fix`: an older fix of the same clip lying wholly inside the new one is replaced. */
+export function withCaptionFix(fixes: ReadonlyArray<CaptionFix>, fix: CaptionFix): CaptionFix[] {
+  return [
+    ...fixes.filter((old) => old.media !== fix.media || old.from < fix.from || old.to > fix.to),
+    fix,
+  ];
+}
+
+type CaptionWord = NonNullable<CaptionItemDraft["words"]>[number];
+
+/**
+ * A caption's words after its text changes to `text`, timing kept (S7V-086). The stretch between
+ * the first and last differing word is replaced: one for one when the count is the same, else the
+ * new words share its time evenly; words only added share a neighbour's time. Null when the same.
+ */
+export function retextCaptionWords(
+  words: ReadonlyArray<CaptionWord>,
+  text: string,
+): {
+  readonly words: CaptionWord[];
+  /** The changed stretch in the words' own frames (`to` exclusive), and the words now in it. */
+  readonly changed: { readonly from: number; readonly to: number; readonly words: CaptionWord[] };
+} | null {
+  const next = text.split(/\s+/u).filter((token) => token !== "");
+  const same = (index: number, token: number) => words[index]!.text.trim() === next[token];
+  let head = 0;
+  while (head < words.length && head < next.length && same(head, head)) head++;
+  let tail = 0;
+  while (
+    tail < words.length - head &&
+    tail < next.length - head &&
+    same(words.length - 1 - tail, next.length - 1 - tail)
+  ) {
+    tail++;
+  }
+  if (head + tail === words.length && words.length === next.length) return null;
+  let [oldFrom, oldTo, newFrom, newTo] = [head, words.length - tail, head, next.length - tail];
+  if (oldFrom === oldTo) {
+    // Words only added: they share the time of a word beside them.
+    if (oldFrom > 0) [oldFrom, newFrom] = [oldFrom - 1, newFrom - 1];
+    else if (oldTo < words.length) [oldTo, newTo] = [oldTo + 1, newTo + 1];
+    else return null;
+  }
+  const old = words.slice(oldFrom, oldTo);
+  const tokens = next.slice(newFrom, newTo);
+  const from = Math.min(...old.map((word) => word.start));
+  const to = Math.max(...old.map((word) => word.start + word.duration));
+  let changed: CaptionWord[];
+  if (tokens.length === old.length) {
+    changed = old.map((word, index) => ({ ...word, text: tokens[index]! }));
+  } else {
+    const slots = Math.min(tokens.length, to - from);
+    const at = (slot: number) => from + Math.floor(((to - from) * slot) / slots);
+    changed = Array.from({ length: slots }, (_, slot) => ({
+      text: tokens
+        .filter((_token, index) => Math.floor((index * slots) / tokens.length) === slot)
+        .join(" "),
+      start: at(slot),
+      duration: at(slot + 1) - at(slot),
+    }));
+  }
+  return {
+    words: [...words.slice(0, oldFrom), ...changed, ...words.slice(oldTo)],
+    changed: { from, to, words: changed },
+  };
+}
+
 /**
  * The video track's items as runs, joining items that continue their source exactly (a split), in
  * timeline order. Sound placement (S7V-036) maps clip frames through these, as captions do.
@@ -101,8 +247,25 @@ export function mapCaptionWords(
 function captionGroups(
   document: EditDocument,
   transcripts: ReadonlyMap<string, CaptionTranscript>,
+  fixes: ReadonlyArray<CaptionFix> = [],
 ): CaptionGroup[] {
   const groups: CaptionGroup[] = [];
+  // Each clip's words in clip frames at the edit's rate, text fixes applied: once per clip.
+  const sources = new Map<string, ReadonlyArray<ClipWord>>();
+  const sourceOf = (media: string, transcript: CaptionTranscript) => {
+    let source = sources.get(media);
+    if (source === undefined) {
+      source = transcript.words.map((word) => ({
+        // Python's `str.strip()`; the export joins and splits words on whitespace either way.
+        text: word.text.trim(),
+        start: toRate(word.startFrame, transcript.fps, document.fps),
+        end: toRate(word.endFrame, transcript.fps, document.fps),
+      }));
+      for (const fix of fixes) if (fix.media === media) source = fixedWords(source, fix);
+      sources.set(media, source);
+    }
+    return source;
+  };
   for (const run of captionRuns(document)) {
     const transcript = transcripts.get(run.media);
     if (transcript === undefined) continue;
@@ -110,12 +273,12 @@ function captionGroups(
     const high = run.sourceIn + run.frames;
     const shift = run.start - low;
     const words: TimelineWord[] = [];
-    for (const word of transcript.words) {
-      // Python's `str.strip()`; the export joins and splits words on whitespace either way.
-      const text = word.text.trim();
-      const start = Math.max(toRate(word.startFrame, transcript.fps, document.fps), low);
-      const end = Math.min(toRate(word.endFrame, transcript.fps, document.fps), high);
-      if (text !== "" && end > start) words.push({ text, start: start + shift, end: end + shift });
+    for (const word of sourceOf(run.media, transcript)) {
+      const start = Math.max(word.start, low);
+      const end = Math.min(word.end, high);
+      if (word.text !== "" && end > start) {
+        words.push({ text: word.text, start: start + shift, end: end + shift });
+      }
     }
     words.sort((left, right) => left.start - right.start);
     if (words.length > 0) groups.push({ media: run.media, words });
@@ -128,7 +291,7 @@ export function captionItemsFor(
   document: EditDocument,
   transcripts: ReadonlyMap<string, CaptionTranscript>,
 ): CaptionItemDraft[] {
-  return captionGroups(document, transcripts).map(({ media, words }) => {
+  return captionGroups(document, transcripts, captionFixesOf(document)).map(({ media, words }) => {
     const start = words[0]!.start;
     const end = Math.max(...words.map((word) => word.end));
     return {

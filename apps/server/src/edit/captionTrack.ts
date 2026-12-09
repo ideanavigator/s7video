@@ -8,6 +8,7 @@
  */
 import type { CaptionTranscript } from "@t3tools/shared/captionWords";
 import {
+  captionFixesOf,
   captionItemsFor,
   carryCaptions,
   captionMediaOf,
@@ -100,6 +101,8 @@ export const unconfirmed = (loaded: CaptionTranscripts, document: EditDocument) 
 const videoItemsOf = (document: EditDocument) =>
   JSON.stringify(document.tracks.find((track) => track.kind === "video")?.items ?? []);
 
+const fixesOf = (document: EditDocument) => JSON.stringify(captionFixesOf(document));
+
 /**
  * The rebuilt track's captions: the readable clips' from their transcripts, and the `unreadable`
  * clips' carried through the change from `before` (`carryCaptions`). Pure.
@@ -120,7 +123,8 @@ export const mergeCaptionTrack = (
 };
 
 /**
- * The `setCaptions` rebuilding `after`'s transcript track when the change touched the video track.
+ * The `setCaptions` rebuilding `after`'s transcript track when the change touched the video track
+ * or the track's text fixes (S7V-086; `captionItemsFor` applies them to the transcripts' words).
  * A clip whose transcript can't be read keeps its items, carried through the cut. A clip showing
  * captions in its picture stays out unless the track captioned it before (S7V-099).
  */
@@ -130,7 +134,9 @@ export const rebuildCaptionOps = Effect.fn("captionTrack.rebuildCaptionOps")(fun
   after: EditDocument,
 ) {
   const track = transcriptCaptionTrackOf(after);
-  if (track === undefined || videoItemsOf(before) === videoItemsOf(after)) return [];
+  // S7V-086: a caption text fix rebuilds too, so every place that shows the fixed speech changes.
+  const same = videoItemsOf(before) === videoItemsOf(after) && fixesOf(before) === fixesOf(after);
+  if (track === undefined || same) return [];
   const { transcripts, missing, burnedIn } = yield* loadCaptionTranscripts(root, after);
   const confirmed = captionedMedia(before);
   const allowed = new Map(

@@ -26,6 +26,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import { RE_DUCK_REMINDER } from "../../../edit/audioPlacement.ts";
+import { changedItems, itemEditOps, listItems } from "../../../edit/itemEdits.ts";
 import * as AudioTrackService from "../../../edit/AudioTrackService.ts";
 import { CANVAS_FOR_RATIO } from "../../../edit/canvasForClip.ts";
 import { parseCaptionCustom } from "../../../edit/captionCustom.ts";
@@ -54,6 +55,8 @@ const DEFAULT_FRAME_WIDTH = 640;
 const MAX_FRAME_WIDTH = 1920;
 const CANCEL_WAIT = "5 seconds";
 const MAX_JOB_WAIT_SECONDS = 30;
+/** How many changed items `video_edit_items` lists back; a cut renumbers every caption after it. */
+const CHANGED_ITEMS_MAX = 40;
 
 export const NO_ROOM_TO_COPY =
   "There is not enough free space to copy this file into the project. Ask the user to add it in Assets and choose to use the file where it is.";
@@ -439,11 +442,19 @@ const handlers = {
       };
     }),
   ),
-  video_edit_read: McpToolAccess.readsAsCaller(() =>
+  video_edit_read: McpToolAccess.readsAsCaller(({ items }) =>
     Effect.gen(function* () {
       const { snapshot } = yield* callerProject();
       const { document } = snapshot;
+      const listed = items === undefined ? { items: undefined } : listItems(document, items);
+      if ("error" in listed) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: listed.error,
+        });
+      }
       return {
+        ...(listed.items === undefined ? {} : listed),
         revision: snapshot.revision,
         fps: document.fps,
         canvas: document.canvas,
@@ -464,6 +475,42 @@ const handlers = {
         markers: document.markers.length,
         canUndo: snapshot.canUndo,
         canRedo: snapshot.canRedo,
+      };
+    }),
+  ),
+  // Writes the edit (one checkpoint), so plan-mode and read-only callers are refused.
+  video_edit_items: McpToolAccess.actsAsCaller(({ ops }) =>
+    Effect.gen(function* () {
+      yield* refusePlanMode("edit the timeline");
+      const project = yield* callerProject();
+      const before = project.snapshot;
+      const planned = itemEditOps(before.document, ops);
+      if (planned._tag === "refused") {
+        const which = planned.index === null ? "" : `Op ${planned.index + 1}: `;
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: `Nothing changed. ${which}${planned.reason}`,
+        });
+      }
+      const edits = yield* EditDocumentService.EditDocumentService;
+      const after = yield* edits
+        .apply(project.projectId, planned.ops, {
+          origin: "agent",
+          baseRevision: before.revision,
+          reply: project.reply,
+          summary: planned.summary,
+        })
+        .pipe(Effect.mapError(editRefusal));
+      const changed = changedItems(before.document, after.document);
+      return {
+        revision: after.revision,
+        durationFrames: editDurationFrames(after.document),
+        items: changed.slice(0, CHANGED_ITEMS_MAX),
+        message:
+          after.revision === before.revision
+            ? "Nothing changed: the edit already is that way."
+            : `${planned.summary}. ${changed.length > CHANGED_ITEMS_MAX ? `items shows the first ${CHANGED_ITEMS_MAX} of ${changed.length} changed items. ` : ""}Captions get new ids after a cut, so read them again before editing one. Say undo to put it back.`,
+        ...cleanupOf(after),
       };
     }),
   ),
@@ -946,6 +993,7 @@ export const layerStandard = McpToolAccess.toLayer(VideoStandardToolkit, {
   video_import: handlers.video_import,
   video_probe: handlers.video_probe,
   video_edit_read: handlers.video_edit_read,
+  video_edit_items: handlers.video_edit_items,
   video_job_status: handlers.video_job_status,
   video_job_cancel: handlers.video_job_cancel,
   video_export: handlers.video_export,
