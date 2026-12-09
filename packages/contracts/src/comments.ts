@@ -16,6 +16,10 @@ export const COMMENT_PEN_POINTS_MAX = 500;
 export const COMMENT_SHAPES_MAX = 50;
 /** Keeps `comments.json` small enough to rewrite on every change. */
 export const COMMENTS_PER_PROJECT_MAX = 1000;
+/** A comment's picture is a 960 px PNG, 200 to 600 KB; nothing near this size is one. */
+export const COMMENT_STILL_MAX_BYTES = 4 * 1024 * 1024;
+/** `COMMENT_STILL_MAX_BYTES` as base64 text. */
+const COMMENT_STILL_BASE64_MAX = Math.ceil(COMMENT_STILL_MAX_BYTES / 3) * 4;
 
 const Frame = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 /** A place on the frame, as a share of its width or height. */
@@ -164,6 +168,11 @@ export const CommentCreateInput = Schema.Struct({
   baseRevision: Schema.Int,
   note: CommentNote,
   annotation: Schema.optionalKey(CommentAnnotation),
+  /**
+   * The frame with the drawing on it, as a base64 PNG (S7V-083). It is kept as the comment's
+   * picture; one that is not a PNG, or is too big, is left out and the comment is still saved.
+   */
+  stillPng: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(COMMENT_STILL_BASE64_MAX))),
 });
 export type CommentCreateInput = typeof CommentCreateInput.Type;
 
@@ -178,6 +187,10 @@ export type CommentUpdateInput = typeof CommentUpdateInput.Type;
 
 export const CommentInput = Schema.Struct({ projectId: ProjectId, commentId: CommentId });
 export type CommentInput = typeof CommentInput.Type;
+
+/** `comments.still`: a comment's saved picture, as a base64 PNG a browser can show on any connection. */
+export const CommentStill = Schema.Struct({ pngBase64: Schema.String });
+export type CommentStill = typeof CommentStill.Type;
 
 export const CommentResolveInput = Schema.Struct({
   projectId: ProjectId,
@@ -202,6 +215,7 @@ export class CommentsError extends Schema.TaggedError<CommentsError>()("Comments
     "edit-changed",
     "no-clip",
     "too-many",
+    "no-picture",
   ]),
   explanation: Schema.String,
 }) {

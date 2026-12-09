@@ -649,6 +649,28 @@ edits:
 - `apps/server/src/ws.test.ts`, `auth/RpcAuthorization.test.ts` and
   `workspace/WorkspaceFileSystem.test.ts`: the service mock and tests for the scopes and the refusal.
 
+### The comment tool in the Editor (S7V-083)
+
+The Comment button, comment mode, the ruler's pins and the Comments tab are new code in
+`apps/web/src/components/editor/` and `apps/web/src/editor/`. A comment's picture arrives with
+`comments.create` (`stillPng`) and is read back with the new `comments.still`. Upstream files with
+small, additive edits:
+
+- `packages/contracts/src/rpc.ts`: the `comments.still` method.
+- `apps/server/src/ws.ts`, `auth/RpcAuthorization.ts` and `observability/RpcInstrumentation.ts`:
+  its handler, read scope and trace label. `auth/RpcAuthorization.test.ts` lists it with the
+  methods a reader may call.
+- `apps/web/src/components/CommandPalette.tsx`: "Add comment at playhead", offered while the
+  Editor on screen can take a comment (`editor/commentCommand.ts`).
+- `apps/web/src/components/chat/RightPanelSurfaceContent.tsx`: the Editor panel gets its chat's
+  `threadRef`, so comment mode can widen the panel for a wide picture and give the room back.
+- `apps/web/src/components/chat/useChatShortcuts.browser.test.tsx`: the S7V-101 test now presses
+  C as well as S.
+- `apps/web/src/components/CommandPalette.browser.test.tsx`: one test for the palette entry.
+- `packages/contracts/src/ipc.ts`, `apps/web/src/confirmDialog.ts` and
+  `apps/web/src/components/ConfirmDialogHost.tsx`: `ConfirmDialogOptions.confirmLabel`, so the
+  themed dialog's button can say "Delete" instead of "Confirm". Without it the button is as before.
+
 ## Media data assets (S7V-035)
 
 The timeline's waveform peaks and filmstrip tiles are files the media service writes per clip. They

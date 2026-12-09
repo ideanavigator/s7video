@@ -19,6 +19,7 @@ The user guides below come from T3 Code and still use its name in places.
 - [Use T3 Code as your default browser](./user/default-browser.md)
 - [Devices](./user/devices.md)
 - [What the assistant can edit](./user/agent-edits.md)
+- [Leave comments on your video](./user/comments.md)
 - [Usage and limits](./user/usage.md)
 - [Product usage data](./user/telemetry.md)
 - [Remote access](./user/remote-access.md)

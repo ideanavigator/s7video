@@ -112,6 +112,8 @@ from; the per-ticket entries and how this file is compiled are in
   included. Comments will send the agent this picture of what you saw. (S7V-082)
 - The agent can trim, move, split and delete clips, fix caption words, and change a clip's
   volume. A caption you had fixed stays fixed when you cut the video later. (S7V-086)
+- Pause, press C, mark the frame and type what you want. Comments show as pins on the timeline
+  and in a Comments tab. (S7V-083)
 
 ### Changed
 

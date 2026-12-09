@@ -1083,6 +1083,8 @@ export type ConfirmDialogVariant = "default" | "destructive";
 
 export interface ConfirmDialogOptions {
   readonly variant?: ConfirmDialogVariant;
+  /** s7video (S7V-083): the confirming button's own word, such as "Delete", in the themed dialog. */
+  readonly confirmLabel?: string;
 }
 
 export interface LocalApi {

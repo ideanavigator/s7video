@@ -9,6 +9,7 @@
 import type { ScopedProjectRef, TranscribeModel } from "@t3tools/contracts";
 import { AudioLinesIcon, DownloadIcon, XIcon } from "lucide-react";
 import { useState } from "react";
+import { createPortal } from "react-dom";
 
 import {
   anySpeechModelReady,
@@ -21,8 +22,17 @@ import { type FoundModel, ModelDownloadDialog } from "./ModelDownloadDialog";
 import { REUSE_STAGE, useModelDownload } from "./useModelDownload";
 
 export const SPEECH_MODEL_PROMPT = "The assistant needs the speech model to read your clip";
+/** The notice folded into one icon button (S7V-083): the same sentence, and what the button does. */
+export const SPEECH_MODEL_FOLDED = `${SPEECH_MODEL_PROMPT}. Download it (once)…`;
 
-export function SpeechModelPrompt(props: { readonly projectRef: ScopedProjectRef }) {
+export function SpeechModelPrompt(props: {
+  readonly projectRef: ScopedProjectRef;
+  /**
+   * Where the notice folds to when its line would hide the Editor's tabs (S7V-083): one icon
+   * button there, which opens the same download dialog; "Not now" is in the dialog.
+   */
+  readonly foldInto?: HTMLElement | null | undefined;
+}) {
   const { environmentId, projectId } = props.projectRef;
   const status = useSpeechModelStatus(environmentId);
   const requested = useSpeechModelRequests((state) => state.requested[environmentId] === true);
@@ -48,6 +58,40 @@ export function SpeechModelPrompt(props: { readonly projectRef: ScopedProjectRef
   const running = model.job !== null && model.state === null;
   const checking = model.job?.stage === REUSE_STAGE;
   const progress = Math.round((model.job?.progress ?? 0) * 100);
+  const ask = () => {
+    model.reset();
+    setOpen(true);
+  };
+  const dialog = open ? (
+    <ModelDownloadDialog
+      open
+      status={status}
+      state={model.state ?? { phase: "asking" }}
+      onDownload={(choice) => void take(choice)}
+      onUse={(found) => void take(found.model, found.reuse)}
+      hideFound={model.reuseRefused}
+      onCancelDownload={model.cancel}
+      onDismiss={() => {
+        setOpen(false);
+        void model.notNow();
+      }}
+    />
+  ) : null;
+
+  // A download someone else started keeps its line: its progress is the thing to read.
+  if (props.foldInto != null && !running) {
+    return (
+      <>
+        {createPortal(
+          <IconAction label={SPEECH_MODEL_FOLDED} onClick={ask}>
+            <AudioLinesIcon aria-hidden className="text-info" />
+          </IconAction>,
+          props.foldInto,
+        )}
+        {dialog}
+      </>
+    );
+  }
 
   return (
     // One line (S7V-101, the layout part of audit finding 8), so it never squeezes the player.
@@ -75,13 +119,7 @@ export function SpeechModelPrompt(props: { readonly projectRef: ScopedProjectRef
       </span>
       {running ? null : (
         <>
-          <IconAction
-            label="Download the speech model (once)"
-            onClick={() => {
-              model.reset();
-              setOpen(true);
-            }}
-          >
+          <IconAction label="Download the speech model (once)" onClick={ask}>
             <DownloadIcon aria-hidden />
           </IconAction>
           <IconAction label="Not now" onClick={() => void model.notNow()}>
@@ -89,21 +127,7 @@ export function SpeechModelPrompt(props: { readonly projectRef: ScopedProjectRef
           </IconAction>
         </>
       )}
-      {open ? (
-        <ModelDownloadDialog
-          open
-          status={status}
-          state={model.state ?? { phase: "asking" }}
-          onDownload={(choice) => void take(choice)}
-          onUse={(found) => void take(found.model, found.reuse)}
-          hideFound={model.reuseRefused}
-          onCancelDownload={model.cancel}
-          onDismiss={() => {
-            setOpen(false);
-            void model.notNow();
-          }}
-        />
-      ) : null}
+      {dialog}
     </div>
   );
 }

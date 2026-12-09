@@ -204,6 +204,7 @@ export function RightPanelSurfaceContent(props: {
             key={surface.projectId}
             environmentId={props.environmentId}
             projectId={surface.projectId as ProjectId}
+            threadRef={threadRef}
           />
         </Suspense>
       );

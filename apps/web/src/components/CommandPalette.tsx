@@ -66,6 +66,7 @@ import {
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
+  MessageSquarePlusIcon,
   PaletteIcon,
   RotateCcwIcon,
   SettingsIcon,
@@ -75,6 +76,7 @@ import {
   SquarePenIcon,
   TextSearchIcon,
 } from "lucide-react";
+import { useCommentCommand } from "../editor/commentCommand";
 import { openThreadFind } from "./chat/threadFindStore";
 import {
   useDeferredValue,
@@ -1198,6 +1200,8 @@ function OpenCommandPaletteDialog(props: {
     if (firstOption) startNewProject(firstOption.environmentId, null);
   };
 
+  // S7V-083: offered by the Editor on screen while its edit can take a comment.
+  const startComment = useCommentCommand((state) => state.start);
   const actionItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
 
   if (projects.length > 0) {
@@ -1406,6 +1410,19 @@ function OpenCommandPaletteDialog(props: {
           },
         });
         if (refreshed._tag === "Failure") throw squashAtomCommandFailure(refreshed);
+      },
+    });
+  }
+
+  if (startComment !== null) {
+    actionItems.push({
+      kind: "action",
+      value: "action:add-comment-at-playhead",
+      searchTerms: ["comment", "note", "review", "mark", "annotate", "playhead"],
+      title: "Add comment at playhead",
+      icon: <MessageSquarePlusIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        startComment();
       },
     });
   }

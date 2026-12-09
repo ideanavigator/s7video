@@ -442,7 +442,11 @@ it("lets readers load and follow an edit but only operators change or undo it", 
 });
 
 it("lets readers list and follow comments but only operators change them", () => {
-  for (const method of [WS_METHODS.commentsList, WS_METHODS.commentsSubscribe]) {
+  for (const method of [
+    WS_METHODS.commentsList,
+    WS_METHODS.commentsSubscribe,
+    WS_METHODS.commentsStill,
+  ]) {
     expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
     expect(clientRpcRequiredScopes(method, undefined)).toEqual([]);
   }

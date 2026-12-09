@@ -11,7 +11,12 @@ import { useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { PlayerFramePlan } from "../../../editor/editPlayback";
 import { getLocalStorageItem, setLocalStorageItem } from "../../../hooks/useLocalStorage";
 import { observeResize } from "../../../lib/observeResize";
-import { Timeline, type TimelineEditing, TimelineSkeleton } from "./Timeline";
+import {
+  Timeline,
+  type TimelineComments,
+  type TimelineEditing,
+  TimelineSkeleton,
+} from "./Timeline";
 import {
   TIMELINE_RULER_HEIGHT_PX,
   TIMELINE_TRACK_GAP_PX,
@@ -87,6 +92,9 @@ export function TimelinePane(props: {
   readonly editing?: TimelineEditing | undefined;
   /** What the panel keeps above the timeline, when more than the default (S7V-076). */
   readonly minAbovePx?: number | undefined;
+  readonly pins?: TimelineComments | undefined;
+  /** A comment is being written (S7V-083): the timeline shows, and waits. */
+  readonly frozen?: boolean | undefined;
 }) {
   const [height, setHeight] = useState(storedHeight);
   const [drag, setDrag] = useState<{
@@ -142,6 +150,7 @@ export function TimelinePane(props: {
         aria-valuenow={shown}
         aria-valuemin={Math.min(MIN_TIMELINE_HEIGHT_PX, shown)}
         tabIndex={0}
+        inert={props.frozen}
         data-dragging={drag !== null}
         className="group relative -my-1 h-2 shrink-0 cursor-row-resize touch-none outline-none select-none"
         onPointerDown={onPointerDown}
@@ -159,7 +168,9 @@ export function TimelinePane(props: {
         ref={observePanel}
         aria-label="Timeline"
         data-testid="editor-timeline"
-        className="min-h-0 shrink-0 overflow-hidden rounded-md border"
+        inert={props.frozen}
+        className="min-h-0 shrink-0 overflow-hidden rounded-md border data-[frozen=true]:opacity-60"
+        data-frozen={props.frozen === true}
         style={{ height: shown }}
       >
         {props.document === null ? (
@@ -176,6 +187,7 @@ export function TimelinePane(props: {
             projectRef={props.projectRef}
             mediaById={props.mediaById}
             editing={props.editing}
+            pins={props.pins}
           />
         )}
       </section>

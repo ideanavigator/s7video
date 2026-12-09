@@ -6,6 +6,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   COMMENTS_PER_PROJECT_MAX,
+  commentStillPath,
   type CommentsSnapshot,
   type EditOp,
   MessageId,
@@ -535,6 +536,74 @@ describe("CommentService", () => {
 
         yield* comments.remove(projectId, first.comment.id);
         assert.deepEqual(NodeFS.readdirSync(stills), [`${second.comment.id}.png`]);
+      }),
+    ),
+  );
+
+  // S7V-083: the picture arrives with the comment and is the only file its `stillPath` can name.
+  it.effect("keeps a comment's picture as its own file and reads it back", () =>
+    withProject((project) =>
+      Effect.gen(function* () {
+        const { comments, edits, projectId, root } = project;
+        const { revision: baseRevision } = yield* edits.read(projectId);
+        const before = editState(root);
+        const png = Buffer.concat([
+          Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+          Buffer.from("picture"),
+        ]);
+        const made = yield* comments.create(projectId, {
+          timelineFrame: 120,
+          baseRevision,
+          note: "cut this",
+          stillPng: png.toString("base64"),
+        });
+        const { id } = made.comment;
+        assert.strictEqual(made.comment.stillPath, commentStillPath(id));
+        assert.deepEqual(NodeFS.readFileSync(NodePath.join(root, commentStillPath(id))), png);
+        assert.strictEqual(
+          (yield* comments.still(projectId, id)).pngBase64,
+          png.toString("base64"),
+        );
+        assert.deepEqual(editState(root), before);
+        assert.isTrue(isIgnored(root, commentStillPath(id)));
+
+        // Not a PNG, or not base64: the comment is saved, with no picture.
+        for (const stillPng of [Buffer.from("<svg/>").toString("base64"), "not base64!"]) {
+          const plain = yield* comments.create(projectId, {
+            timelineFrame: 30,
+            baseRevision,
+            note: "too loud",
+            stillPng,
+          });
+          assert.isUndefined(plain.comment.stillPath);
+          const missing = yield* comments.still(projectId, plain.comment.id).pipe(Effect.flip);
+          assert.strictEqual(missing.reason, "no-picture");
+        }
+        assert.deepEqual(NodeFS.readdirSync(NodePath.join(root, ".s7comments", "stills")), [
+          `${id}.png`,
+        ]);
+
+        // A refused comment leaves no picture behind.
+        const refused = yield* comments
+          .create(projectId, {
+            timelineFrame: 120,
+            baseRevision: baseRevision - 1,
+            note: "late",
+            stillPng: png.toString("base64"),
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(refused.reason, "edit-changed");
+        assert.strictEqual(
+          NodeFS.readdirSync(NodePath.join(root, ".s7comments", "stills")).length,
+          1,
+        );
+
+        // A link swapped in for the picture is never followed.
+        const file = NodePath.join(root, commentStillPath(id));
+        NodeFS.rmSync(file);
+        NodeFS.symlinkSync(NodePath.join(root, "edit.json"), file);
+        const linked = yield* comments.still(projectId, id).pipe(Effect.flip);
+        assert.strictEqual(linked.reason, "no-picture");
       }),
     ),
   );

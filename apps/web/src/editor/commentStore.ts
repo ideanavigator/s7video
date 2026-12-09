@@ -11,7 +11,12 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "@t3tools/client-runtime/state/runtime";
-import { type CommentsSnapshot, type ScopedProjectRef, WS_METHODS } from "@t3tools/contracts";
+import {
+  type CommentsSnapshot,
+  type CommentView,
+  type ScopedProjectRef,
+  WS_METHODS,
+} from "@t3tools/contracts";
 import { Cause } from "effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 
@@ -47,6 +52,16 @@ export const commentEnvironment = {
     label: "environment-data:comments:dismiss",
     tag: WS_METHODS.commentsDismiss,
   }),
+  /** A comment's saved picture (S7V-083). */
+  still: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:comments:still",
+    tag: WS_METHODS.commentsStill,
+  }),
+  /** The frame under the playhead as the export draws it (S7V-082), to mark and keep. */
+  frameStill: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:edit:frame-still",
+    tag: WS_METHODS.editFrameStill,
+  }),
 };
 
 export type ProjectCommentsState =
@@ -63,19 +78,51 @@ export function commentsStateOf(
 ): ProjectCommentsState {
   if (AsyncResult.isSuccess(result)) return { _tag: "ready", snapshot: result.value };
   if (!AsyncResult.isFailure(result)) return LOADING;
-  const error = Cause.squash(result.cause);
-  const message =
-    typeof error === "object" &&
-    error !== null &&
-    "_tag" in error &&
-    error._tag === "CommentsError" &&
-    "message" in error &&
-    typeof error.message === "string"
-      ? error.message
-      : UNAVAILABLE_FALLBACK;
-  return { _tag: "unavailable", message };
+  return {
+    _tag: "unavailable",
+    message: commentsErrorOf(Cause.squash(result.cause))?.message ?? UNAVAILABLE_FALLBACK,
+  };
 }
 
+/** A failed comment request's own plain reason, or null for a failure that is not about comments. */
+export function commentsErrorOf(
+  error: unknown,
+): { readonly reason: string | null; readonly message: string } | null {
+  if (
+    typeof error !== "object" ||
+    error === null ||
+    !("_tag" in error) ||
+    error._tag !== "CommentsError" ||
+    !("message" in error) ||
+    typeof error.message !== "string"
+  ) {
+    return null;
+  }
+  const reason = "reason" in error && typeof error.reason === "string" ? error.reason : null;
+  return { reason, message: error.message };
+}
+
+/** Where a comment plays now, or null when the edit no longer shows its moment. */
+export const commentFrame = (view: CommentView): number | null =>
+  "cut" in view.place ? null : view.place.timelineFrame;
+
+/** The Comments tab's order: along the timeline, then the comments whose moment was cut. */
+export function commentsInTimelineOrder(
+  comments: ReadonlyArray<CommentView>,
+): ReadonlyArray<CommentView> {
+  const placed = (view: CommentView) => commentFrame(view) ?? Number.POSITIVE_INFINITY;
+  return comments.toSorted(
+    (a, b) => placed(a) - placed(b) || a.comment.createdAt - b.comment.createdAt,
+  );
+}
+
+/** The tab's count: comments waiting for an answer (open or sent) whose moment still plays. */
+export const waitingCommentCount = (comments: ReadonlyArray<CommentView>): number =>
+  comments.filter(
+    (view) =>
+      (view.comment.state === "open" || view.comment.state === "sent") &&
+      commentFrame(view) !== null,
+  ).length;
 const projectCommentsAtom = Atom.family((key: string) => {
   const ref = parseScopedProjectKey(key);
   return Atom.make((get): ProjectCommentsState => {
