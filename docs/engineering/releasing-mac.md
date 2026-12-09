@@ -90,8 +90,11 @@ It must list your past submissions (or "No submission history"), not an error.
 From the repo root, on the Mac with the keychain set-up:
 
 ```bash
-pnpm dist:desktop:dmg:arm64 -- --signed
+pnpm dist:desktop:dmg:arm64 --signed
 ```
+
+Write `--signed` straight after the script name: with pnpm 12, `pnpm dist:desktop:dmg:arm64 -- --signed`
+passes the `--` through and the build refuses it. The DMG lands in `release/`.
 
 The build:
 
@@ -120,9 +123,12 @@ Options, all by name only:
 | `APPLE_KEYCHAIN_PROFILE` | Another notarytool profile name than `s7video-notary`          |
 | `CSC_NAME=-`             | Dry run: ad-hoc signing, hardened runtime, no Apple, no upload |
 
-The dry run (`CSC_NAME=- pnpm dist:desktop:dmg:arm64 -- --signed`) signs the whole app exactly as a
+The dry run (`CSC_NAME=- pnpm dist:desktop:dmg:arm64 --signed`) signs the whole app exactly as a
 real build would, with `-` instead of the certificate and no timestamp, and verifies it with
-`--adhoc`. Use it to check new bundled code before a real build.
+`--adhoc`. Use it to check new bundled code before a real build. One difference: ad-hoc code has
+no Team ID, so library validation would stop FFmpeg loading its own libraries ("different Team
+IDs"); the dry run gives bundled programs `disable-library-validation`. A real build doesn't need
+it, because the programs and their libraries share your Team ID.
 
 ## Check the result
 

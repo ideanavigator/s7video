@@ -699,7 +699,8 @@ is [releasing-mac.md](engineering/releasing-mac.md). These upstream files differ
 - `scripts/sign-macos.ts`: wraps electron-builder's options. In `Contents/Resources/{python,ffmpeg,engine}`
   only Mach-O files are signed (found by header), programs with their folder's entitlements
   (`scripts/lib/mac-signing.ts`) and libraries with none; everything else keeps upstream's options.
-  `S7VIDEO_MAC_SIGN_ADHOC=1` signs with `-` and no timestamp (the dry run).
+  `S7VIDEO_MAC_SIGN_ADHOC=1` signs with `-` and no timestamp (the dry run), and gives bundled
+  programs disable-library-validation, because ad-hoc code has no Team ID for library validation.
 - `scripts/build-desktop-artifact.ts`: a signed Mac build first checks the keychain identity and the
   notary profile (`resolveMacSigningPlan`) and passes the identity's hash as `mac.identity`;
   `CSC_LINK` and Apple ID passwords are refused. After electron-builder (which notarises and staples

@@ -94,7 +94,7 @@ describe("sign-macos per-file entitlements (S7V-011)", () => {
   });
 
   it("the ad-hoc dry run signs with - and no timestamp, everywhere", () => {
-    const { signOptions, cleanup } = wrap(
+    const { signOptions, read, cleanup } = wrap(
       { ...UPSTREAM, identity: "Developer ID Application: X" },
       true,
     );
@@ -104,6 +104,17 @@ describe("sign-macos per-file entitlements (S7V-011)", () => {
       for (const file of [APP, ...Object.keys(KINDS)]) {
         expect(signOptions.optionsForFile!(file, { platform: "darwin" }).timestamp).toBe("none");
       }
+      // Ad-hoc code has no Team ID, so FFmpeg could not load its own dylibs without this.
+      const options = (file: string) => signOptions.optionsForFile!(file, { platform: "darwin" });
+      expect(read(options(`${APP}/Contents/Resources/ffmpeg/bin/ffmpeg`).entitlements)).toEqual([
+        DISABLE_LIBRARY_VALIDATION,
+      ]);
+      expect(read(options(`${APP}/Contents/Resources/python/bin/python3.12`).entitlements)).toEqual(
+        [DISABLE_LIBRARY_VALIDATION],
+      );
+      expect(
+        read(options(`${APP}/Contents/Resources/ffmpeg/lib/libavcodec.61.dylib`).entitlements),
+      ).toEqual([]);
     } finally {
       cleanup();
     }

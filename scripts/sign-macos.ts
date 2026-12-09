@@ -7,6 +7,7 @@ import { sign as signApplication, type SignOptions } from "@electron/osx-sign";
 
 import {
   BUNDLED_CODE_FOLDERS,
+  DISABLE_LIBRARY_VALIDATION,
   bundledCodeFolder,
   entitlementsPlist,
   readMachOKind,
@@ -15,6 +16,14 @@ import {
 
 /** Set by `build-desktop-artifact.ts` for the ad-hoc dry run (`CSC_NAME=-`, S7V-011 Check 3). */
 export const ADHOC_SIGNING_ENV = "S7VIDEO_MAC_SIGN_ADHOC";
+
+/**
+ * Ad-hoc code has no Team ID, so library validation refuses a program's own ad-hoc dylibs
+ * ("different Team IDs"). Under the real Developer ID they share the Team ID and need nothing.
+ */
+export function adhocProgramEntitlements(keys: ReadonlyArray<string>): ReadonlyArray<string> {
+  return keys.includes(DISABLE_LIBRARY_VALIDATION) ? keys : [...keys, DISABLE_LIBRARY_VALIDATION];
+}
 
 /**
  * s7video's bundled code (S7V-011): inside `BUNDLED_CODE_FOLDERS`, only Mach-O files are signed,
@@ -35,7 +44,8 @@ export function withBundledCodeSigning(
       input.entitlementsDir,
       keys.length === 0 ? "none.plist" : `${keys.join("+")}.plist`,
     );
-  for (const keys of [[], ...Object.values(BUNDLED_CODE_FOLDERS)]) {
+  const folderKeys = Object.values(BUNDLED_CODE_FOLDERS);
+  for (const keys of [[], ...folderKeys, ...folderKeys.map(adhocProgramEntitlements)]) {
     NodeFS.writeFileSync(entitlementsFor(keys), entitlementsPlist(keys));
   }
   const upstreamIgnore = options.ignore;
@@ -59,7 +69,12 @@ export function withBundledCodeSigning(
       if (folder === undefined) {
         return { ...upstreamOptionsForFile?.(file, context), ...adhoc };
       }
-      const keys = readKind(file) === "executable" ? BUNDLED_CODE_FOLDERS[folder]! : [];
+      const program = readKind(file) === "executable";
+      const keys = !program
+        ? []
+        : input.adhoc
+          ? adhocProgramEntitlements(BUNDLED_CODE_FOLDERS[folder]!)
+          : BUNDLED_CODE_FOLDERS[folder]!;
       return {
         entitlements: entitlementsFor(keys),
         hardenedRuntime: true,

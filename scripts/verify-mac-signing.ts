@@ -24,6 +24,7 @@ import {
   readMachOKind,
   type MachOKind,
 } from "./lib/mac-signing.ts";
+import { adhocProgramEntitlements } from "./sign-macos.ts";
 
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
 
@@ -86,8 +87,13 @@ export function checkSignedFile(input: {
     problems.push(`${path}: entitlements ${shown(input.entitlements)}, expected MAC_ENTITLEMENTS`);
   }
   if (input.role.kind === "bundled") {
+    const folderKeys = BUNDLED_CODE_FOLDERS[input.role.folder] ?? [];
     const expected =
-      input.role.machO === "executable" ? (BUNDLED_CODE_FOLDERS[input.role.folder] ?? []) : [];
+      input.role.machO !== "executable"
+        ? []
+        : input.adhoc
+          ? adhocProgramEntitlements(folderKeys)
+          : folderKeys;
     // FFmpeg may need disable-library-validation for its own dylibs (AC-2); nothing else may differ.
     const allowed =
       input.role.folder === "ffmpeg" && input.role.machO === "executable"
