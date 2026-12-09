@@ -49,7 +49,7 @@ interface Project {
 
 /** A project whose edit (v1) plays the clip's first 300 frames. */
 const withProject = <A, E>(
-  body: (project: Project) => Effect.Effect<A, E, FileSystem.FileSystem>,
+  body: (project: Project) => Effect.Effect<A, E, Layer.Services<typeof CommentService.layer>>,
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
