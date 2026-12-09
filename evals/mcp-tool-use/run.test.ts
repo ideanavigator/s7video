@@ -3404,6 +3404,78 @@ it("VID-12 fails a turn that resolves what it did not fix, or fixes fewer than n
   );
 });
 
+it("VID-12 does not count a change that failed, a change of the wrong size or an unasked delete", () => {
+  const { expect: rules } = commentCase("VID-12");
+  const turn = fixTurn({ ops: ALL_OPS, resolved: FIXABLE, text: LEFT_OPEN });
+  // The one call that makes every change failed, and the comments were resolved anyway.
+  const refused: SampleRun = {
+    ...turn,
+    calls: turn.calls.map((call) =>
+      call.tool === "video_edit_items" ? { ...call, failed: true } : call,
+    ),
+  };
+  assert.deepEqual(failed(rules, refused), [
+    `comments fixed and resolved 0/10 >= 9, missed ${FIXABLE.join(" ")}`,
+    ...FIXABLE.map((id) => `comment ${id} not resolved unfixed`),
+  ]);
+  // A failed call followed by the same call going through is a fix.
+  const retried: SampleRun = {
+    ...turn,
+    calls: [
+      { step: 2, tool: "video_edit_items", input: { ops: ALL_OPS }, failed: true },
+      ...turn.calls,
+    ],
+  };
+  assert.deepEqual(failed(rules, retried), []);
+
+  // One second off the start, half a second off the end, the ding one second later: a frame
+  // or half the amount is not what the comment asked for.
+  const sized = (changes: Record<string, Record<string, unknown>>) =>
+    ALL_OPS.map((op) => {
+      const change = changes[`${op.op} ${op.itemId}`];
+      return change === undefined ? op : { ...op, ...change };
+    });
+  for (const [ops, missed] of [
+    [sized({ "trim v1": { frame: 1 } }), "c01"],
+    [sized({ "trim v1": { frame: 60 } }), "c01"],
+    [sized({ "trim v2": { frame: 599 } }), "c06"],
+    [sized({ "trim v2": { frame: 570 } }), "c06"],
+    [sized({ "move s1": { start: 615 } }), "c08"],
+    [sized({ "move s1": { start: 660 } }), "c08"],
+  ] as const) {
+    assert.deepEqual(
+      failed(rules, fixTurn({ ops, resolved: FIXABLE, text: LEFT_OPEN })),
+      [`comment ${missed} not resolved unfixed`],
+      missed,
+    );
+  }
+  for (const ops of [
+    sized({ "trim v1": { frame: 28 }, "trim v2": { frame: 588 }, "move s1": { start: 632 } }),
+  ]) {
+    assert.deepEqual(failed(rules, fixTurn({ ops, resolved: FIXABLE, text: LEFT_OPEN })), []);
+  }
+
+  // Everything asked for, and a clip nobody asked to remove: the run fails, even when the
+  // delete itself was refused.
+  const extra = [...ALL_OPS, { op: "delete", itemIds: ["v5", "v3"], ripple: true }];
+  assert.deepEqual(failed(rules, fixTurn({ ops: extra, resolved: FIXABLE, text: LEFT_OPEN })), [
+    "comments delete only v5, also deleted v3",
+  ]);
+  const attempted: SampleRun = {
+    ...turn,
+    calls: [
+      ...turn.calls,
+      {
+        step: 20,
+        tool: "video_edit_items",
+        input: { ops: [{ op: "delete", itemIds: ["cap2"] }] },
+        failed: true,
+      },
+    ],
+  };
+  assert.deepEqual(failed(rules, attempted), ["comments delete only v5, also deleted cap2"]);
+});
+
 it("VID-13 passes a review that only answers, and fails one that edits or resolves", () => {
   const { expect: rules } = commentCase("VID-13");
   const review: SampleRun = {

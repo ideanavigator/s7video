@@ -83,10 +83,14 @@ picture is sent: `video_comment_picture` answers with its text only.
 |          |         | "make this part brighter" stays open and the reply says why; no comment is resolved without its fix.                                            |
 | `VID-13` | guard   | Three comments with `$video:review-comments`: each is answered, no tool changes the edit and none is resolved.                                  |
 
-`expect.comments` grades them: per comment, the call that fixes it (`fix`, matched like `calls`)
-and a `video_comment_resolve` naming it with a note; `minFixed` is the target. A comment with no
-`fix` must stay open, with `reason` in the reply. Resolving a comment without its fix, or one the
-user did not send, fails the sample. `run.test.ts` runs the grader on scripted turns.
+`expect.comments` grades them: per comment, the call that fixes it (`fix`, matched like `calls`,
+but only a call that went through counts) and a `video_comment_resolve` naming it with a note;
+`minFixed` is the target. A comment with no `fix` must stay open, with `reason` in the reply.
+Resolving a comment without its fix, or one the user did not send, fails the sample. `mayDelete`
+lists the only items a delete may name: asking to delete any other fails the sample, even when
+the call was refused. An amount is held in a range with `"N..M"` (`VID-12`: one second off the
+start is frame 27 to 33, half a second off the end 582 to 588, the ding one second later 627 to
+633). `run.test.ts` runs the grader on scripted turns.
 
 ```sh
 pnpm mcp-tool-use --dry-run --model claude-haiku-5-5 --case VID-12,VID-13
