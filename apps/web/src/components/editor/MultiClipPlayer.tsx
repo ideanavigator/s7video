@@ -8,7 +8,11 @@ import { ChevronLeftIcon, ChevronRightIcon, PauseIcon, PlayIcon } from "lucide-r
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { formatPlaybackClock, type TimelinePlan } from "../../editor/editPlayback";
-import { publishPlayerFrame, subscribePlayerSeek } from "../../editor/editStore";
+import {
+  publishPlayerFrame,
+  subscribePlayerPause,
+  subscribePlayerSeek,
+} from "../../editor/editStore";
 import {
   createPlayerClock,
   PLAYER_POOL_SIZE,
@@ -46,6 +50,8 @@ export interface MultiClipPlayerProps {
   readonly onJoin?: PlayerClockEvents["onJoin"];
   /** Drawn over the video inside the canvas: the edit's captions (S7V-075). */
   readonly overlay?: ReactNode;
+  /** A comment is being written on this frame (S7V-083): the player stays where it is. */
+  readonly frozen?: boolean | undefined;
 }
 
 /** The clock text and slider move at most this often while playing; the playhead moves per frame. */
@@ -135,8 +141,16 @@ export function MultiClipPlayer(props: MultiClipPlayerProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for seeks from outside React (the timeline, a transcript word)
   useEffect(() => subscribePlayerSeek(projectKey, seekOnRequest), [projectKey, seekOnRequest]);
 
+  const pauseOnRequest = useStableCallback(() => {
+    clock?.pause();
+    const frame = clock?.frame() ?? position;
+    return Math.max(0, Math.min(frame, plan.durationFrames - 1));
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for pauses from outside React (the Comment button and the C key)
+  useEffect(() => subscribePlayerPause(projectKey, pauseOnRequest), [projectKey, pauseOnRequest]);
+
   const togglePlay = () => {
-    if (clock === null) return;
+    if (clock === null || props.frozen) return;
     if (clock.playing()) clock.pause();
     else clock.play();
   };
@@ -148,7 +162,7 @@ export function MultiClipPlayer(props: MultiClipPlayerProps) {
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.target instanceof HTMLInputElement) return;
+    if (event.target instanceof HTMLInputElement || props.frozen) return;
     if (event.key === " ") {
       event.preventDefault();
       togglePlay();
@@ -220,7 +234,7 @@ export function MultiClipPlayer(props: MultiClipPlayerProps) {
           ) : null}
         </CanvasFrame>
       </div>
-      <div className="flex items-center gap-1 px-1">
+      <div className="flex items-center gap-1 px-1" inert={props.frozen}>
         <Button
           size="icon-xs"
           variant="ghost"

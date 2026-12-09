@@ -184,6 +184,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.commentsResolve]: "comments",
   [WS_METHODS.commentsReopen]: "comments",
   [WS_METHODS.commentsDismiss]: "comments",
+  [WS_METHODS.commentsStill]: "comments",
   [WS_METHODS.mediaImportPlan]: "media",
   [WS_METHODS.mediaImport]: "media",
   [WS_METHODS.mediaList]: "media",

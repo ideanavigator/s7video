@@ -1,0 +1,514 @@
+// SPDX-FileCopyrightText: 2026 s7video contributors
+// SPDX-License-Identifier: MIT
+/**
+ * The Editor panel's Comments tab (S7V-083): the project's review comments along the timeline,
+ * with the ones whose moment was cut last. A row jumps to its moment and shows its marks; its
+ * actions follow the comment's state. Comments are not part of the edit, so nothing here makes a
+ * version.
+ */
+import { scopedProjectKey } from "@t3tools/client-runtime/environment";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  COMMENT_NOTE_MAX,
+  type CommentState,
+  type CommentView,
+  type EditRational,
+  type ScopedProjectRef,
+} from "@t3tools/contracts";
+import {
+  ArchiveIcon,
+  CheckIcon,
+  ImageOffIcon,
+  MessageSquareIcon,
+  PencilIcon,
+  RotateCcwIcon,
+  Trash2Icon,
+  TriangleAlertIcon,
+  XIcon,
+} from "lucide-react";
+import { useState, type KeyboardEvent } from "react";
+
+import { requestConfirmDialog } from "../../confirmDialog";
+import { pngDataUrl } from "../../editor/commentMarks";
+import {
+  commentEnvironment,
+  commentFrame,
+  commentsErrorOf,
+  commentsInTimelineOrder,
+  type ProjectCommentsState,
+} from "../../editor/commentStore";
+import { formatPlaybackClock } from "../../editor/editPlayback";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { Alert, AlertDescription } from "../ui/alert";
+import { Badge } from "../ui/badge";
+import {
+  Dialog,
+  DialogDescription,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
+import { Spinner } from "../ui/spinner";
+import { toastManager } from "../ui/toast";
+import { IconAction } from "./IconAction";
+
+export const COMMENTS_EMPTY_TEXT = "Pause the video and press C to leave a comment.";
+/** One plain sentence for the list that started again after a damaged file was put aside. */
+export const COMMENTS_DAMAGED_TEXT =
+  "Your earlier comments could not be read, so this list starts again; the old file is kept in the project folder.";
+
+const STATE_WORDS: Record<CommentState, string> = {
+  open: "Not sent",
+  sent: "Sent",
+  resolved: "Fixed",
+  dismissed: "Dismissed",
+};
+const STATE_BADGE: Record<CommentState, "outline" | "info" | "success" | "secondary"> = {
+  open: "outline",
+  sent: "info",
+  resolved: "success",
+  dismissed: "secondary",
+};
+
+/** "0:12", or null for a comment whose moment the edit no longer shows. */
+const timeOf = (view: CommentView, fps: EditRational) => {
+  const frame = commentFrame(view);
+  return frame === null ? null : formatPlaybackClock(frame, fps);
+};
+
+/** How a comment is named to a screen reader and in its actions: "comment at 0:12". */
+const nameOf = (view: CommentView, fps: EditRational) => {
+  const time = timeOf(view, fps);
+  return time === null ? "cut comment" : `comment at ${time}`;
+};
+
+/** "Comment at 0:12: cut this look-away", for a pin and a row alike (AC-5). */
+export const commentLabel = (view: CommentView, fps: EditRational) =>
+  `${nameOf(view, fps).replace(/^c/, "C")}: ${view.comment.note}`;
+
+/** The line under a row's note: who fixed it and in which version, or that its moment is gone. */
+function statusLineOf(view: CommentView): string | null {
+  const { comment, place } = view;
+  if ("cut" in place) {
+    return place.cutInVersion === undefined
+      ? "This moment was cut"
+      : `This moment was cut in v${place.cutInVersion}`;
+  }
+  if (comment.state !== "resolved" || comment.resolution === undefined) return null;
+  const { version, note } = comment.resolution;
+  const fixed = version === undefined ? "Fixed" : `Fixed in v${version}`;
+  return note === "" ? fixed : `${fixed} · ${note}`;
+}
+
+/** Pictures already fetched, newest last; a few dozen 960 px PNGs at most. */
+const STILL_CACHE_MAX = 40;
+const stillCache = new Map<string, Promise<string | null>>();
+
+function cachedStill(key: string, load: () => Promise<string | null>): Promise<string | null> {
+  const known = stillCache.get(key);
+  if (known !== undefined) return known;
+  const pending = load();
+  stillCache.set(key, pending);
+  if (stillCache.size > STILL_CACHE_MAX) stillCache.delete(stillCache.keys().next().value!);
+  // A failed fetch is asked for again the next time the row shows.
+  void pending.then((url) => (url === null ? stillCache.delete(key) : undefined));
+  return pending;
+}
+
+/** The comment's picture, fetched when its row first scrolls into view. */
+function CommentThumb(props: {
+  readonly projectRef: ScopedProjectRef;
+  readonly view: CommentView;
+  readonly name: string;
+  readonly tabIndex: number;
+  readonly onOpen: (url: string) => void;
+}) {
+  const { projectRef, view } = props;
+  const fetchStill = useAtomCommand(commentEnvironment.still, { reportFailure: false });
+  const [url, setUrl] = useState<string | null | undefined>(undefined);
+  const hasPicture = view.comment.stillPath !== undefined;
+  const watch = (element: HTMLElement | null) => {
+    if (element === null || !hasPicture) return undefined;
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      observer.disconnect();
+      void cachedStill(`${scopedProjectKey(projectRef)}:${view.comment.id}`, async () => {
+        const result = await fetchStill({
+          environmentId: projectRef.environmentId,
+          input: { projectId: projectRef.projectId, commentId: view.comment.id },
+        });
+        return result._tag === "Success" ? pngDataUrl(result.value.pngBase64) : null;
+      }).then(setUrl);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  };
+  const box =
+    "flex size-13 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-muted text-muted-foreground";
+  if (!hasPicture || url === null) {
+    return (
+      <span className={box} data-testid="comment-no-picture">
+        <ImageOffIcon aria-hidden className="size-4" />
+        <span className="sr-only">Saved without a picture</span>
+      </span>
+    );
+  }
+  if (url === undefined) {
+    return (
+      <span ref={watch} className={box}>
+        <Spinner aria-label="Loading the picture" />
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      tabIndex={props.tabIndex}
+      aria-label={`Show the picture of the ${props.name} full size`}
+      className={`${box} cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset`}
+      onClick={() => props.onOpen(url)}
+    >
+      <img src={url} alt="" className="size-full object-contain" />
+    </button>
+  );
+}
+
+function NoteEditor(props: {
+  readonly name: string;
+  readonly initial: string;
+  readonly onSave: (note: string) => void;
+  readonly onCancel: () => void;
+}) {
+  const [note, setNote] = useState(props.initial);
+  const trimmed = note.trim();
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Escape") {
+      // The Editor's own Esc is for comment mode; this one only leaves the note.
+      event.stopPropagation();
+      props.onCancel();
+    } else if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      if (trimmed !== "") props.onSave(trimmed);
+    }
+  };
+  return (
+    <div className="flex min-w-0 flex-1 items-start gap-1">
+      <textarea
+        value={note}
+        maxLength={COMMENT_NOTE_MAX}
+        rows={2}
+        autoFocus
+        aria-label={`Note of the ${props.name}`}
+        className="block max-h-24 min-h-13 min-w-0 flex-1 resize-none rounded-md border border-input bg-background px-2 py-1 text-sm text-foreground outline-none [field-sizing:content] focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-inset dark:bg-input/32"
+        onFocus={(event) => event.currentTarget.select()}
+        onChange={(event) => setNote(event.target.value)}
+        onKeyDown={onKeyDown}
+      />
+      <IconAction label="Cancel" shortcut="Esc" onClick={props.onCancel}>
+        <XIcon aria-hidden />
+      </IconAction>
+      <IconAction
+        label="Save note"
+        shortcut="Enter"
+        disabled={trimmed === ""}
+        onClick={() => props.onSave(trimmed)}
+      >
+        <CheckIcon aria-hidden />
+      </IconAction>
+    </div>
+  );
+}
+
+interface RowActions {
+  readonly onShow: (view: CommentView) => void;
+  readonly onEdit: (view: CommentView) => void;
+  readonly onSaveNote: (view: CommentView, note: string) => void;
+  readonly onCancelEdit: () => void;
+  readonly onReopen: (view: CommentView) => void;
+  readonly onDismiss: (view: CommentView) => void;
+  readonly onDelete: (view: CommentView) => void;
+  readonly onOpenPicture: (view: CommentView, url: string) => void;
+}
+
+function CommentRow(
+  props: RowActions & {
+    readonly projectRef: ScopedProjectRef;
+    readonly view: CommentView;
+    readonly fps: EditRational;
+    /** The row whose controls take Tab; the others are reached with the arrow keys. */
+    readonly current: boolean;
+    readonly shown: boolean;
+    readonly editing: boolean;
+    readonly onCurrent: () => void;
+  },
+) {
+  const { view, fps } = props;
+  const { comment } = view;
+  const time = timeOf(view, fps);
+  const name = nameOf(view, fps);
+  const statusLine = statusLineOf(view);
+  const tabIndex = props.current ? 0 : -1;
+  const closed = comment.state === "resolved" || comment.state === "dismissed";
+  return (
+    <div
+      role="listitem"
+      data-comment={comment.id}
+      data-shown={props.shown}
+      className="flex min-h-15 items-start gap-2 rounded-md px-2 py-1 hover:bg-accent data-[shown=true]:bg-muted/60"
+      onFocus={props.onCurrent}
+    >
+      <CommentThumb
+        projectRef={props.projectRef}
+        view={view}
+        name={name}
+        tabIndex={tabIndex}
+        onOpen={(url) => props.onOpenPicture(view, url)}
+      />
+      {props.editing ? (
+        <NoteEditor
+          name={name}
+          initial={comment.note}
+          onSave={(note) => props.onSaveNote(view, note)}
+          onCancel={props.onCancelEdit}
+        />
+      ) : (
+        <>
+          <button
+            type="button"
+            data-comment-main
+            tabIndex={tabIndex}
+            aria-label={
+              time === null
+                ? `${commentLabel(view, fps)}. ${statusLine ?? ""}`
+                : `Go to ${name}: ${comment.note}. ${STATE_WORDS[comment.state]}${statusLine === null ? "" : `. ${statusLine}`}`
+            }
+            aria-current={props.shown ? "true" : undefined}
+            className="flex min-w-0 flex-1 cursor-pointer flex-col items-start gap-0.5 rounded-sm text-start outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            onClick={() => props.onShow(view)}
+          >
+            <span className="flex max-w-full items-center gap-1.5 text-sm">
+              {time === null ? null : (
+                <span className="shrink-0 font-medium tabular-nums">{time}</span>
+              )}
+              <Badge variant={time === null ? "warning" : STATE_BADGE[comment.state]} size="sm">
+                {time === null ? "Cut" : STATE_WORDS[comment.state]}
+              </Badge>
+            </span>
+            <span className="line-clamp-2 max-w-full text-sm wrap-anywhere">{comment.note}</span>
+            {statusLine === null ? null : (
+              <span className="line-clamp-1 max-w-full text-xs text-muted-foreground">
+                {statusLine}
+              </span>
+            )}
+          </button>
+          <div className="flex shrink-0 items-center gap-0.5">
+            {comment.state === "open" ? (
+              <IconAction
+                label={`Edit ${name}`}
+                tabIndex={tabIndex}
+                onClick={() => props.onEdit(view)}
+              >
+                <PencilIcon aria-hidden />
+              </IconAction>
+            ) : null}
+            {closed ? (
+              <IconAction
+                label={`Reopen ${name}`}
+                tabIndex={tabIndex}
+                onClick={() => props.onReopen(view)}
+              >
+                <RotateCcwIcon aria-hidden />
+              </IconAction>
+            ) : null}
+            {comment.state === "dismissed" ? null : (
+              <IconAction
+                label={`Dismiss ${name}`}
+                tabIndex={tabIndex}
+                onClick={() => props.onDismiss(view)}
+              >
+                <ArchiveIcon aria-hidden />
+              </IconAction>
+            )}
+            <IconAction
+              label={`Delete ${name}`}
+              tabIndex={tabIndex}
+              onClick={() => props.onDelete(view)}
+            >
+              <Trash2Icon aria-hidden />
+            </IconAction>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function CommentsTab(props: {
+  readonly projectRef: ScopedProjectRef;
+  readonly state: ProjectCommentsState;
+  /** The edit's rate, for each comment's time. */
+  readonly fps: EditRational;
+  /** The comment whose marks the player shows. */
+  readonly shownId: string | null;
+  /** Jumps to the comment's moment and shows its marks; a cut comment only shows as chosen. */
+  readonly onShow: (view: CommentView) => void;
+}) {
+  const { projectRef, state, fps } = props;
+  const { environmentId, projectId } = projectRef;
+  const update = useAtomCommand(commentEnvironment.update, { reportFailure: false });
+  const remove = useAtomCommand(commentEnvironment.remove, { reportFailure: false });
+  const reopen = useAtomCommand(commentEnvironment.reopen, { reportFailure: false });
+  const dismiss = useAtomCommand(commentEnvironment.dismiss, { reportFailure: false });
+  const [editing, setEditing] = useState<string | null>(null);
+  const [current, setCurrent] = useState<string | null>(null);
+  const [picture, setPicture] = useState<{
+    readonly view: CommentView;
+    readonly url: string;
+  } | null>(null);
+
+  if (state._tag === "loading") {
+    return (
+      <div className="flex h-full items-center justify-center" role="status">
+        <Spinner aria-label="Loading comments" />
+      </div>
+    );
+  }
+  if (state._tag === "unavailable") {
+    return (
+      <Empty>
+        <EmptyHeader>
+          <EmptyTitle>Comments aren't available</EmptyTitle>
+          <EmptyDescription>{state.message}</EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    );
+  }
+
+  const comments = commentsInTimelineOrder(state.snapshot.comments);
+  const currentId = comments.some((view) => view.comment.id === current)
+    ? current
+    : (comments[0]?.comment.id ?? null);
+
+  const failed = (title: string, error: unknown) =>
+    toastManager.add({
+      type: "error",
+      title,
+      description: commentsErrorOf(error)?.message ?? "Try again.",
+    });
+  const input = (view: CommentView) => ({
+    environmentId,
+    input: { projectId, commentId: view.comment.id },
+  });
+  const saveNote = async (view: CommentView, note: string) => {
+    const result = await update({
+      environmentId,
+      input: { projectId, commentId: view.comment.id, note },
+    });
+    if (result._tag === "Failure") {
+      failed("Couldn't save the note", squashAtomCommandFailure(result));
+      return;
+    }
+    setEditing(null);
+  };
+  const run = async (command: typeof reopen, view: CommentView, title: string) => {
+    const result = await command(input(view));
+    if (result._tag === "Failure") failed(title, squashAtomCommandFailure(result));
+  };
+  const deleteComment = async (view: CommentView) => {
+    const confirmed =
+      (await requestConfirmDialog(
+        `Delete this comment? "${view.comment.note.slice(0, 80)}" Your edit is not changed.`,
+        { variant: "destructive" },
+      )) ?? false;
+    if (!confirmed) return;
+    const result = await remove(input(view));
+    if (result._tag === "Failure") {
+      failed("Couldn't delete the comment", squashAtomCommandFailure(result));
+    }
+  };
+  /** Up and Down move between rows; Tab then walks the current row's own controls. */
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    if (event.target instanceof HTMLTextAreaElement) return;
+    const rows = [...event.currentTarget.querySelectorAll<HTMLElement>("[data-comment-main]")];
+    const at = rows.findIndex((row) =>
+      row.closest("[data-comment]")?.contains(event.target as Node),
+    );
+    const next = rows[at + (event.key === "ArrowDown" ? 1 : -1)];
+    if (next === undefined) return;
+    event.preventDefault();
+    next.focus();
+  };
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      {/* The warning scrolls with the rows, so it never takes the list's only row for good. */}
+      <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
+        {state.snapshot.warning === undefined ? null : (
+          <Alert variant="warning" role="status">
+            <TriangleAlertIcon aria-hidden />
+            <AlertDescription>{COMMENTS_DAMAGED_TEXT}</AlertDescription>
+          </Alert>
+        )}
+        {comments.length === 0 ? (
+          <Empty>
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <MessageSquareIcon />
+              </EmptyMedia>
+              <EmptyTitle>No comments yet</EmptyTitle>
+              <EmptyDescription>{COMMENTS_EMPTY_TEXT}</EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        ) : (
+          <div
+            role="list"
+            aria-label="Comments"
+            className="flex shrink-0 flex-col gap-0.5"
+            onKeyDown={onKeyDown}
+          >
+            {comments.map((view) => (
+              <CommentRow
+                key={view.comment.id}
+                projectRef={projectRef}
+                view={view}
+                fps={fps}
+                current={view.comment.id === currentId}
+                shown={view.comment.id === props.shownId}
+                editing={view.comment.id === editing}
+                onCurrent={() => setCurrent(view.comment.id)}
+                onShow={props.onShow}
+                onEdit={(target) => setEditing(target.comment.id)}
+                onSaveNote={(target, note) => void saveNote(target, note)}
+                onCancelEdit={() => setEditing(null)}
+                onReopen={(target) => void run(reopen, target, "Couldn't reopen the comment")}
+                onDismiss={(target) => void run(dismiss, target, "Couldn't dismiss the comment")}
+                onDelete={(target) => void deleteComment(target)}
+                onOpenPicture={(target, url) => setPicture({ view: target, url })}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+      <Dialog open={picture !== null} onOpenChange={(open) => !open && setPicture(null)}>
+        {picture === null ? null : (
+          <DialogPopup>
+            <DialogHeader>
+              <DialogTitle>{nameOf(picture.view, fps).replace(/^c/, "C")}</DialogTitle>
+              <DialogDescription>{picture.view.comment.note}</DialogDescription>
+            </DialogHeader>
+            <DialogPanel>
+              <img
+                src={picture.url}
+                alt={`The frame of the ${nameOf(picture.view, fps)}, with its marks`}
+                className="mx-auto max-h-[60vh] max-w-full rounded-sm"
+              />
+            </DialogPanel>
+          </DialogPopup>
+        )}
+      </Dialog>
+    </div>
+  );
+}

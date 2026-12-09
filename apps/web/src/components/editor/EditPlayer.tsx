@@ -9,7 +9,11 @@ import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { formatPlaybackClock, type PlaybackPlan } from "../../editor/editPlayback";
 import { createPlaybackLoop, type PlaybackLoop } from "../../editor/editPlaybackLoop";
-import { publishPlayerFrame, subscribePlayerSeek } from "../../editor/editStore";
+import {
+  publishPlayerFrame,
+  subscribePlayerPause,
+  subscribePlayerSeek,
+} from "../../editor/editStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -28,6 +32,8 @@ export interface EditPlayerProps {
   readonly onError: () => void;
   /** Drawn over the video inside the canvas: the edit's captions (S7V-075). */
   readonly overlay?: ReactNode;
+  /** A comment is being written on this frame (S7V-083): the player stays where it is. */
+  readonly frozen?: boolean | undefined;
 }
 
 /**
@@ -123,8 +129,16 @@ export function EditPlayer(props: EditPlayerProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for seeks from outside React (a click on a transcript word)
   useEffect(() => subscribePlayerSeek(projectKey, seekOnRequest), [projectKey, seekOnRequest]);
 
+  const pauseOnRequest = useStableCallback(() => {
+    video?.pause();
+    const frame = loop?.timelineFrame() ?? clock;
+    return Math.max(0, Math.min(frame, plan.durationFrames - 1));
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for pauses from outside React (the Comment button and the C key)
+  useEffect(() => subscribePlayerPause(projectKey, pauseOnRequest), [projectKey, pauseOnRequest]);
+
   const togglePlay = () => {
-    if (video === null || loop === null) return;
+    if (video === null || loop === null || props.frozen) return;
     if (video.paused) void loop.play().catch(() => setPlaying(false));
     else video.pause();
   };
@@ -136,7 +150,7 @@ export function EditPlayer(props: EditPlayerProps) {
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.target instanceof HTMLInputElement) return;
+    if (event.target instanceof HTMLInputElement || props.frozen) return;
     if (event.key === " ") {
       event.preventDefault();
       togglePlay();
@@ -198,7 +212,7 @@ export function EditPlayer(props: EditPlayerProps) {
           {props.overlay}
         </CanvasFrame>
       </div>
-      <div className="flex items-center gap-1 px-1">
+      <div className="flex items-center gap-1 px-1" inert={props.frozen}>
         <Button
           size="icon-xs"
           variant="ghost"

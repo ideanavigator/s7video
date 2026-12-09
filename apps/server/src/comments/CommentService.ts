@@ -10,11 +10,13 @@
 import {
   COMMENTS_FILE_VERSION,
   COMMENTS_PER_PROJECT_MAX,
+  COMMENT_STILL_MAX_BYTES,
   type CommentAnnotation,
   type CommentAuthor,
   type CommentId,
   type CommentPlace,
   type CommentRecord,
+  type CommentStill,
   type CommentView,
   CommentsError,
   CommentsFile,
@@ -36,16 +38,19 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
+import * as Base64 from "effect/encoding/Base64";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as PubSub from "effect/PubSub";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import { openMediaFile } from "../assets/MediaFile.ts";
 import * as EditDocumentService from "../edit/EditDocumentService.ts";
 import { COMMENTS_DIR } from "../edit/EditProjectLayout.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -73,9 +78,19 @@ export class CommentService extends Context.Service<
         readonly baseRevision: number;
         readonly note: string;
         readonly annotation?: CommentAnnotation | undefined;
+        /**
+         * The annotated frame as a base64 PNG. One that is not a PNG, is too big or can't be
+         * written is left out: the comment is saved with no `stillPath`.
+         */
+        readonly stillPng?: string | undefined;
         readonly author?: CommentAuthor | undefined;
       },
     ) => Effect.Effect<CommentView, CommentsError>;
+    /** A comment's saved picture as a base64 PNG; `no-picture` when it has none or it is gone. */
+    readonly still: (
+      projectId: ProjectId,
+      commentId: CommentId,
+    ) => Effect.Effect<CommentStill, CommentsError>;
     /** Changes the note or the drawing (null removes it) of a comment that is still open. */
     readonly update: (
       projectId: ProjectId,
@@ -144,6 +159,19 @@ const parseFile = (text: string): CommentsFile | "newer" | "damaged" => {
   if (Option.isNone(file)) return "damaged";
   const ids = new Set(file.value.comments.map((comment) => comment.id));
   return ids.size === file.value.comments.length ? file.value : "damaged";
+};
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const isPng = (bytes: Uint8Array) =>
+  bytes.length > PNG_SIGNATURE.length && PNG_SIGNATURE.every((byte, at) => bytes[at] === byte);
+
+/** The picture's bytes, or undefined for anything that is not a PNG of a sane size. */
+const decodeStill = (stillPng: string | undefined): Uint8Array | undefined => {
+  if (stillPng === undefined) return undefined;
+  const decoded = Base64.decode(stillPng);
+  if (Result.isFailure(decoded)) return undefined;
+  const bytes = decoded.success;
+  return bytes.length <= COMMENT_STILL_MAX_BYTES && isPng(bytes) ? bytes : undefined;
 };
 
 const isReason = (error: unknown, tag: PlatformError.SystemErrorTag) =>
@@ -296,6 +324,34 @@ const make = Effect.gen(function* () {
     return names.some((name) => name.startsWith(DAMAGED_FILE_PREFIX))
       ? DAMAGED_COMMENTS_WARNING
       : undefined;
+  });
+
+  /** Saves a comment's picture whole or not at all; false when it could not be written. */
+  const writeStill = Effect.fnUntraced(function* (
+    root: string,
+    relativePath: string,
+    bytes: Uint8Array,
+  ) {
+    const file = path.join(root, relativePath);
+    const temp = `${file}.tmp`;
+    return yield* Effect.gen(function* () {
+      yield* fileSystem.makeDirectory(path.dirname(file), { recursive: true });
+      yield* fileSystem
+        .writeFileString(path.join(root, COMMENTS_DIR, ".gitignore"), "*\n", { flag: "wx" })
+        .pipe(
+          Effect.catchIf(
+            (error) => isReason(error, "AlreadyExists"),
+            () => Effect.void,
+          ),
+        );
+      yield* fileSystem.writeFile(temp, bytes);
+      yield* fileSystem.rename(temp, file);
+      return true;
+    }).pipe(
+      Effect.catch(() =>
+        fileSystem.remove(temp, { force: true }).pipe(Effect.ignore, Effect.as(false)),
+      ),
+    );
   });
 
   /** Writes the next revision and tells subscribers. Callers hold the lock. */
@@ -504,7 +560,8 @@ const make = Effect.gen(function* () {
           ),
         );
       const createdAt = yield* Clock.currentTimeMillis;
-      const created = yield* mutate(projectId, (comments) =>
+      const picture = decodeStill(input.stillPng);
+      const created = yield* mutate(projectId, (comments, root) =>
         Effect.gen(function* () {
           if (comments.length >= COMMENTS_PER_PROJECT_MAX) {
             return yield* failure(
@@ -530,6 +587,10 @@ const make = Effect.gen(function* () {
               "There is no clip at this moment to comment on.",
             );
           }
+          // Written before the list names it, so a listed picture always exists; a comment
+          // refused above writes none, and a failed write only leaves the comment without one.
+          const stillSaved =
+            picture !== undefined && (yield* writeStill(root, commentStillPath(id), picture));
           const result: CommentRecord = {
             id,
             createdAt,
@@ -543,14 +604,53 @@ const make = Effect.gen(function* () {
               ...(edit.version === undefined ? {} : { version: edit.version }),
             },
             state: "open",
+            ...(stillSaved ? { stillPath: commentStillPath(id) } : {}),
           };
           return { comments: [...comments, result], result };
         }),
+      ).pipe(
+        // The list was not saved, so nothing names the picture: it goes too.
+        Effect.tapError(() =>
+          picture === undefined
+            ? Effect.void
+            : resolveRoot(projectId).pipe(
+                Effect.flatMap((root) =>
+                  fileSystem.remove(path.join(root, commentStillPath(id)), { force: true }),
+                ),
+                Effect.ignore,
+              ),
+        ),
       );
       return {
         comment: created,
         place: { timelineFrame: created.anchor.timelineFrame, itemId: created.anchor.itemId },
       };
+    },
+  );
+
+  const still: CommentService["Service"]["still"] = Effect.fn("CommentService.still")(
+    function* (projectId, commentId) {
+      const noPicture = failure(projectId, "no-picture", "This comment has no picture.");
+      const root = yield* resolveRoot(projectId);
+      const listed = yield* lockFor(root).withPermit(load(projectId, root));
+      const comment = listed.comments.find((entry) => entry.id === commentId);
+      if (comment === undefined) {
+        return yield* failure(projectId, "unknown-comment", "That comment no longer exists.");
+      }
+      if (comment.stillPath === undefined) return yield* noPicture;
+      // Read as the asset routes read: from the real path, no link followed, and only a PNG.
+      const bytes = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const realRoot = yield* fileSystem.realPath(root);
+          const opened = yield* openMediaFile(path.join(realRoot, commentStillPath(commentId)));
+          if (opened === null || opened.info.size > BigInt(COMMENT_STILL_MAX_BYTES)) {
+            return undefined;
+          }
+          return new Uint8Array(yield* Effect.promise(() => opened.handle.readFile()));
+        }),
+      ).pipe(Effect.orElseSucceed(() => undefined));
+      if (bytes === undefined || !isPng(bytes)) return yield* noPicture;
+      return { pngBase64: Base64.encode(bytes) };
     },
   );
 
@@ -679,6 +779,7 @@ const make = Effect.gen(function* () {
     resolve,
     reopen,
     dismiss,
+    still,
   });
 });
 

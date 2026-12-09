@@ -8,6 +8,7 @@
  */
 import { observeResize } from "../../../lib/observeResize";
 import type { PlayerFramePlan } from "../../../editor/editPlayback";
+import { PIN_ATTRIBUTE } from "./laneGeometry";
 import { createPlayheadDriver, type PlayheadDriver } from "./playheadDriver";
 import type { TimelineView, TimelineViewSource } from "./timelineView";
 import {
@@ -358,8 +359,12 @@ export function createTimelineController(options: TimelineControllerOptions): Ti
     seekToFrame(frameAtPx(scrollLeftNow + x, pxPerFrame, lastFrame()));
   };
 
+  // A comment's pin (S7V-083) is a button of its own: a press or key on it is not the timeline's.
+  const onPin = (event: Event) =>
+    event.target instanceof Element && event.target.closest(`[${PIN_ATTRIBUTE}]`) !== null;
+
   const onPointerDown = (event: PointerEvent) => {
-    if (event.button !== 0 || scroller === null) return;
+    if (event.button !== 0 || scroller === null || onPin(event)) return;
     // A click anywhere on the timeline gives it the keys: S splits, Delete deletes (S7V-101).
     scroller.focus({ preventScroll: true });
     seekToClientX(event.clientX);
@@ -386,6 +391,7 @@ export function createTimelineController(options: TimelineControllerOptions): Ti
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (onPin(event)) return;
     if (keyHandler?.(event) === true) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key === "ArrowLeft" || event.key === "ArrowRight") {

@@ -15,6 +15,7 @@ import { createTimelineController } from "./timelineController";
 import { createTimelineEditor, type TimelineEditActions } from "./timelineEditor";
 import { timelineModelOf } from "./timelineModel";
 import { TimelineViewContext } from "./timelineView";
+import { type TimelinePin, TimelinePins } from "./TimelinePins";
 import { TimelineRuler } from "./TimelineRuler";
 import { TimelineToolbar } from "./TimelineToolbar";
 import { TimelineTrack } from "./TimelineTrack";
@@ -34,6 +35,13 @@ export interface TimelineEditing {
   readonly canUndo: boolean;
   readonly canRedo: boolean;
   readonly actions: TimelineEditActions;
+}
+
+/** The comments the ruler pins, and what a press on a pin does. */
+export interface TimelineComments {
+  readonly pins: ReadonlyArray<TimelinePin>;
+  readonly shownId: string | null;
+  readonly onPin: (id: string) => void;
 }
 
 export function TimelineSkeleton() {
@@ -61,6 +69,8 @@ export function Timeline(props: {
   readonly mediaById?: ReadonlyMap<string, MediaAsset>;
   /** Absent: the timeline is read only. */
   readonly editing?: TimelineEditing | undefined;
+  /** Review comments on the ruler (S7V-083). */
+  readonly pins?: TimelineComments | undefined;
 }) {
   const model = timelineModelOf(props.document);
   const { fps } = model;
@@ -190,13 +200,18 @@ export function Timeline(props: {
                 className="sticky left-0 z-30 shrink-0 border-r border-b bg-background"
                 style={{ width: LABELS_PX, height: TIMELINE_RULER_HEIGHT_PX }}
               />
-              <TimelineRuler
-                fps={fps}
-                pxPerFrame={snapshot.pxPerFrame}
-                window={visible}
-                durationFrames={model.durationFrames}
-                attachSlider={attachSlider}
-              />
+              <div className="relative shrink-0">
+                <TimelineRuler
+                  fps={fps}
+                  pxPerFrame={snapshot.pxPerFrame}
+                  window={visible}
+                  durationFrames={model.durationFrames}
+                  attachSlider={attachSlider}
+                />
+                {props.pins === undefined ? null : (
+                  <TimelinePins {...props.pins} durationFrames={model.durationFrames} />
+                )}
+              </div>
             </div>
             <div className="flex">
               <div

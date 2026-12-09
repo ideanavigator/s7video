@@ -2800,6 +2800,7 @@ export const layerWsRpc = (
           comments.resolve(input.projectId, input.commentId, { by: "you", note: input.note }),
         [WS_METHODS.commentsReopen]: (input) => comments.reopen(input.projectId, input.commentId),
         [WS_METHODS.commentsDismiss]: (input) => comments.dismiss(input.projectId, input.commentId),
+        [WS_METHODS.commentsStill]: (input) => comments.still(input.projectId, input.commentId),
         [WS_METHODS.mediaImportPlan]: (input) => mediaLibrary.plan(input),
         [WS_METHODS.mediaImport]: (input) => mediaLibrary.import(input),
         [WS_METHODS.mediaList]: (input) => mediaLibrary.list(input.projectId),

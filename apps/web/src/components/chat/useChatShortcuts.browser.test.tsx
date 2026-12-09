@@ -209,8 +209,10 @@ it("leaves keys pressed in the Editor to the Editor, and types other keys into t
     options,
   );
 
+  // S splits and C starts a comment (S7V-083): both stay in the Editor.
   await userEvent.keyboard("s");
-  expect(editorKeys).toEqual(["s"]);
+  await userEvent.keyboard("c");
+  expect(editorKeys).toEqual(["s", "c"]);
   expect(composerKeys).toEqual([]);
 
   (document.activeElement as HTMLElement).blur();

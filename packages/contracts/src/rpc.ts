@@ -374,6 +374,7 @@ import {
   CommentCreateInput,
   CommentInput,
   CommentResolveInput,
+  CommentStill,
   CommentUpdateInput,
   CommentView,
   CommentsError,
@@ -692,6 +693,7 @@ export const WS_METHODS = {
   commentsResolve: "comments.resolve",
   commentsReopen: "comments.reopen",
   commentsDismiss: "comments.dismiss",
+  commentsStill: "comments.still",
   transcriptGet: "transcript.get",
   transcribeRun: "transcribe.run",
   transcribeModelsStatus: "transcribe.models.status",
@@ -2263,6 +2265,11 @@ const WsCommentsDismissRpc = Rpc.make(WS_METHODS.commentsDismiss, {
   success: CommentView,
   error: CommentsRpcError,
 });
+const WsCommentsStillRpc = Rpc.make(WS_METHODS.commentsStill, {
+  payload: CommentInput,
+  success: CommentStill,
+  error: CommentsRpcError,
+});
 
 const WsMediaListRpc = Rpc.make(WS_METHODS.mediaList, {
   payload: MediaLibraryInput,
@@ -2514,6 +2521,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsCommentsResolveRpc,
   WsCommentsReopenRpc,
   WsCommentsDismissRpc,
+  WsCommentsStillRpc,
   WsTranscriptGetRpc,
   WsTranscribeRunRpc,
   WsTranscribeModelsStatusRpc,
