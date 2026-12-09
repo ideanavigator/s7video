@@ -22,6 +22,7 @@ desktop app's converter and compares it with its `.expected.png`. Regenerate all
 `swift fixtures/images/generate.swift fixtures/images` and say why in the pull request.
 
 The `comment-still-burn-in` golden test (`pnpm test:golden -- comment-still-burn-in`) draws the same
-blocks in the browser, burns the three marks in as the Editor does when a comment is saved, and
-compares the result with its `.expected.png` (mean difference at most 2 of 255). To regenerate it,
-write the test's burned picture to this file and say why in the pull request.
+blocks in the browser, burns the three marks in as the Editor does when a comment is saved (each
+with its dark edge), and compares the result with its `.expected.png`: mean difference at most 2 of
+255 over the whole picture and inside each mark's own box. To regenerate it, write the test's
+burned picture to this file and say why in the pull request.

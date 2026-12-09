@@ -9,6 +9,8 @@ import { useRef, useState, type PointerEvent } from "react";
 
 import {
   COMMENT_MARKS_MAX,
+  MARK_EDGE_COLOUR,
+  markEdgeWidth,
   markFromDrag,
   markPath,
   type MarkPoint,
@@ -41,7 +43,8 @@ interface FrameSize {
 /**
  * The marks in one bright colour: the theme's warning orange, which both themes keep bright (the
  * accent is darkened for white pages), so a saved picture looks the same whichever theme made
- * it. `data-comment-marks` lets the save read the colour off the page.
+ * it. Under it each mark has a dark edge, as the saved picture has, so it shows on light and
+ * yellow footage. `data-comment-marks` lets the save read the colour off the page.
  */
 export function CommentMarks(props: {
   readonly shapes: ReadonlyArray<CommentShape>;
@@ -49,6 +52,7 @@ export function CommentMarks(props: {
   readonly label?: string | undefined;
 }) {
   const { size } = props;
+  const paths = props.shapes.map((shape) => ({ tag: shape._tag, d: markPath(shape, size) }));
   return (
     <svg
       data-comment-marks
@@ -64,10 +68,15 @@ export function CommentMarks(props: {
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      {props.shapes.map((shape, index) => (
-        // Marks are only ever added at the end or removed from it.
-        // oxlint-disable-next-line react/no-array-index-key
-        <path key={index} data-mark={shape._tag} d={markPath(shape, size)} />
+      <g stroke={MARK_EDGE_COLOUR} strokeWidth={markEdgeWidth(size)}>
+        {paths.map((path, index) => (
+          // oxlint-disable-next-line react/no-array-index-key -- marks are only ever added at the end or removed from it
+          <path key={index} d={path.d} />
+        ))}
+      </g>
+      {paths.map((path, index) => (
+        // oxlint-disable-next-line react/no-array-index-key -- as above
+        <path key={index} data-mark={path.tag} d={path.d} />
       ))}
     </svg>
   );

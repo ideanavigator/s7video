@@ -80,6 +80,16 @@ export function markFromDrag(
 export const markStrokeWidth = (size: FrameSize) =>
   Math.max(3, Math.round(Math.max(size.width, size.height) / 160));
 
+/**
+ * Every mark has a dark edge under its colour, so it reads on white, yellow and warm footage as
+ * well as on dark (non-text contrast): the same path, a third wider on each side.
+ */
+export const MARK_EDGE_COLOUR = "rgb(0 0 0 / 0.6)";
+export const markEdgeWidth = (size: FrameSize) => {
+  const stroke = markStrokeWidth(size);
+  return stroke + Math.max(2, Math.round((stroke * 2) / 3));
+};
+
 const ARROW_HEAD_ANGLE = Math.PI / 7;
 
 const at = (value: number) => Math.round(value * 100) / 100;
@@ -112,19 +122,23 @@ export function markPath(shape: CommentShape, size: FrameSize): string {
   return `M${at(fromX)} ${at(fromY)}L${at(toX)} ${at(toY)}${wing(ARROW_HEAD_ANGLE)}M${at(toX)} ${at(toY)}${wing(-ARROW_HEAD_ANGLE)}`;
 }
 
-/** Draws the marks on a canvas holding the picture, in one colour, with no fill. */
+/** Draws the marks on a canvas holding the picture: their dark edges, then the one colour. */
 function drawMarks(
   context: CanvasRenderingContext2D,
   shapes: ReadonlyArray<CommentShape>,
   size: FrameSize,
   colour: string,
 ): void {
+  const paths = shapes.map((shape) => new Path2D(markPath(shape, size)));
   context.save();
-  context.strokeStyle = colour;
-  context.lineWidth = markStrokeWidth(size);
   context.lineCap = "round";
   context.lineJoin = "round";
-  for (const shape of shapes) context.stroke(new Path2D(markPath(shape, size)));
+  context.strokeStyle = MARK_EDGE_COLOUR;
+  context.lineWidth = markEdgeWidth(size);
+  for (const path of paths) context.stroke(path);
+  context.strokeStyle = colour;
+  context.lineWidth = markStrokeWidth(size);
+  for (const path of paths) context.stroke(path);
   context.restore();
 }
 
