@@ -79,6 +79,7 @@ describe("brand theme", () => {
       "--track-overlay": theme.track.overlay,
       "--diff-add": theme.diff.add,
       "--diff-remove": theme.diff.remove,
+      "--comment-mark": theme.comment.mark,
       "--radius": `${theme.radius / 16}rem`,
     });
   });

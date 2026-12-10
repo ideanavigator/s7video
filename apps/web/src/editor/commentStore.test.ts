@@ -16,6 +16,7 @@ import {
   commentsErrorOf,
   commentsInTimelineOrder,
   commentsStateOf,
+  commentsTabLabel,
   waitingCommentCount,
 } from "./commentStore";
 
@@ -97,6 +98,27 @@ describe("the Comments tab's list", () => {
   it("counts the comments still waiting for an answer on a moment that still plays", () => {
     expect(waitingCommentCount(comments)).toBe(2);
     expect(waitingCommentCount([])).toBe(0);
+    // A sent comment the assistant left open still waits (S7V-123).
+    const leftOpen = view("left-open", 300, "sent");
+    const withReason = {
+      ...leftOpen,
+      comment: { ...leftOpen.comment, leftOpen: { at: 1, note: "Can't do colour yet" } },
+    };
+    expect(waitingCommentCount([...comments, withReason])).toBe(3);
+  });
+
+  it("should label the tab with the waiting count", () => {
+    expect(commentsTabLabel(0)).toEqual({ text: "Comments", name: "Comments" });
+    expect(commentsTabLabel(1)).toEqual({
+      text: "Comments · 1 waiting",
+      name: "Comments, 1 waiting",
+    });
+    expect(commentsTabLabel(2).text).toBe("Comments · 2 waiting");
+    expect(commentsTabLabel(99).text).toBe("Comments · 99 waiting");
+    expect(commentsTabLabel(120)).toEqual({
+      text: "Comments · 99+ waiting",
+      name: "Comments, 99+ waiting",
+    });
   });
 
   it("reads a refused request's reason, and nothing from any other failure", () => {

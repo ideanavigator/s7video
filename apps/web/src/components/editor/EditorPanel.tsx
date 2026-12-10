@@ -60,6 +60,7 @@ import {
   commentFrame,
   commentsInTimelineOrder,
   useProjectComments,
+  commentsTabLabel,
   waitingCommentCount,
 } from "../../editor/commentStore";
 import {
@@ -112,7 +113,7 @@ import { ImportDialog } from "./ImportDialog";
 import { MultiClipPlayer, type MultiClipSource } from "./MultiClipPlayer";
 import { SpeechModelPrompt } from "./SpeechModelPrompt";
 import { applyOutcomeOfError, stepOutcomeOfError } from "../../editor/timelineEditing";
-import { isEditableFocused } from "../../lib/editableFocus";
+import { EDITOR_KEYS_FOCUS_EVENT, takesText } from "../../lib/editorKeys";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { CommentBar } from "./CommentBar";
 import { CommentLayer, CommentMarks } from "./CommentLayer";
@@ -149,8 +150,6 @@ const NO_CHAT = DraftId.make("editor-without-chat");
 /** Why Comment is off while an older version or a clip from Media plays (PRD-003 §5.2). */
 export const COMMENT_OFF_TEXT = "Comments go on the main edit";
 const COMMENT_LABEL = "Comment on this moment";
-/** The tab's count stays short at the panel's least width. */
-const COUNT_MAX = 99;
 /** The comment bar under the player: its tools, a one-line note and their gap. */
 const COMMENT_BAR_PX = 66;
 
@@ -1068,17 +1067,37 @@ export default function EditorPanel(props: {
   };
   const [panelSize, setPanelSize] = useState<PanelSize | null>(null);
   const panelElement = useRef<HTMLDivElement | null>(null);
+  // The panel's tab above hands the keys back (S7V-123): to the note while a comment is written,
+  // else to what had them last here, else the timeline (S splits) or the player.
+  const lastFocused = useRef<HTMLElement | null>(null);
+  const takeKeys = useStableCallback((event: Event) => {
+    const panel = panelElement.current;
+    if (panel === null) return;
+    const last = lastFocused.current;
+    const target =
+      panel.querySelector<HTMLElement>("[data-testid=comment-bar] textarea") ??
+      (last !== null && last.isConnected && panel.contains(last) ? last : null) ??
+      panel.querySelector<HTMLElement>("[data-testid=timeline-scroller]") ??
+      panel.querySelector<HTMLElement>("[role=group][aria-label^=Player]");
+    if (target === null) return;
+    event.preventDefault();
+    target.focus({ preventScroll: true });
+  });
   const observePanel = (element: HTMLDivElement | null) => {
     panelElement.current = element;
-    return element === null
-      ? undefined
-      : observeResize(element, () =>
-          setPanelSize((current) =>
-            current?.width === element.clientWidth && current.height === element.clientHeight
-              ? current
-              : { width: element.clientWidth, height: element.clientHeight },
-          ),
-        );
+    if (element === null) return undefined;
+    element.addEventListener(EDITOR_KEYS_FOCUS_EVENT, takeKeys);
+    const stopObserving = observeResize(element, () =>
+      setPanelSize((current) =>
+        current?.width === element.clientWidth && current.height === element.clientHeight
+          ? current
+          : { width: element.clientWidth, height: element.clientHeight },
+      ),
+    );
+    return () => {
+      element.removeEventListener(EDITOR_KEYS_FOCUS_EVENT, takeKeys);
+      stopObserving();
+    };
   };
   // The header, the export row and the notices (S7V-101), and whether anything closable is up.
   // `plainPx` is the block without its notices, and `otherNotices` whether one besides the speech
@@ -1687,7 +1706,8 @@ export default function EditorPanel(props: {
       return;
     }
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    if (event.key.toLowerCase() !== "c" || isEditableFocused(event.target)) return;
+    // The scrub bar is a slider: C on it still comments (S7V-123).
+    if (event.key.toLowerCase() !== "c" || takesText(event.target)) return;
     if (!canStartComment) return;
     event.preventDefault();
     startComment();
@@ -1716,6 +1736,9 @@ export default function EditorPanel(props: {
       data-dragging={dragging}
       data-commenting={commenting}
       onKeyDown={onEditorKeyDown}
+      onFocus={(event) => {
+        if (event.target instanceof HTMLElement) lastFocused.current = event.target;
+      }}
       onMouseDownCapture={keepNoteFocused}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
@@ -1983,12 +2006,13 @@ export default function EditorPanel(props: {
               id={`editor-tab-${entry.id}`}
               aria-selected={tab === entry.id}
               aria-controls={`editor-tabpanel-${entry.id}`}
+              aria-label={
+                entry.id === "comments" ? commentsTabLabel(waitingComments).name : undefined
+              }
               className="-mb-px shrink-0 border-b-2 border-transparent px-2 py-1 text-sm whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-selected:border-primary aria-selected:text-foreground"
               onClick={() => setTab(entry.id)}
             >
-              {entry.id === "comments" && waitingComments > 0
-                ? `${entry.label} (${waitingComments > COUNT_MAX ? `${COUNT_MAX}+` : waitingComments})`
-                : entry.label}
+              {entry.id === "comments" ? commentsTabLabel(waitingComments).text : entry.label}
             </button>
           ))}
         </div>

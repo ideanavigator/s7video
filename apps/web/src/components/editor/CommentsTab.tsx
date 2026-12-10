@@ -74,6 +74,8 @@ const STATE_WORDS: Record<CommentState, string> = {
 const IN_CHAT_WORDS = "In your message";
 /** Sent by the creator in a message the assistant has not started on yet. */
 const IN_QUEUE_WORDS = "Waiting to send";
+/** Sent, and the assistant said why it could not do it (S7V-123). */
+const LEFT_OPEN_WORDS = "Left open";
 const STATE_BADGE: Record<CommentState, "outline" | "info" | "success" | "secondary"> = {
   open: "outline",
   sent: "info",
@@ -87,15 +89,31 @@ const timeOf = (view: CommentView, fps: EditRational) => {
   return frame === null ? null : formatPlaybackClock(frame, fps);
 };
 
-/** How a comment is named to a screen reader and in its actions: "comment at 0:12". */
+/** A cut comment has no time, so its actions are told apart by its note (S7V-123). */
+const CUT_NAME_NOTE_MAX = 30;
+
+/**
+ * How a comment is named in its actions: "comment at 0:12", or for a cut one
+ * "cut comment “drop this beat”", its note cut to 30 characters.
+ */
 const nameOf = (view: CommentView, fps: EditRational) => {
   const time = timeOf(view, fps);
-  return time === null ? "cut comment" : `comment at ${time}`;
+  if (time !== null) return `comment at ${time}`;
+  const note = view.comment.note.replace(/\s+/gu, " ").trim();
+  const short =
+    note.length > CUT_NAME_NOTE_MAX ? `${note.slice(0, CUT_NAME_NOTE_MAX).trimEnd()}…` : note;
+  return `cut comment “${short}”`;
 };
 
 /** "Comment at 0:12: cut this look-away", for a pin and a row alike (AC-5). */
-export const commentLabel = (view: CommentView, fps: EditRational) =>
-  `${nameOf(view, fps).replace(/^c/, "C")}: ${view.comment.note}`;
+export const commentLabel = (view: CommentView, fps: EditRational) => {
+  const time = timeOf(view, fps);
+  return `${time === null ? "Cut comment" : `Comment at ${time}`}: ${view.comment.note}`;
+};
+
+/** A sent comment the assistant could not do, with its reason. */
+const leftOpenOf = (view: CommentView) =>
+  view.comment.state === "sent" ? view.comment.leftOpen : undefined;
 
 /**
  * The word on a row's badge. "Fixed in vN" needs a version from the reply that resolved the
@@ -104,11 +122,14 @@ export const commentLabel = (view: CommentView, fps: EditRational) =>
 const stateWordsOf = (view: CommentView) =>
   view.comment.state === "resolved" && view.fixedInVersion !== undefined
     ? `Fixed in v${view.fixedInVersion}`
-    : STATE_WORDS[view.comment.state];
+    : leftOpenOf(view) !== undefined
+      ? LEFT_OPEN_WORDS
+      : STATE_WORDS[view.comment.state];
 
 /**
  * The line under a row's note: the assistant's note alone (the badge has the state), or that
- * the moment is gone. A cut comment's badge says "Cut", so its line carries the state as well.
+ * the moment is gone. A cut comment's badge says "Cut" (or "Dismissed"), so a resolved one's line
+ * carries the state as well.
  */
 function statusLineOf(view: CommentView): string | null {
   const { comment, place } = view;
@@ -117,6 +138,8 @@ function statusLineOf(view: CommentView): string | null {
       ? "This moment was cut"
       : `This moment was cut in v${place.cutInVersion}`;
   }
+  const leftOpen = leftOpenOf(view);
+  if (leftOpen !== undefined) return leftOpen.note === "" ? null : leftOpen.note;
   if (comment.state !== "resolved" || comment.resolution === undefined) return null;
   const { note } = comment.resolution;
   if (!("cut" in place)) return note === "" ? null : note;
@@ -151,7 +174,7 @@ function CommentThumb(props: {
     return () => observer.disconnect();
   };
   const box =
-    "flex size-13 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-muted text-muted-foreground";
+    "my-1 flex size-13 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-muted text-muted-foreground";
   if (!hasPicture || url === null) {
     return (
       <span className={box} data-testid="comment-no-picture">
@@ -199,7 +222,7 @@ function NoteEditor(props: {
     }
   };
   return (
-    <div className="flex min-w-0 flex-1 items-start gap-1">
+    <div className="flex min-w-0 flex-1 items-start gap-1 py-1">
       <textarea
         value={note}
         maxLength={COMMENT_NOTE_MAX}
@@ -270,8 +293,16 @@ function CommentRow(
   const inChat = comment.state === "open" && time !== null && props.tagged;
   const inQueue = comment.state === "open" && !inChat && props.queued;
   const stateWords = inChat ? IN_CHAT_WORDS : inQueue ? IN_QUEUE_WORDS : stateWordsOf(view);
-  const badgeVariant = time === null ? "warning" : inQueue ? "info" : STATE_BADGE[comment.state];
-  const badgeWords = time === null ? "Cut" : stateWords;
+  // A cut comment put aside says so; one waiting still says it was cut (S7V-123).
+  const dismissedCut = time === null && comment.state === "dismissed";
+  const badgeVariant = dismissedCut
+    ? "secondary"
+    : time === null || leftOpenOf(view) !== undefined
+      ? "warning"
+      : inQueue
+        ? "info"
+        : STATE_BADGE[comment.state];
+  const badgeWords = dismissedCut ? STATE_WORDS.dismissed : time === null ? "Cut" : stateWords;
   const fixedIn =
     time !== null && comment.state === "resolved" && props.onShowVersion !== undefined
       ? view.fixedInVersion
@@ -284,8 +315,9 @@ function CommentRow(
       role="listitem"
       data-comment={comment.id}
       data-shown={props.shown}
-      // 60 px at most, whatever it holds, so a row is whole in the one row the tabs often get.
-      className="flex min-h-15 items-start gap-2 rounded-md px-2 py-0.5 hover:bg-accent data-[shown=true]:bg-muted/60"
+      // 60 px, whatever it holds, so the tabs show whole rows. The note's button takes the row's
+      // whole height, so a press anywhere on its text shows the comment (S7V-123).
+      className="flex min-h-15 items-start gap-2 rounded-md px-2 hover:bg-accent data-[shown=true]:bg-muted/60"
       onFocus={props.onCurrent}
     >
       <CommentThumb
@@ -304,7 +336,7 @@ function CommentRow(
         />
       ) : (
         <>
-          <div className="relative flex min-w-0 flex-1 flex-col items-start">
+          <div className="relative flex min-w-0 flex-1 flex-col items-start self-stretch">
             <Tooltip
               open={wholeLineOpen}
               onOpenChange={(open) => setWholeLineOpen(open && isCut(statusElement.current))}
@@ -317,14 +349,15 @@ function CommentRow(
                     tabIndex={tabIndex}
                     aria-label={
                       time === null
-                        ? `${commentLabel(view, fps)}. ${statusLine ?? ""}`
+                        ? `${commentLabel(view, fps)}. ${dismissedCut ? `${badgeWords}. ` : ""}${statusLine ?? ""}`
                         : `Go to ${name}: ${comment.note}. ${stateWords}${statusLine === null ? "" : `. ${statusLine}`}`
                     }
                     aria-current={props.shown ? "true" : undefined}
-                    className="flex w-full min-w-0 flex-1 cursor-pointer flex-col items-start rounded-sm text-start outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                    // 4 px inside, so the focus ring clears the text (S7V-123).
+                    className="flex w-full min-w-0 flex-1 cursor-pointer flex-col items-start rounded-sm p-1 text-start outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                     onClick={() => props.onShow(view)}
                   >
-                    <span className="flex max-w-full items-center gap-1.5 text-sm">
+                    <span className="flex max-w-full items-center gap-1.5 text-sm leading-4">
                       {time === null ? null : (
                         <span className="shrink-0 font-medium tabular-nums">{time}</span>
                       )}
@@ -364,7 +397,7 @@ function CommentRow(
             </Tooltip>
             {fixedIn === undefined ? null : (
               // Over the first line, in the badge's own place: a button cannot sit inside a button.
-              <span className="pointer-events-none absolute top-0 left-0 flex max-w-full items-center gap-1.5 text-sm">
+              <span className="pointer-events-none absolute top-1 left-1 flex max-w-full items-center gap-1.5 text-sm leading-4">
                 <span aria-hidden className="invisible shrink-0 font-medium tabular-nums">
                   {time}
                 </span>
@@ -392,7 +425,7 @@ function CommentRow(
               </span>
             )}
           </div>
-          <div className="flex shrink-0 items-center gap-0.5">
+          <div className="mt-1 flex shrink-0 items-center gap-0.5">
             {comment.state === "open" &&
             time !== null &&
             !props.tagged &&
@@ -596,7 +629,8 @@ export function CommentsTab(props: {
   return (
     <div ref={root} className="flex h-full min-h-0 flex-col">
       {/* The warning scrolls with the rows, so it never takes the list's only row for good. */}
-      <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
+      {/* Scrolled to a row, the list keeps the 2 px above it, so its focus ring shows whole. */}
+      <div className="flex min-h-0 flex-1 scroll-pt-0.5 flex-col gap-1 overflow-y-auto">
         {state.snapshot.warning === undefined ? null : (
           <Alert variant="warning" role="status">
             <TriangleAlertIcon aria-hidden />
@@ -611,7 +645,9 @@ export function CommentsTab(props: {
           <div
             role="list"
             aria-label="Comments"
-            className="flex shrink-0 flex-col gap-0.5"
+            // The first row's focus ring shows whole (S7V-123); rows are 60 px and gaps 2, so
+            // this keeps the list at whole 62 px rows.
+            className="flex shrink-0 flex-col gap-0.5 pt-0.5"
             onKeyDown={onKeyDown}
           >
             {comments.map((view) => (
