@@ -61,9 +61,11 @@ Type **/** in the chat box and pick one of these before you send your comments:
 - A comment it answered without changing the edit shows **Resolved** instead of a version.
 - Not right? The round arrow (**Reopen**) on the comment's row brings it back. Change the note if
   it helps, add it to chat again and send: the assistant works on it only after you send it again.
-- The assistant sees only the comments you sent in its own chat. A comment you sent in one chat
-  is not shown to the assistant of another chat until you send it there too. While it works on
-  them it can look at a sent comment's picture again.
+- s7video shows the assistant only the comments you sent in its own chat. A comment you sent in
+  one chat is not shown to the assistant of another chat until you send it there too. While it
+  works on them it can look at a sent comment's picture again. Your comments are still files in
+  the project folder, which an assistant working in that project is able to read, as it can any
+  other file there.
 - The number in **Fixed in v15** names the version that held the fix. It stays if you undo that
   version; reopen the comment if it is no longer fixed. After a history clean-up removed that
   version, the comment shows **Resolved**.

@@ -282,7 +282,7 @@ tools and the one sentence in the video edit line, and the creator's own words d
 
 `open` → `sent` (`markSent`, server-side only, when a turn starts) → `resolved`, or `dismissed`.
 Only an open comment's note and drawing can change. The assistant can resolve only a comment the
-creator sent (above). Reopening makes it `open` again, so it goes out with the next message.
+creator sent (above). Reopening makes it `open` again. It is not tagged again by itself: the creator uses Add to chat, and it goes out when that message is sent.
 
 `comments.subscribe` sends the list again after every change to the comments **or to the edit**,
 since an edit changes the places.
