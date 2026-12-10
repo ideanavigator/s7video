@@ -27,6 +27,7 @@ import { act, render } from "../../../test/render";
 import type { ProjectCommentsState } from "../../editor/commentStore";
 import {
   type ProjectEditState,
+  type ProjectVersionsState,
   rememberPlayerFrame,
   requestPlayerSeek,
   subscribePlayerSeek,
@@ -38,6 +39,7 @@ const state = vi.hoisted(() => ({
   edit: { _tag: "loading" } as ProjectEditState,
   library: { _tag: "loading" } as MediaLibraryState,
   comments: { _tag: "loading" } as ProjectCommentsState,
+  versions: { _tag: "loading" } as ProjectVersionsState,
   speech: null as TranscribeModelsStatus | null,
   /** The chat's thread as the Editor reads it (S7V-084): its runs and messages. */
   thread: null as unknown,
@@ -73,7 +75,7 @@ vi.mock(import("../../editor/editStore"), async (importOriginal) => ({
   useProjectExport: () => ({ job: null, status: null }),
   useMediaTranscript: () => ({ _tag: "loading" }) as never,
   useTranscriptionJobs: () => ({ transcribe: null, download: null }),
-  useProjectVersions: () => ({ _tag: "loading" }) as never,
+  useProjectVersions: () => state.versions,
   useCaptionStills: () => ({ _tag: "none" }) as never,
   useSpeechModelStatus: () => state.speech,
 }));
@@ -152,6 +154,7 @@ import { COMMENTS_DAMAGED_TEXT, COMMENTS_EMPTY_TEXT } from "./CommentsTab";
 import EditorPanel, { COMMENT_OFF_TEXT } from "./EditorPanel";
 import { VideoCommentChip } from "./VideoCommentChip";
 import { applyThemePalette } from "../../themePalette";
+import { BROWSER_ADD_MEDIA_HINT } from "./addMediaHint";
 import { ComposerContextActionsContext } from "../composerContextPresentation";
 import { SPEECH_MODEL_FOLDED, SPEECH_MODEL_PROMPT } from "./SpeechModelPrompt";
 
@@ -343,6 +346,7 @@ const reset = (canvas?: Canvas) => {
   confirm.request.mockClear();
   setEdit(canvas);
   setComments([]);
+  state.versions = { _tag: "loading" };
   state.speech = null;
   state.thread = null;
   useComposerDraftStore.setState({ draftsByThreadKey: {} });
@@ -2379,6 +2383,314 @@ describe("comments the assistant resolved", () => {
       await scrollTo(noVersion);
       await expect.element(rowOf(noVersion).getByText("Not sent", { exact: true })).toBeVisible();
       await page.screenshot({ path: `${SHOTS_085}/04-row-reopened-${name}-${w}.png` });
+    });
+  });
+
+  /**
+   * S7V-122: Comments, Versions and Media show several whole rows. The timeline folds to its
+   * toolbar and ruler while the open list has more rows than show beside its tracks, and the
+   * player keeps its share.
+   */
+  describe("rows for a list (S7V-122)", () => {
+    const ROWS_SHOTS = "../../../../../test-results/S7V-122-ux/after";
+    const TRACKS_KEY = "editor-timeline-tracks:v1";
+    const NOTES = [
+      "cut this look-away",
+      "this caption is too small",
+      "tighten this pause",
+      "drop this beat",
+      "is this ending OK?",
+    ];
+    const fiveComments = () => NOTES.map((note, index) => view({ frame: 60 + index * 150, note }));
+    const at = (minute: number) => Date.UTC(2026, 11, 10, 10, minute);
+    const versionsOf = (count: number): ProjectVersionsState => ({
+      _tag: "ready",
+      versions: Array.from({ length: count }, (_, index) => {
+        const n = count - index;
+        return {
+          n,
+          revision: n + 1,
+          at: at(n),
+          author: n % 2 === 0 ? ("you" as const) : ("assistant" as const),
+          changes: [n === 1 ? "Added captions" : `Removed ${n} s of pauses`],
+          current: index === 0,
+        };
+      }),
+    });
+    const withClips = (count: number) => {
+      state.library = {
+        _tag: "ready",
+        snapshot: {
+          projectId,
+          fps: FPS,
+          items: Array.from({ length: count }, (_, index) => asset(`clip-${index}`)),
+          importing: [],
+        },
+      };
+    };
+    const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+    const timeline = () => document.querySelector<HTMLElement>("[data-testid=editor-timeline]")!;
+    /** The open list's rows wholly inside its tab's room. */
+    const wholeRows = (tab: string) => {
+      const panel = document.getElementById(`editor-tabpanel-${tab}`)!;
+      const room = panel.getBoundingClientRect();
+      return [...panel.querySelectorAll("[role=listitem]")].filter((row) => {
+        const rect = row.getBoundingClientRect();
+        return rect.height > 0 && rect.top >= room.top - 0.5 && rect.bottom <= room.bottom + 0.5;
+      });
+    };
+    const tabNamed = { comments: /^Comments/u, versions: "Versions", media: "Media" } as const;
+    const open = async (tab: keyof typeof tabNamed) => {
+      await page.getByRole("tab", { name: tabNamed[tab] }).click();
+      await expect
+        .element(page.getByRole("tab", { name: tabNamed[tab] }))
+        .toHaveAttribute("aria-selected", "true");
+    };
+    const fiveOfEach = () => {
+      setComments(fiveComments());
+      state.versions = versionsOf(5);
+      withClips(5);
+    };
+    /** The app's own colours for the theme, as the running app sets them from its theme files. */
+    const appTheme = (name: "dark" | "light") => {
+      applyThemePalette("system", name);
+      document.documentElement.classList.toggle("dark", name === "dark");
+      return {
+        [Symbol.dispose]: () => {
+          applyThemePalette("system", "light");
+          document.documentElement.classList.remove("dark");
+        },
+      };
+    };
+    const tracksStorage = () => ({
+      [Symbol.dispose]: () => localStorage.removeItem(TRACKS_KEY),
+    });
+
+    it.each([
+      [1180, 760, 2],
+      [1440, 900, 3],
+      [1440, 1500, 4],
+    ] as const)(
+      "shows at least %ix%i's rows of five comments, versions and clips with the timeline folded",
+      async (w, h, least) => {
+        await page.viewport(w, h);
+        using _tracks = tracksStorage();
+        reset();
+        fiveOfEach();
+        await using screen = await layout();
+        await expect.element(commentButton()).toBeVisible();
+        for (const tab of ["comments", "versions", "media"] as const) {
+          await open(tab);
+          await expect.poll(() => timeline().getBoundingClientRect().height).toBe(56);
+          await expect.poll(() => wholeRows(tab).length).toBeGreaterThanOrEqual(least);
+          for (const name of ["light", "dark"] as const) {
+            using _theme = appTheme(name);
+            await page.screenshot({ path: `${ROWS_SHOTS}/${tab}-${w}x${h}-${name}.png` });
+          }
+          // The player keeps its share (UX guide rule 3); nothing overlaps.
+          const editor = box("[data-testid=editor-panel]");
+          expect(picture().height).toBeGreaterThanOrEqual(0.45 * editor.height - 0.5);
+          expect(box("[data-testid=editor-player-area]").bottom).toBeLessThanOrEqual(
+            box("[role=tablist]").top + 0.5,
+          );
+          expect(box("[data-testid=editor-tab-room]").bottom).toBeLessThanOrEqual(
+            timeline().getBoundingClientRect().top,
+          );
+          expect(timeline().getBoundingClientRect().bottom).toBeLessThanOrEqual(editor.bottom);
+          // Folded: the ruler with the pins, and the chevron that brings the tracks back.
+          const pins = screen.getByRole("group", { name: "Comments on the timeline" });
+          expect(pins.getByRole("button").elements()).toHaveLength(5);
+          const ruler = box("[data-timeline-ruler]");
+          expect(ruler.height).toBeGreaterThan(0);
+          expect(ruler.bottom).toBeLessThanOrEqual(timeline().getBoundingClientRect().bottom);
+          await expect
+            .element(screen.getByRole("button", { name: "Show the timeline's tracks" }))
+            .toBeVisible();
+        }
+      },
+    );
+
+    it("folds and unfolds the tracks with the chevron, remembers it, and still seeks on the ruler", async () => {
+      await page.viewport(1440, 900);
+      using _tracks = tracksStorage();
+      reset();
+      fiveOfEach();
+      const seeks: number[] = [];
+      const stop = subscribePlayerSeek(projectKey, (frame) => seeks.push(frame));
+      try {
+        {
+          await using screen = await layout();
+          await open("comments");
+          await expect.poll(() => timeline().getBoundingClientRect().height).toBe(56);
+          // A press on the folded ruler still seeks.
+          const ruler = document.querySelector<HTMLElement>("[data-timeline-ruler]")!;
+          const scroller = document.querySelector<HTMLElement>("[data-testid=timeline-scroller]")!;
+          const ppf = Number(scroller.dataset.pxPerFrame);
+          await userEvent.click(ruler, { position: { x: 12.5 * ppf, y: 10 } });
+          expect(seeks.at(-1)).toBe(12);
+          const rowsFolded = wholeRows("comments").length;
+          const show = screen.getByRole("button", { name: "Show the timeline's tracks" });
+          await show.hover();
+          await expect
+            .element(page.getByText("Show the timeline's tracks", { exact: true }))
+            .toBeVisible();
+          await show.click();
+          await expect.poll(() => timeline().getBoundingClientRect().height).toBeGreaterThan(150);
+          const more = screen.getByRole("button", { name: "Show more rows" });
+          await expect.element(more).toBeVisible();
+          expect(wholeRows("comments").length).toBeLessThan(rowsFolded);
+          expect(localStorage.getItem(TRACKS_KEY)).toBe("true");
+        }
+        // After a reload the tracks stay; "Show more rows" folds them again.
+        {
+          await using screen = await layout();
+          await open("comments");
+          await expect.poll(() => timeline().getBoundingClientRect().height).toBeGreaterThan(150);
+          await screen.getByRole("button", { name: "Show more rows" }).click();
+          await expect.poll(() => timeline().getBoundingClientRect().height).toBe(56);
+          expect(localStorage.getItem(TRACKS_KEY)).toBe("false");
+        }
+      } finally {
+        stop();
+      }
+    });
+
+    it("still folds and unfolds when the browser's storage is unavailable", async () => {
+      await page.viewport(1440, 900);
+      reset();
+      fiveOfEach();
+      const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+        throw new Error("blocked");
+      });
+      const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+        throw new Error("blocked");
+      });
+      try {
+        await using screen = await layout();
+        await open("versions");
+        await expect.poll(() => timeline().getBoundingClientRect().height).toBe(56);
+        await screen.getByRole("button", { name: "Show the timeline's tracks" }).click();
+        await expect.poll(() => timeline().getBoundingClientRect().height).toBeGreaterThan(150);
+      } finally {
+        read.mockRestore();
+        write.mockRestore();
+      }
+    });
+
+    it("fades the room's foot while rows wait below, and not once the last row shows", async () => {
+      await page.viewport(1440, 900);
+      using _tracks = tracksStorage();
+      reset();
+      fiveOfEach();
+      const comments = fiveComments();
+      setComments(comments);
+      await using screen = await layout();
+      await open("comments");
+      const fade = () => document.querySelector("[data-testid=editor-rows-below]");
+      await expect.poll(fade).not.toBeNull();
+      // It sits on the last whole row's lower edge.
+      const panel = document.getElementById("editor-tabpanel-comments")!.getBoundingClientRect();
+      expect(fade()!.getBoundingClientRect().bottom).toBeCloseTo(panel.bottom, 0);
+      await act(() => commentRow(comments.at(-1)!).scrollIntoView({ block: "end" }));
+      await expect.poll(fade).toBeNull();
+      // Back up, it shows again.
+      await act(() => commentRow(comments[0]!).scrollIntoView({ block: "start" }));
+      await expect.poll(fade).not.toBeNull();
+      // All five show in a tall window: no fade.
+      await screen.unmount();
+      await page.viewport(1440, 1500);
+      await using tall = await layout();
+      await tall.getByRole("tab", { name: /^Comments/u }).click();
+      await expect.poll(() => wholeRows("comments").length).toBe(5);
+      expect(fade()).toBeNull();
+    });
+
+    it.each([
+      [1440, 900, true],
+      [1440, 900, false],
+      [1180, 760, true],
+      [1180, 760, false],
+    ] as const)(
+      "lists three clips in Media at %ix%i (desktop app: %s) and scrolls to the third",
+      async (w, h, desktop) => {
+        await page.viewport(w, h);
+        using _tracks = tracksStorage();
+        reset();
+        withClips(3);
+        const pick = vi.fn(async () => [] as string[]);
+        if (desktop) {
+          window.desktopBridge = { pickMediaFiles: pick } as unknown as NonNullable<
+            typeof window.desktopBridge
+          >;
+        }
+        try {
+          await using screen = await layout();
+          await open("media");
+          await expect.poll(() => wholeRows("media").length).toBeGreaterThanOrEqual(1);
+          const third = screen.getByRole("listitem", { name: /^clip-2\.mov/u });
+          await act(() => third.element().scrollIntoView({ block: "nearest" }));
+          await expect.poll(() => wholeRows("media").includes(third.element())).toBe(true);
+          // No title or hint line in the tab: Add media is an icon in the tab bar.
+          const tabPanel = page.elementLocator(document.getElementById("editor-tabpanel-media")!);
+          expect(tabPanel.getByText("Media", { exact: true }).query()).toBeNull();
+          expect(tabPanel.getByRole("button", { name: "Add media" }).query()).toBeNull();
+          const add = screen
+            .getByRole("tablist", { name: "Editor views" })
+            .getByRole("button", { name: "Add media" });
+          await add.hover();
+          const tooltip = () => document.querySelector("[data-slot=tooltip-popup]")?.textContent;
+          if (desktop) {
+            await expect.element(add).not.toHaveAttribute("aria-disabled", "true");
+            await expect.poll(tooltip).toBe("Add media");
+            await add.click();
+            expect(pick).toHaveBeenCalledWith({ multiple: true });
+          } else {
+            await expect.element(add).toHaveAttribute("aria-disabled", "true");
+            await expect.element(add).toHaveAccessibleDescription(BROWSER_ADD_MEDIA_HINT);
+            await expect.poll(tooltip).toBe(BROWSER_ADD_MEDIA_HINT);
+          }
+          // Only the Media tab offers it.
+          await open("versions");
+          expect(screen.getByRole("button", { name: "Add media" }).query()).toBeNull();
+        } finally {
+          delete window.desktopBridge;
+        }
+      },
+    );
+
+    it("keeps the tracks for one row or none, and in comment mode", async () => {
+      await page.viewport(1440, 900);
+      using _tracks = tracksStorage();
+      reset();
+      state.versions = versionsOf(1);
+      {
+        await using screen = await layout();
+        await expect.element(commentButton()).toBeVisible();
+        await screen.getByRole("tab", { name: "Transcript" }).click();
+        await expect.poll(() => timeline().getBoundingClientRect().height).toBeGreaterThan(150);
+        const tracks = timeline().getBoundingClientRect().height;
+        for (const tab of ["versions", "comments"] as const) {
+          await open(tab);
+          expect(timeline().getBoundingClientRect().height).toBe(tracks);
+          expect(
+            screen.getByRole("button", { name: "Show the timeline's tracks" }).query(),
+          ).toBeNull();
+          expect(document.querySelector("[data-testid=editor-rows-below]")).toBeNull();
+        }
+      }
+      // Comment mode with five comments: the tabs step aside and the timeline keeps its floor.
+      setComments(fiveComments());
+      await using screen = await layout();
+      await open("comments");
+      await expect.poll(() => timeline().getBoundingClientRect().height).toBe(56);
+      await pressC();
+      await expect.element(screen.getByTestId("comment-still")).toBeVisible();
+      await expect
+        .poll(() => timeline().getBoundingClientRect().height)
+        .toBeGreaterThanOrEqual(152);
+      expect(screen.getByRole("button", { name: "Show the timeline's tracks" }).query()).toBeNull();
+      await userEvent.keyboard("{Escape}");
+      await expect.poll(() => timeline().getBoundingClientRect().height).toBe(56);
     });
   });
 });

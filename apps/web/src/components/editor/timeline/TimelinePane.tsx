@@ -95,6 +95,11 @@ export function TimelinePane(props: {
   readonly pins?: TimelineComments | undefined;
   /** A comment is being written (S7V-083): the timeline shows, and waits. */
   readonly frozen?: boolean | undefined;
+  /**
+   * A list in the tabs wants the room (S7V-122): only the toolbar and ruler show, and the
+   * divider waits. The stored height is kept for when the tracks come back.
+   */
+  readonly folded?: boolean | undefined;
 }) {
   const [height, setHeight] = useState(storedHeight);
   const [drag, setDrag] = useState<{
@@ -114,6 +119,7 @@ export function TimelinePane(props: {
       ? Number.POSITIVE_INFINITY
       : maxHeightIn(panelHeight, props.minAbovePx ?? MIN_ABOVE_PX);
   const shown = clampHeight(height, maxHeight);
+  const folded = props.folded === true;
 
   const resize = (next: number) => {
     const clamped = clampHeight(next, maxHeight);
@@ -150,9 +156,10 @@ export function TimelinePane(props: {
         aria-valuenow={shown}
         aria-valuemin={Math.min(MIN_TIMELINE_HEIGHT_PX, shown)}
         tabIndex={0}
-        inert={props.frozen}
+        inert={props.frozen === true || folded}
         data-dragging={drag !== null}
-        className="group relative -my-1 h-2 shrink-0 cursor-row-resize touch-none outline-none select-none"
+        data-folded={folded}
+        className="group relative -my-1 h-2 shrink-0 cursor-row-resize touch-none outline-none select-none data-[folded=true]:invisible"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerEnd}
@@ -171,7 +178,8 @@ export function TimelinePane(props: {
         inert={props.frozen}
         className="min-h-0 shrink-0 overflow-hidden rounded-md border data-[frozen=true]:opacity-60"
         data-frozen={props.frozen === true}
-        style={{ height: shown }}
+        data-folded={folded}
+        style={{ height: folded ? TIMELINE_SHORTEST_PX : shown }}
       >
         {props.document === null ? (
           <TimelineSkeleton />

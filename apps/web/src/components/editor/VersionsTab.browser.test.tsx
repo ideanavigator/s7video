@@ -98,10 +98,13 @@ const setReady = (versions: ReadonlyArray<EditVersion>) => {
   };
 };
 
-const renderTab = (handlers: { onPreview?: () => void; onShowCurrent?: () => void } = {}) => {
+const renderTab = (
+  handlers: { onPreview?: () => void; onShowCurrent?: () => void } = {},
+  width = 420,
+) => {
   const container = window.document.createElement("div");
   container.style.height = "600px";
-  container.style.width = "420px";
+  container.style.width = `${width}px`;
   return render(
     <VersionsTab
       projectRef={{ environmentId, projectId }}
@@ -155,6 +158,38 @@ describe("VersionsTab", () => {
       .toHaveAttribute("href", "/env-1/thread-b");
     expect(rows[1]!.getByRole("link", { name: "Open chat" }).query()).toBeNull();
   });
+
+  // S7V-122 AC-8: the tab room shows whole 62 px rows, so every row, its buttons included, fits
+  // one: the Editor's width less its padding at 1180x760 (539 px) and 1440x900 (695 px).
+  it.each([539, 695])(
+    "fits every row, buttons included, in one 62 px row at %i px",
+    async (width) => {
+      await page.viewport(1440, 900);
+      setReady([
+        version(6, { current: true, author: "assistant", threadId: ThreadId.make("thread-b") }),
+        version(5, {
+          tag: "tight cut",
+          author: "assistant",
+          threadId: ThreadId.make("thread-b"),
+          changes: ["Removed 14.2 s of silence in 26 cuts", "Added captions", "Trimmed the ending"],
+        }),
+        version(4, { tag: "a much longer version name" }),
+        version(3),
+      ]);
+      await using screen = await renderTab({}, width);
+      const rows = screen.getByRole("listitem").elements();
+      expect(rows).toHaveLength(4);
+      for (const row of rows) {
+        const box = row.getBoundingClientRect();
+        expect(box.height, row.getAttribute("aria-label") ?? "").toBeLessThanOrEqual(60);
+        for (const control of row.querySelectorAll("button, a")) {
+          const inner = control.getBoundingClientRect();
+          expect(inner.bottom).toBeLessThanOrEqual(box.bottom + 0.5);
+          expect(inner.right).toBeLessThanOrEqual(box.right + 0.5);
+        }
+      }
+    },
+  );
 
   it("should show the empty state before the first version", async () => {
     setReady([]);

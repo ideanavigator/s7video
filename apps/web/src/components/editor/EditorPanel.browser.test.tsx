@@ -243,6 +243,8 @@ const assetsScroller = () =>
   )!;
 
 const PROXY_READY = { proxy: { status: "ready" } } as const;
+/** The chevron's choice (S7V-122): the timeline's tracks over more rows of a list. */
+const SHOW_TRACKS_KEY = "editor-timeline-tracks:v1";
 
 const exportJob = (overrides: Partial<EngineJob> = {}): EngineJob => ({
   id: EngineJobId.make("job-1"),
@@ -278,13 +280,18 @@ describe("EditorPanel", () => {
     await expect.element(button).toBeDisabled();
     await expect.element(button).toHaveAccessibleDescription(BROWSER_ADD_MEDIA_HINT);
     expect(screen.getByText("Drop a clip here", { exact: false }).query()).toBeNull();
-    // The player and the Media tab each say it once.
+    // The player and the Media tab each say it once; Media's "Add media" is in the tab bar
+    // (S7V-122), off, with the hint as its description.
     await screen.getByRole("tab", { name: "Media" }).click();
     const assets = page.elementLocator(document.getElementById("editor-tabpanel-media")!);
     expect(assets.getByText(BROWSER_ADD_MEDIA_HINT).elements()).toHaveLength(1);
+    const tabBar = screen.getByRole("tablist", { name: "Editor views" });
     await expect
-      .element(assets.getByRole("button", { name: "Add media" }))
+      .element(tabBar.getByRole("button", { name: "Add media" }))
       .toHaveAccessibleDescription(BROWSER_ADD_MEDIA_HINT);
+    await expect
+      .element(tabBar.getByRole("button", { name: "Add media" }))
+      .toHaveAttribute("aria-disabled", "true");
     expect(document.querySelector("video")).toBeNull();
   });
 
@@ -1836,6 +1843,15 @@ describe("EditorPanel", () => {
       const inside = (inner: DOMRect, outer: DOMRect) =>
         inner.top >= outer.top - 0.5 && inner.bottom <= outer.bottom + 0.5;
       const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+      /**
+       * The viewer chose the timeline's tracks with the chevron (S7V-122). The S7V-101 cases below
+       * pin the column with the tracks shown; six versions would otherwise fold the timeline,
+       * which the S7V-122 cases cover.
+       */
+      const withTracks = () => {
+        localStorage.setItem(SHOW_TRACKS_KEY, "true");
+        return { [Symbol.dispose]: () => localStorage.removeItem(SHOW_TRACKS_KEY) };
+      };
       const withCanvas = (canvas: { width: number; height: number }) => {
         const ready = state.edit as Extract<ProjectEditState, { _tag: "ready" }>;
         state.edit = {
@@ -1857,6 +1873,7 @@ describe("EditorPanel", () => {
         "gives the player its share at %ix%i with a %s canvas",
         async (w, h, _, canvas) => {
           await page.viewport(w, h);
+          using _tracks = withTracks();
           setState([asset("clip-0")], true);
           withCanvas(canvas);
           state.versions = versions;
@@ -1911,6 +1928,7 @@ describe("EditorPanel", () => {
         "fits whole notices and keeps the column inside at %ix%i, %s, %s",
         async (w, h, which, shape) => {
           await page.viewport(w, h);
+          using _tracks = withTracks();
           setState([asset("clip-0")], true);
           withCanvas(
             shape === "9:16" ? { width: 1080, height: 1920 } : { width: 1920, height: 1080 },

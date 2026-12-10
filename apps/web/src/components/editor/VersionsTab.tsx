@@ -41,6 +41,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "..
 import { Input } from "../ui/input";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 const authorWords = { assistant: "Assistant", you: "You", outside: "Outside the app" } as const;
 const spokenAuthor = {
@@ -110,12 +111,22 @@ function VersionRow(props: VersionsListProps & { readonly version: EditVersion }
           {authorWords[version.author]} · {when}
         </span>
       </div>
-      {/* Actions share the summary's line, so the tab shows four versions at 1440x900 (S7V-076). */}
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <div className="line-clamp-2 min-w-0 flex-1 basis-48 text-xs text-muted-foreground">
-          {summary}
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-1">
+      {/*
+        Actions share the summary's one line, so every row fits the tab room's whole 62 px rows
+        (S7V-076, S7V-122); a long summary is cut, and shows whole on hover.
+      */}
+      <div className="flex items-center gap-2">
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <div className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{summary}</div>
+            }
+          />
+          <TooltipPopup side="top" className="max-w-80">
+            {summary}
+          </TooltipPopup>
+        </Tooltip>
+        <div className="flex shrink-0 items-center gap-1">
           {!version.current && (
             <Button
               size="xs"
