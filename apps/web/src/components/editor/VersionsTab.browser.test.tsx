@@ -191,6 +191,43 @@ describe("VersionsTab", () => {
     },
   );
 
+  // S7V-122: a cut summary shows whole on hover or while keyboard focus is in its row; one that
+  // fits shows no tooltip.
+  it("shows a cut summary whole on keyboard focus, and no tooltip for one that fits", async () => {
+    await page.viewport(1440, 900);
+    const long = [
+      "Split 2 items",
+      "Trimmed an item",
+      "Added a track",
+      "Changed the markers",
+      "Changed an item",
+    ];
+    setReady([
+      version(2, { current: true, changes: ["Deleted from the timeline"] }),
+      version(1, { changes: long }),
+    ]);
+    await using screen = await renderTab({}, 539);
+    const tooltip = () =>
+      window.document.querySelector("[data-slot=tooltip-popup]")?.textContent ?? null;
+    const summaries = screen.getByTestId("version-summary").elements();
+    expect(summaries[1]!.scrollWidth).toBeGreaterThan(summaries[1]!.clientWidth);
+    await userEvent.hover(summaries[1]!);
+    await expect.poll(tooltip).toBe(long.join("; "));
+    await userEvent.unhover(summaries[1]!);
+    await expect.poll(tooltip).toBeNull();
+    // From the keyboard: from the first row's last button, Tab into the second row.
+    screen.getByRole("button", { name: "Name…" }).elements()[0]!.focus();
+    await userEvent.tab();
+    await expect.element(screen.getByRole("button", { name: "Preview" })).toHaveFocus();
+    await expect.poll(tooltip).toBe(long.join("; "));
+    await userEvent.tab();
+    await expect.poll(tooltip).toBe(long.join("; "));
+    // Back in the first row, whose summary fits, nothing shows.
+    await userEvent.keyboard("{Shift>}{Tab}{Tab}{/Shift}");
+    await expect.element(screen.getByRole("button", { name: "Name…" }).first()).toHaveFocus();
+    await expect.poll(tooltip).toBeNull();
+  });
+
   it("should show the empty state before the first version", async () => {
     setReady([]);
     await using screen = await renderTab();
