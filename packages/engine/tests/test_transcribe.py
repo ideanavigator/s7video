@@ -160,8 +160,7 @@ def test_should_never_give_two_transcript_words_the_same_frame(rate: Fraction) -
         assert all(w["endFrame"] > w["startFrame"] for w in frames)
         assert all(b["startFrame"] >= a["endFrame"] for a, b in zip(frames, frames[1:], strict=False))
         assert " ".join(w["text"] for w in frames) == " ".join(w.text for w in words)
-    if rate <= 25:
-        assert shared > 0  # the old rule made such pairs here; at 30 fps and up a frame is under 40 ms
+    assert shared > 0  # the old rule made such pairs: two words with no length at one instant at any rate
 
 
 def test_words_to_frames_ends_a_word_where_the_next_starts_and_joins_words_in_one_frame() -> None:
