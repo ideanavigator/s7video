@@ -285,7 +285,7 @@ describe("EditorPanel", () => {
     await screen.getByRole("tab", { name: "Media" }).click();
     const assets = page.elementLocator(document.getElementById("editor-tabpanel-media")!);
     expect(assets.getByText(BROWSER_ADD_MEDIA_HINT).elements()).toHaveLength(1);
-    const tabBar = screen.getByRole("tablist", { name: "Editor views" });
+    const tabBar = screen.getByTestId("editor-tab-bar");
     await expect
       .element(tabBar.getByRole("button", { name: "Add media" }))
       .toHaveAccessibleDescription(BROWSER_ADD_MEDIA_HINT);

@@ -8,6 +8,9 @@ import { listRoom, type ListRoomInput, PLAYER_CAP_SHARE, TAB_ROW_PX } from "./li
 const FIXED_PX = 16 + 28 + 30 + 40;
 const CONTROLS_PX = 30;
 const SHARE = 0.45;
+/** The timeline's stored height, and its least beside the tracks (`TimelinePane`). */
+const TIMELINE_PX = 272;
+const HINT_LINE_PX = 28;
 
 /**
  * The Editor at a window size, as measured on `main` (S7V-122 Check 1): the panel is the window
@@ -24,17 +27,21 @@ const editor = (
   const playerMinPx = Math.ceil(SHARE * panelHeight) + CONTROLS_PX;
   const [w, h] = canvas === "9:16" ? [1080, 1920] : [1920, 1080];
   const fullWidth = Math.ceil(((panelWidth - 16) * h) / w) + CONTROLS_PX;
+  // One row when the timeline's floor leaves it beside the player's share (`tabsMinPx`).
+  const baseRows = panelHeight - FIXED_PX - 152 - playerMinPx >= TAB_ROW_PX ? 1 : 0;
+  // The tracks as `TimelinePane` clamps them, below the row or the hint.
+  const above = FIXED_PX + playerMinPx + (baseRows === 1 ? TAB_ROW_PX : HINT_LINE_PX);
+  const timelineTracksPx = Math.min(TIMELINE_PX, Math.max(56, panelHeight - Math.max(240, above)));
   return {
     panelHeight,
     roomPx: panelHeight - FIXED_PX,
     playerMinPx,
     playerMaxPx: Math.max(playerMinPx, fullWidth),
     playerCapPx: Math.ceil(PLAYER_CAP_SHARE * panelHeight) + CONTROLS_PX,
-    timelineFloorPx: 152,
+    timelineTracksPx,
     timelineShortestPx: 56,
     rows: 5,
-    // One row when the timeline's floor leaves it beside the player's share (`tabsMinPx`).
-    baseRows: panelHeight - FIXED_PX - 152 - playerMinPx >= TAB_ROW_PX ? 1 : 0,
+    baseRows,
     showTracks: false,
     ...overrides,
   };
@@ -43,7 +50,7 @@ const editor = (
 /** The player area's height once the column is laid out: it takes the room up to its most. */
 const playerOf = (input: ReturnType<typeof editor>) => {
   const room = listRoom(input);
-  const timeline = room.folded ? input.timelineShortestPx : input.timelineFloorPx;
+  const timeline = room.folded ? input.timelineShortestPx : input.timelineTracksPx;
   const left = input.roomPx - timeline - room.tabsMinPx;
   return Math.min(left, room.playerMaxPx ?? left);
 };
@@ -52,7 +59,8 @@ describe("listRoom", () => {
   it.each([
     [1180, 760, 3],
     [1440, 900, 3],
-    [1440, 1500, 5],
+    // The player stops at 60%: the list gets the rest, a row more than it has.
+    [1440, 1500, 6],
   ] as const)(
     "should give the tab room whole rows from the folded timeline at %ix%i",
     (w, h, rows) => {
@@ -76,6 +84,8 @@ describe("listRoom", () => {
       [1440, 900],
       [1440, 1500],
       [1180, 700],
+      [1180, 680],
+      [840, 620],
     ] as const) {
       for (const canvas of ["9:16", "16:9"] as const) {
         for (const rows of [0, 1, 2, 3, 5, 12, 200]) {
@@ -103,23 +113,70 @@ describe("listRoom", () => {
         playerMaxPx: editor(1440, 900, "9:16").playerMaxPx,
       });
     }
-    // Without even one row (a notice took it), nothing folds.
-    expect(listRoom(editor(1440, 900, "9:16", { baseRows: 0 })).folds).toBe(false);
+  });
+
+  it.each([
+    [1180, 680, 2],
+    [1440, 680, 2],
+    // The desktop app's smallest window: the player's share leaves one row.
+    [840, 620, 1],
+  ] as const)(
+    "should fold for rows when not even one fits beside the tracks at %ix%i",
+    (w, h, rows) => {
+      const input = editor(w, h, "9:16");
+      expect(input.baseRows).toBe(0);
+      expect(listRoom(input)).toMatchObject({ folds: true, folded: true });
+      expect(listRoom(input).tabsMinPx).toBe(rows * TAB_ROW_PX);
+      // Chosen, the tracks come back and the tabs give way to the hint again.
+      expect(listRoom({ ...input, showTracks: true })).toMatchObject({
+        folds: true,
+        folded: false,
+        tabsMinPx: 0,
+        playerMaxPx: input.playerMaxPx,
+      });
+    },
+  );
+
+  it("should not fold when even the folded timeline leaves no row", () => {
+    expect(listRoom(editor(840, 500, "9:16"))).toMatchObject({ folds: false, tabsMinPx: 0 });
+  });
+
+  it("should keep the same room for two rows as for many, so the picture changes once", () => {
+    const rooms = [2, 3, 4, 12].map((rows) => listRoom(editor(1440, 900, "9:16", { rows })));
+    expect(new Set(rooms.map((room) => JSON.stringify(room))).size).toBe(1);
+    expect(rooms[0]).toMatchObject({ folded: true, tabsMinPx: 3 * TAB_ROW_PX });
   });
 
   it("should not fold when every row shows beside the tracks", () => {
-    // A wide picture leaves a tall window's tabs eight rows beside the tracks.
+    // A wide picture leaves a tall window's tabs ten rows beside the tracks.
     const room = listRoom(editor(1440, 1500, "16:9"));
-    expect(room).toMatchObject({ folds: false, folded: false, tabsMinPx: 5 * TAB_ROW_PX });
+    expect(room).toMatchObject({ folds: false, folded: false, tabsMinPx: TAB_ROW_PX });
+  });
+
+  it("should keep the tracks as tall as they are while they show (16:9 at 1440x900)", () => {
+    // A wide picture stops at the panel's width, and the tracks keep their 260 px: the tab room
+    // asks only for its one row, so the timeline is never squeezed under its five tracks.
+    const input = editor(1440, 900, "16:9", { rows: 2 });
+    expect(input.timelineTracksPx).toBe(260);
+    expect(listRoom(input)).toMatchObject({ folds: true, folded: true });
+    for (const rows of [1, 2, 6]) {
+      const room = listRoom({ ...input, rows, showTracks: true });
+      expect(room.tabsMinPx, `${rows} rows`).toBe(TAB_ROW_PX);
+      expect(room.folded).toBe(false);
+    }
   });
 
   it("should show the tracks when the viewer chose them, with today's row", () => {
     const input = editor(1440, 900, "9:16", { showTracks: true });
-    expect(listRoom(input)).toEqual({
-      folds: true,
-      folded: false,
-      tabsMinPx: TAB_ROW_PX,
-      playerMaxPx: input.playerMaxPx,
-    });
+    expect(listRoom(input)).toMatchObject({ folds: true, folded: false, tabsMinPx: TAB_ROW_PX });
+  });
+
+  it("should stop the player at 60% beside the tracks while rows are out of view", () => {
+    const input = editor(1440, 1500, "9:16", { showTracks: true });
+    const room = listRoom(input);
+    expect(room).toMatchObject({ folded: false, playerMaxPx: input.playerCapPx });
+    // Two whole rows beside the 272 px tracks, where the uncapped picture left one.
+    const left = input.roomPx - input.timelineTracksPx - input.playerCapPx;
+    expect(Math.floor(left / TAB_ROW_PX)).toBe(2);
   });
 });

@@ -2577,7 +2577,7 @@ describe("comments the assistant resolved", () => {
       }
     });
 
-    it("fades the room's foot while rows wait below, and not once the last row shows", async () => {
+    it("fades the room's foot while rows wait below, and its top while rows wait above", async () => {
       await page.viewport(1440, 900);
       using _tracks = tracksStorage();
       reset();
@@ -2587,15 +2587,22 @@ describe("comments the assistant resolved", () => {
       await using screen = await layout();
       await open("comments");
       const fade = () => document.querySelector("[data-testid=editor-rows-below]");
+      const fadeAbove = () => document.querySelector("[data-testid=editor-rows-above]");
       await expect.poll(fade).not.toBeNull();
-      // It sits on the last whole row's lower edge.
+      expect(fadeAbove()).toBeNull();
+      // It sits on the last whole row's lower edge, over its gutter, not its text.
       const panel = document.getElementById("editor-tabpanel-comments")!.getBoundingClientRect();
-      expect(fade()!.getBoundingClientRect().bottom).toBeCloseTo(panel.bottom, 0);
+      const foot = fade()!.getBoundingClientRect();
+      expect(foot.bottom).toBeCloseTo(panel.bottom, 0);
+      expect(foot.height).toBeLessThanOrEqual(10);
       await act(() => commentRow(comments.at(-1)!).scrollIntoView({ block: "end" }));
       await expect.poll(fade).toBeNull();
-      // Back up, it shows again.
+      await expect.poll(fadeAbove).not.toBeNull();
+      expect(fadeAbove()!.getBoundingClientRect().top).toBeCloseTo(panel.top, 0);
+      // Back up, the foot shows again and the top goes.
       await act(() => commentRow(comments[0]!).scrollIntoView({ block: "start" }));
       await expect.poll(fade).not.toBeNull();
+      await expect.poll(fadeAbove).toBeNull();
       // All five show in a tall window: no fade.
       await screen.unmount();
       await page.viewport(1440, 1500);
@@ -2634,8 +2641,11 @@ describe("comments the assistant resolved", () => {
           const tabPanel = page.elementLocator(document.getElementById("editor-tabpanel-media")!);
           expect(tabPanel.getByText("Media", { exact: true }).query()).toBeNull();
           expect(tabPanel.getByRole("button", { name: "Add media" }).query()).toBeNull();
+          // Beside the tab list, not in it: a tab list owns only tabs.
+          const tabList = screen.getByRole("tablist", { name: "Editor views" });
+          expect(tabList.getByRole("button", { name: "Add media" }).query()).toBeNull();
           const add = screen
-            .getByRole("tablist", { name: "Editor views" })
+            .getByTestId("editor-tab-bar")
             .getByRole("button", { name: "Add media" });
           await add.hover();
           const tooltip = () => document.querySelector("[data-slot=tooltip-popup]")?.textContent;
@@ -2647,7 +2657,10 @@ describe("comments the assistant resolved", () => {
           } else {
             await expect.element(add).toHaveAttribute("aria-disabled", "true");
             await expect.element(add).toHaveAccessibleDescription(BROWSER_ADD_MEDIA_HINT);
-            await expect.poll(tooltip).toBe(BROWSER_ADD_MEDIA_HINT);
+            // The tooltip names the action first, then says where files go instead.
+            await expect
+              .poll(tooltip)
+              .toBe("Add media: drop files into the chat, or use the desktop app for large files.");
           }
           // Only the Media tab offers it.
           await open("versions");
@@ -2655,6 +2668,101 @@ describe("comments the assistant resolved", () => {
         } finally {
           delete window.desktopBridge;
         }
+      },
+    );
+
+    it.each([
+      [1180, 760],
+      [1440, 900],
+    ] as const)(
+      "fades Media's foot as soon as the tab opens with clips below, at %ix%i",
+      async (w, h) => {
+        await page.viewport(w, h);
+        using _tracks = tracksStorage();
+        reset();
+        withClips(6);
+        await using _screen = await layout();
+        await open("media");
+        await expect.poll(() => timeline().getBoundingClientRect().height).toBe(56);
+        // No scroll first: the virtual list lays out its rows late, and the fade is there anyway.
+        await expect
+          .poll(() => document.querySelector("[data-testid=editor-rows-below]"))
+          .not.toBeNull();
+        await expect.poll(() => wholeRows("media").length).toBeGreaterThanOrEqual(3);
+        expect(document.querySelector("[data-testid=editor-rows-above]")).toBeNull();
+      },
+    );
+
+    it.each([
+      [1180, 680, 2],
+      [1440, 680, 2],
+      // The desktop app's smallest window: the player's share leaves room for one row.
+      [840, 620, 1],
+    ] as const)(
+      "folds the tracks for a list in a short window, %ix%i: whole rows, %i",
+      async (w, h, rows) => {
+        await page.viewport(w, h);
+        using _tracks = tracksStorage();
+        reset();
+        fiveOfEach();
+        await using screen = await layout();
+        await expect.element(commentButton()).toBeVisible();
+        // Transcript has no rows to fold for: the hint says why, on its own line, legibly.
+        await screen.getByRole("tab", { name: "Transcript" }).click();
+        const hint = () => document.querySelector<HTMLElement>("[data-testid=editor-tabs-hint]");
+        await expect.poll(hint).not.toBeNull();
+        expect(hint()!.textContent).toBe("Make the window taller to see Transcript.");
+        expect(hint()!.getBoundingClientRect().width).toBeGreaterThan(200);
+        expect(hint()!.scrollHeight).toBeLessThanOrEqual(hint()!.clientHeight + 1);
+        expect(hint()!.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+          timeline().getBoundingClientRect().top,
+        );
+        for (const tab of ["comments", "versions", "media"] as const) {
+          await open(tab);
+          await expect.poll(() => timeline().getBoundingClientRect().height).toBe(56);
+          await expect.poll(() => wholeRows(tab).length).toBe(rows);
+          expect(hint()).toBeNull();
+          const editor = box("[data-testid=editor-panel]");
+          expect(picture().height).toBeGreaterThanOrEqual(0.45 * editor.height - 0.5);
+          expect(box("[data-testid=editor-tab-room]").bottom).toBeLessThanOrEqual(
+            timeline().getBoundingClientRect().top,
+          );
+          expect(timeline().getBoundingClientRect().bottom).toBeLessThanOrEqual(editor.bottom);
+          await page.screenshot({ path: `${ROWS_SHOTS}/short-${tab}-${w}x${h}.png` });
+        }
+        // The tracks, when chosen, come back with the hint.
+        await screen.getByRole("button", { name: "Show the timeline's tracks" }).click();
+        await expect.poll(() => timeline().getBoundingClientRect().height).toBeGreaterThan(56);
+        await expect.poll(hint).not.toBeNull();
+        await expect.element(screen.getByRole("button", { name: "Show more rows" })).toBeVisible();
+      },
+    );
+
+    it.each([2, 6])(
+      "keeps a wide picture's timeline at its height beside the tracks (16:9, 1440x900, %i versions)",
+      async (count) => {
+        await page.viewport(1440, 900);
+        using _tracks = tracksStorage();
+        reset(LANDSCAPE);
+        state.versions = versionsOf(count);
+        await using screen = await layout();
+        await expect.element(commentButton()).toBeVisible();
+        await screen.getByRole("tab", { name: "Transcript" }).click();
+        await expect.poll(() => timeline().getBoundingClientRect().height).toBeGreaterThan(150);
+        const tracks = timeline().getBoundingClientRect().height;
+        // The five tracks show whole (S7V-033).
+        expect(tracks).toBeGreaterThanOrEqual(256);
+        // A row out of view folds the tracks; the arrow brings them back as tall as they were.
+        await open("versions");
+        await expect.poll(() => timeline().getBoundingClientRect().height).toBe(56);
+        await screen.getByRole("button", { name: "Show the timeline's tracks" }).click();
+        await expect.poll(() => timeline().getBoundingClientRect().height).toBe(tracks);
+        await expect
+          .element(screen.getByRole("separator", { name: "Resize timeline" }))
+          .toHaveAttribute("aria-valuenow", String(tracks));
+        await page.screenshot({ path: `${ROWS_SHOTS}/wide-versions-${count}-tracks-1440x900.png` });
+        await screen.getByRole("button", { name: "Show more rows" }).click();
+        await expect.poll(() => timeline().getBoundingClientRect().height).toBe(56);
       },
     );
 

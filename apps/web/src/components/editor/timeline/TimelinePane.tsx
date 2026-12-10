@@ -57,7 +57,8 @@ const MIN_ABOVE_PX = 240;
 export const TIMELINE_SHORTEST_PX = TOOLBAR_PX + TIMELINE_RULER_HEIGHT_PX + BORDER_PX;
 const KEY_STEP_PX = 16;
 
-function storedHeight(): number {
+/** The height the viewer gave the timeline, from local storage. */
+export function storedTimelineHeight(): number {
   try {
     return getLocalStorageItem(HEIGHT_STORAGE_KEY, Schema.Finite) ?? DEFAULT_TIMELINE_HEIGHT_PX;
   } catch {
@@ -80,6 +81,10 @@ const maxHeightIn = (panelHeight: number, minAbove: number): number =>
 const clampHeight = (height: number, maxHeight: number): number =>
   Math.round(Math.min(maxHeight, Math.max(MIN_TIMELINE_HEIGHT_PX, height)));
 
+/** How tall the timeline's tracks show in a panel that keeps `minAbovePx` above them. */
+export const timelineTracksPx = (height: number, panelHeight: number, minAbovePx: number) =>
+  clampHeight(height, maxHeightIn(panelHeight, minAbovePx));
+
 export function TimelinePane(props: {
   readonly projectKey: string;
   readonly document: EditDocument | null;
@@ -100,8 +105,10 @@ export function TimelinePane(props: {
    * divider waits. The stored height is kept for when the tracks come back.
    */
   readonly folded?: boolean | undefined;
+  /** The viewer dragged the divider or used its arrow keys. */
+  readonly onHeightChange?: ((height: number) => void) | undefined;
 }) {
-  const [height, setHeight] = useState(storedHeight);
+  const [height, setHeight] = useState(storedTimelineHeight);
   const [drag, setDrag] = useState<{
     readonly startY: number;
     readonly startHeight: number;
@@ -124,6 +131,7 @@ export function TimelinePane(props: {
   const resize = (next: number) => {
     const clamped = clampHeight(next, maxHeight);
     setHeight(clamped);
+    props.onHeightChange?.(clamped);
     return clamped;
   };
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
@@ -196,6 +204,7 @@ export function TimelinePane(props: {
             mediaById={props.mediaById}
             editing={props.editing}
             pins={props.pins}
+            folded={folded}
           />
         )}
       </section>

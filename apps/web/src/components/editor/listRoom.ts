@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: MIT
 /**
  * The Editor's column while Comments, Versions or Media is open (S7V-122). The player never goes
- * below its share (UX guide rule 3). A list with rows out of view folds the timeline to its ruler,
- * gets `LIST_ROWS` rows, and the player stops at `PLAYER_CAP_SHARE` while rows remain.
+ * below its share (UX guide rule 3). A list with rows out of view folds the timeline to its ruler;
+ * the player then stops at `PLAYER_CAP_SHARE`, and the list gets the rest, `LIST_ROWS` at least.
  */
 
 /** One list row with its gap (`VersionsTab`, `CommentsTab`, `AssetsTab`): the tabs show whole rows. */
 export const TAB_ROW_PX = 62;
-/** While the timeline is folded for a list, the player's picture grows to this share and no further. */
+/** While a list has rows out of view, the player's picture grows to this share and no further. */
 export const PLAYER_CAP_SHARE = 0.6;
 /** Rows a folded list gets before the player grows past its share, while they fit above it. */
 const LIST_ROWS = 3;
@@ -21,12 +21,12 @@ export interface ListRoomInput {
   readonly playerMaxPx: number | undefined;
   /** The player area at `PLAYER_CAP_SHARE` of the panel. */
   readonly playerCapPx: number;
-  /** The timeline with its first rows (its floor), and with its toolbar and ruler only. */
-  readonly timelineFloorPx: number;
+  /** The timeline with its tracks, as tall as it is now; and with its toolbar and ruler only. */
+  readonly timelineTracksPx: number;
   readonly timelineShortestPx: number;
   /** The open list's rows; 0 for the Transcript tab, or while a comment is written. */
   readonly rows: number;
-  /** The rows the tab room gets without a list: 1, or 0 when not even one fits. */
+  /** The rows the tab room gets beside the tracks: 1, or 0 when not even one fits. */
   readonly baseRows: number;
   /** The viewer chose to see the timeline's tracks (the chevron). */
   readonly showTracks: boolean;
@@ -49,27 +49,19 @@ export function listRoom(input: ListRoomInput): ListRoom {
   // The player grows first, so beside the tracks the list has what its full width leaves.
   const unfolded = Math.max(
     baseRows,
-    input.playerMaxPx === undefined ? 0 : fit(input.timelineFloorPx, input.playerMaxPx),
+    input.playerMaxPx === undefined ? 0 : fit(input.timelineTracksPx, input.playerMaxPx),
   );
   const mostFolded = fit(input.timelineShortestPx, playerMinPx);
-  const folds = baseRows > 0 && rows >= 2 && rows > unfolded && mostFolded > unfolded;
-  if (!folds || input.showTracks) {
-    return {
-      folds,
-      folded: false,
-      tabsMinPx: Math.max(baseRows, Math.min(rows, unfolded)) * TAB_ROW_PX,
-      playerMaxPx: input.playerMaxPx,
-    };
-  }
+  const folds = rows >= 2 && rows > unfolded && mostFolded > unfolded;
   const cap = Math.max(playerMinPx, input.playerCapPx);
   const capped = input.playerMaxPx === undefined ? cap : Math.min(input.playerMaxPx, cap);
-  const atCap = fit(input.timelineShortestPx, capped);
-  const shown = Math.min(rows, mostFolded, Math.max(LIST_ROWS, atCap));
-  return {
-    folds,
-    folded: true,
-    tabsMinPx: Math.max(baseRows, shown) * TAB_ROW_PX,
-    // Once every row shows, the player grows into what is left.
-    playerMaxPx: rows <= atCap ? input.playerMaxPx : capped,
-  };
+  const tracksRoom = { tabsMinPx: baseRows * TAB_ROW_PX, folded: false };
+  if (!folds) return { folds, ...tracksRoom, playerMaxPx: input.playerMaxPx };
+  // Beside the tracks, rows still out of view take what the capped player leaves.
+  if (input.showTracks) {
+    return { folds, ...tracksRoom, playerMaxPx: baseRows > 0 ? capped : input.playerMaxPx };
+  }
+  // The same room for two rows as for twenty, so the picture changes size once, at the fold.
+  const reserved = Math.min(mostFolded, Math.max(LIST_ROWS, fit(input.timelineShortestPx, capped)));
+  return { folds, folded: true, tabsMinPx: reserved * TAB_ROW_PX, playerMaxPx: capped };
 }
