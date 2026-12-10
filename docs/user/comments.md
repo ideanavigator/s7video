@@ -17,7 +17,9 @@ While you watch your edit, point at what you want changed instead of describing 
    either, **Space** plays again and **C** starts the next comment.
 
 A dot appears on the timeline's ruler at that moment, and the comment is listed in the **Comments**
-tab with a picture of the frame and your marks.
+tab with a picture of the frame and your marks. While the tab has more comments than fit, the
+timeline shows only its ruler, with the dots, so several comments show at once; the arrow beside
+the tabs brings the timeline's tracks back, and the app remembers your choice.
 
 ## Send your comments to the assistant
 

@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: MIT
 import type { EditDocument } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "../../../index.css";
 
 import engineB from "../../../../../../fixtures/edit-documents/04-engine-b.json";
 import { makePerfEdit } from "../../../../test/fixtures/timeline/perfEdit";
 import { render } from "../../../../test/render";
-import { TimelinePane } from "./TimelinePane";
+import { TIMELINE_SHORTEST_PX, TimelinePane } from "./TimelinePane";
 
 const STORAGE_KEY = "editor-timeline-height:v1";
 
@@ -126,5 +126,57 @@ describe("TimelinePane", () => {
     pane.scroller.dispatchEvent(new Event("scroll"));
     expect(wheel(pane.scroller, 120)).toBe(false);
     await vi.waitFor(() => expect(pane.scroller.scrollLeft).toBe(left + 120));
+  });
+
+  // S7V-122: folded for a list in the tabs, only the toolbar and ruler show, with the pins; a
+  // press on the ruler still seeks, the divider waits, and the stored height comes back.
+  it("folds to its toolbar and ruler with the pins, still seeks, and keeps its height", async () => {
+    await page.viewport(1_280, 900);
+    localStorage.setItem(STORAGE_KEY, "300");
+    const onSeek = vi.fn();
+    const onPin = vi.fn();
+    const container = window.document.createElement("div");
+    container.style.cssText = "display:flex;flex-direction:column;width:900px;height:800px";
+    const pane = (folded: boolean) => (
+      <TimelinePane
+        projectKey="env-1:project-1"
+        document={engineB as unknown as EditDocument}
+        playheadVisible
+        initialFrame={0}
+        onSeek={onSeek}
+        plan={null}
+        projectRef={{ environmentId: "env-1" as never, projectId: "project-1" as never }}
+        mediaById={new Map()}
+        folded={folded}
+        pins={{
+          shownId: null,
+          onPin,
+          pins: [
+            { id: "c1", frame: 30, state: "open", label: "Comment at 0:01" },
+            { id: "c2", frame: 300, state: "sent", label: "Comment at 0:10" },
+          ],
+        }}
+      />
+    );
+    await using screen = await render(pane(true), { container, router: false });
+    const section = () => container.querySelector("section")!.getBoundingClientRect();
+    await vi.waitFor(() => expect(section().height).toBe(TIMELINE_SHORTEST_PX));
+    const divider = screen.getByRole("separator", { name: "Resize timeline" }).query();
+    expect(divider).toBeNull();
+    for (const label of ["Comment at 0:01", "Comment at 0:10"]) {
+      const pin = screen.getByRole("button", { name: label }).element().getBoundingClientRect();
+      expect(pin.top).toBeGreaterThanOrEqual(section().top - 1);
+      expect(pin.bottom).toBeLessThanOrEqual(section().bottom + 1);
+    }
+    await screen.getByRole("button", { name: "Comment at 0:10" }).click();
+    expect(onPin).toHaveBeenCalledWith("c2");
+    const ruler = container.querySelector<HTMLElement>("[data-timeline-ruler]")!;
+    await userEvent.click(ruler, { position: { x: 400, y: 10 } });
+    await vi.waitFor(() => expect(onSeek).toHaveBeenCalled());
+    expect(localStorage.getItem(STORAGE_KEY)).toBe("300");
+    await screen.rerender(pane(false));
+    await vi.waitFor(() => expect(section().height).toBe(300));
+    await expect.element(screen.getByRole("separator", { name: "Resize timeline" })).toBeVisible();
+    localStorage.removeItem(STORAGE_KEY);
   });
 });

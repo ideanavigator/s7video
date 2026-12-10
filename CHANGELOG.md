@@ -159,6 +159,9 @@ from; the per-ticket entries and how this file is compiled are in
   FFmpeg, signs in to ChatGPT for Codex, and no longer opens Apple's "install developer tools"
   window. The installer is not signed yet; the signed one comes with the first shared build.
   (S7V-110)
+- The Media tab lists your clips, with "Add media" as a plus button beside the tabs. Comments,
+  Versions and Media show several rows at once: the timeline folds to its ruler while one of them
+  is open, and an arrow beside the tabs brings the tracks back. (S7V-122)
 
 ### Removed
 
