@@ -222,7 +222,7 @@ Three video tools (S7V-085) call `apps/server/src/comments/AgentComments.ts` and
   (`sent.threadId`) is best-effort and holds only the last chat a comment went to, so a comment
   also counts when a user message of the calling chat tags it and the provider took that message.
   Resolving a comment the store still lists as `open` first marks it sent in that message. The
-  chat's messages are read only when some comment is not already marked for it.
+  chat's messages are read only when some comment is not already marked for it, or was reopened.
 - **A comment sent in two chats is both chats'.** That needs no second mark: `markSent` only
   marks an `open` comment, so the mark names one chat and the other chat is found through its own
   message. In the app this happens when a comment waits in chat A's queue while chat B sends it.
@@ -232,9 +232,12 @@ Three video tools (S7V-085) call `apps/server/src/comments/AgentComments.ts` and
   `running` first and ends `failed` with its start time kept, and a refused start delivered
   nothing (S7V-084's rule).
 - **A reopened comment must be sent again.** Reopening stamps `reopenedAt`; a message from before
-  it no longer counts, and neither does a sent mark older than it. So the assistant cannot tick
-  off again what the creator just reopened, and a reopened comment the creator changed and then
-  resolved by hand is not listed with its new note or shown with its new picture.
+  it no longer counts, and neither does a sent mark older than it or made by such a message. A
+  message queued before the reopen is marked when its turn starts, after it, but it carried the
+  comment as it was (S7V-120). So the assistant cannot tick off again what the creator just
+  reopened, and a reopened comment the creator changed, then resolved by hand or left waiting
+  while that older message went, is not listed with its new note or shown with its new picture.
+  The Comments tab still shows that comment as sent.
 - **A resolution names the reply, not a version.** It stores `{threadId, runId}`. "Fixed in vN" is
   looked up on every read (`CommentView.fixedInVersion`): the newest version that reply made. The
   edit's newest version would be wrong when the reply changed nothing, when the creator edited
@@ -257,9 +260,10 @@ Three video tools (S7V-085) call `apps/server/src/comments/AgentComments.ts` and
   be fetched. When the newest message of the calling chat that carried the comment has
   `stillRemoved` on its record, the tool refuses and draws no frame in its place; sending the
   comment again with its picture lifts that. The flag is read from that message even when it is
-  older than a reopen: a comment dismissed and reopened while its message waits in the queue still
-  went without its picture (S7V-120). When the chat's messages can't be read, the tool refuses
-  every picture rather than guess; listing and resolving fall back on the store's mark.
+  older than a reopen, for a mark whose own message the chat's records don't hold (S7V-120). When
+  the chat's messages can't be read, the tool refuses every picture rather than guess, and a
+  comment the store's mark doesn't name for this chat gets "can't tell" rather than "not sent";
+  listing and resolving fall back on the store's mark.
   `video_frame` can still show the bare frame of any moment: only the saved picture with the marks
   is held back.
 - **The picture reaches the model as MCP image content**, through the same registration as

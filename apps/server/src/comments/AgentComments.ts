@@ -117,8 +117,20 @@ type Delivery = {
   readonly pictureRemoved: boolean;
 };
 
+/** What the calling chat's messages show. */
+type Delivered = {
+  /** The newest started message that carried each comment. */
+  readonly byComment: ReadonlyMap<string, Delivery>;
+  /** When each user message of the chat was written. */
+  readonly writtenAt: ReadonlyMap<string, number>;
+};
+
+const NOTHING_READ: Delivered = { byComment: new Map(), writtenAt: new Map() };
+
 const NEVER_SENT =
   "The user has not sent this comment to you in this chat, so you cannot act on it. Work only on the comments in their message.";
+const CANT_TELL =
+  "The app can't check this chat's messages now, so it can't tell whether the user sent you this comment. Work only on the comments in their message.";
 
 const marksOf = (comment: CommentRecord) =>
   comment.annotation === undefined || comment.annotation.length === 0
@@ -154,7 +166,8 @@ const make = Effect.gen(function* () {
     caller: AgentCommentsCaller,
   ) {
     const found = new Map<string, Delivery>();
-    if (caller.reply === undefined) return Option.some(found);
+    const writtenAt = new Map<string, number>();
+    if (caller.reply === undefined) return Option.some(NOTHING_READ);
     const { threadId } = caller.reply;
     const records = yield* threads
       .getProjectThreadRecords({ projectId: caller.projectId, threadId }, [
@@ -184,10 +197,10 @@ const make = Effect.gen(function* () {
         .map((run) => run.id),
     );
     for (const message of messages) {
-      if (message.role !== "user" || message.runId === null || !started.has(message.runId)) {
-        continue;
-      }
+      if (message.role !== "user") continue;
       const at = DateTime.toEpochMillis(message.createdAt);
+      writtenAt.set(message.id, at);
+      if (message.runId === null || !started.has(message.runId)) continue;
       const tagged = taggedCommentsOf({
         text: message.text,
         records: message.context?.records ?? [],
@@ -198,15 +211,21 @@ const make = Effect.gen(function* () {
         }
       }
     }
-    return Option.some(found);
+    return Option.some<Delivered>({ byComment: found, writtenAt });
   });
 
-  /** The store's sent mark, when it names the calling chat and is not older than a reopen. */
-  const markedHere = (comment: CommentRecord, caller: AgentCommentsCaller) =>
-    comment.state !== "open" &&
-    comment.sent !== undefined &&
-    comment.sent.threadId === caller.reply?.threadId &&
-    comment.sent.at >= (comment.reopenedAt ?? Number.NEGATIVE_INFINITY);
+  /**
+   * The store's sent mark, when it names the calling chat and neither it nor its message is older
+   * than a reopen: a message queued before a reopen is marked when its turn starts, but it carried
+   * the comment as it was then. A message that can't be found leaves the mark's own time.
+   */
+  const markedHere = (comment: CommentRecord, caller: AgentCommentsCaller, read: Delivered) => {
+    if (comment.state === "open" || comment.sent === undefined) return false;
+    if (comment.sent.threadId !== caller.reply?.threadId) return false;
+    if (comment.reopenedAt === undefined) return true;
+    const written = read.writtenAt.get(comment.sent.messageId) ?? Number.POSITIVE_INFINITY;
+    return comment.sent.at >= comment.reopenedAt && written > comment.reopenedAt;
+  };
 
   /** The calling chat's message that gave the assistant this comment, if one did. */
   const deliveryOf = (comment: CommentRecord, delivered: ReadonlyMap<string, Delivery>) => {
@@ -221,13 +240,9 @@ const make = Effect.gen(function* () {
    * Sent in the calling chat and waiting, resolved after it was sent there, or not this
    * assistant's to see: a comment sent only in another chat is as good as never sent.
    */
-  const stateFor = (
-    comment: CommentRecord,
-    caller: AgentCommentsCaller,
-    delivered: ReadonlyMap<string, Delivery>,
-  ) =>
+  const stateFor = (comment: CommentRecord, caller: AgentCommentsCaller, read: Delivered) =>
     comment.state === "dismissed" ||
-    !(markedHere(comment, caller) || deliveryOf(comment, delivered) !== undefined)
+    !(markedHere(comment, caller, read) || deliveryOf(comment, read.byComment) !== undefined)
       ? undefined
       : comment.state === "resolved"
         ? ("resolved" as const)
@@ -249,23 +264,25 @@ const make = Effect.gen(function* () {
       );
     }
     const read =
-      view.comment.state === "dismissed"
-        ? Option.some(new Map<string, Delivery>())
-        : yield* deliveredHere(caller);
-    const delivered = Option.getOrElse(read, () => new Map<string, Delivery>());
+      view.comment.state === "dismissed" ? Option.some(NOTHING_READ) : yield* deliveredHere(caller);
+    const delivered = Option.getOrElse(read, () => NOTHING_READ);
     const state = stateFor(view.comment, caller, delivered);
     if (state === undefined) {
       return yield* failure(
         caller,
         "wrong-state",
-        view.comment.state === "dismissed" ? "The user dismissed this comment." : NEVER_SENT,
+        view.comment.state === "dismissed"
+          ? "The user dismissed this comment."
+          : Option.isNone(read)
+            ? CANT_TELL
+            : NEVER_SENT,
       );
     }
     return {
       view,
       state,
-      delivery: deliveryOf(view.comment, delivered),
-      latest: Option.map(read, (all) => ({ delivery: all.get(view.comment.id) })),
+      delivery: deliveryOf(view.comment, delivered.byComment),
+      latest: Option.map(read, (all) => ({ delivery: all.byComment.get(view.comment.id) })),
     };
   });
 
@@ -277,11 +294,13 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError((error) => failure(caller, "edit-unavailable", error.explanation)));
       const { fps } = edit.document;
       const delivered = snapshot.comments.some(
-        (view) => view.comment.state !== "dismissed" && !markedHere(view.comment, caller),
+        ({ comment }) =>
+          comment.state !== "dismissed" &&
+          (comment.reopenedAt !== undefined || !markedHere(comment, caller, NOTHING_READ)),
       )
         ? // Unreadable messages: listing falls back on the store's mark alone.
-          Option.getOrElse(yield* deliveredHere(caller), () => new Map<string, Delivery>())
-        : new Map<string, Delivery>();
+          Option.getOrElse(yield* deliveredHere(caller), () => NOTHING_READ)
+        : NOTHING_READ;
       const lines = snapshot.comments.flatMap((view): ReadonlyArray<AgentCommentLine> => {
         const state = stateFor(view.comment, caller, delivered);
         if (state === undefined || (state === "resolved" && !options.all)) return [];
