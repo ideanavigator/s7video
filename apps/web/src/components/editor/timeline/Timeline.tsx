@@ -71,8 +71,12 @@ export function Timeline(props: {
   readonly editing?: TimelineEditing | undefined;
   /** Review comments on the ruler (S7V-083). */
   readonly pins?: TimelineComments | undefined;
-  /** Only the toolbar and ruler show (S7V-122): no clip stays chosen out of sight. */
-  readonly folded?: boolean | undefined;
+  /**
+   * Folded for a list (S7V-122): the timeline's height, from its toolbar and ruler up to a few
+   * tracks. Folding, and every change of that height, lets go of the chosen clips, so none stays
+   * chosen (and deletable) once its track is out of sight.
+   */
+  readonly foldedPx?: number | undefined;
 }) {
   const model = timelineModelOf(props.document);
   const { fps } = model;
@@ -115,11 +119,11 @@ export function Timeline(props: {
     editor.setActions(actions);
     controller.setKeyHandler(actions === null ? null : editor.onKeyDown);
   }, [editor, controller, actions]);
-  const folded = props.folded === true;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the selection lives in the editor (outside React): folding the tracks lets go of it, so Delete never removes a clip out of sight
+  const foldedPx = props.foldedPx;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the selection lives in the editor (outside React): folding, or a folded timeline changing height, lets go of it, so Delete never removes a clip out of sight
   useEffect(() => {
-    if (folded) editor.clearSelection();
-  }, [editor, folded]);
+    if (foldedPx !== undefined) editor.clearSelection();
+  }, [editor, foldedPx]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stops the editor's timers and document listeners on unmount
   useEffect(() => () => editor.destroy(), [editor]);
   const [snapshot, setSnapshot] = useState(getSnapshot);

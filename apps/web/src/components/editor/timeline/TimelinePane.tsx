@@ -129,6 +129,7 @@ export function TimelinePane(props: {
       : maxHeightIn(panelHeight, props.minAbovePx ?? MIN_ABOVE_PX);
   const shown = clampHeight(height, maxHeight);
   const folded = props.folded === true;
+  const foldedPx = props.foldedHeightPx ?? TIMELINE_SHORTEST_PX;
 
   const resize = (next: number) => {
     const clamped = clampHeight(next, maxHeight);
@@ -189,7 +190,7 @@ export function TimelinePane(props: {
         className="min-h-0 shrink-0 overflow-hidden rounded-md border data-[frozen=true]:opacity-60"
         data-frozen={props.frozen === true}
         data-folded={folded}
-        style={{ height: folded ? (props.foldedHeightPx ?? TIMELINE_SHORTEST_PX) : shown }}
+        style={{ height: folded ? foldedPx : shown }}
       >
         {props.document === null ? (
           <TimelineSkeleton />
@@ -206,7 +207,7 @@ export function TimelinePane(props: {
             mediaById={props.mediaById}
             editing={props.editing}
             pins={props.pins}
-            folded={folded}
+            foldedPx={folded ? foldedPx : undefined}
           />
         )}
       </section>

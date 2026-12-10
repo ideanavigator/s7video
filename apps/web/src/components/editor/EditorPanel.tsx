@@ -184,10 +184,13 @@ const HINT_PADDING_PX = 16;
 
 /**
  * What the hint says when not even one row of the tab fits (S7V-101, S7V-122). The arrow, when
- * offered, shows rows in one press, so the hint points at it alone.
+ * offered, shows rows in one click, so the hint points at it alone; on its own line, it says
+ * where the arrow is.
  */
-function tabsHint(tabLabel: string, closable: boolean, arrow: boolean): string {
-  if (arrow) return `Press the up arrow (Show more rows) to see ${tabLabel}.`;
+function tabsHint(tabLabel: string, closable: boolean, arrow: boolean, ownLine = false): string {
+  if (arrow) {
+    return `Click the arrow${ownLine ? " beside the tabs" : ""} (Show more rows) to see ${tabLabel}.`;
+  }
   return closable
     ? `Close a notice above or make the window taller to see ${tabLabel}.`
     : `Make the window taller to see ${tabLabel}.`;
@@ -1510,7 +1513,7 @@ export default function EditorPanel(props: {
   const folded = room?.folded === true;
   // Not even one row fits beside the tracks: the hint says why (S7V-101).
   const tabsHidden = tabsCollapsed && !folded && !commenting;
-  const hint = tabsHint(tabLabel, top.closable, room?.folds === true);
+  const hint = tabsHint(tabLabel, top.closable, room?.folds === true, hintOwnLine);
   const roomTabsMin = room?.tabsMinPx ?? tabsMin;
   const chooseTracks = (show: boolean) => {
     setShowTracks(show);

@@ -89,9 +89,9 @@ async function mount(
     },
   });
   const actions = editing(7).actions;
-  const ui = (document: EditDocument, revision: number, folded = false) => (
+  const ui = (document: EditDocument, revision: number, foldedPx?: number) => (
     <Timeline
-      folded={folded}
+      foldedPx={foldedPx}
       projectKey="env-1:project-edit"
       document={document}
       playheadVisible
@@ -327,22 +327,39 @@ describe("Timeline editing (S7V-034)", () => {
   it("lets go of the chosen clip when the tracks fold, so Delete removes nothing out of sight", async () => {
     const view = await mount();
     await using _screen = view.screen;
-    view.pointer("pointerdown", view.block("v3"), view.xOf(350), view.yOf("v3"));
-    view.pointer("pointerup", window.document, view.xOf(350), view.yOf("v3"));
-    await act(async () => {});
-    expect(view.block("v3").dataset.selected).toBe("true");
+    const choose = async (id: string, frame: number) => {
+      view.pointer("pointerdown", view.block(id), view.xOf(frame), view.yOf(id));
+      view.pointer("pointerup", window.document, view.xOf(frame), view.yOf(id));
+      await act(async () => {});
+      expect(view.block(id).dataset.selected).toBe("true");
+    };
     const deleteButton = view.screen.getByRole("button", { name: "Delete", exact: true });
+    const rippleButton = view.screen.getByRole("button", { name: "Ripple delete" });
+    const nothingDeletes = async (id: string) => {
+      expect(view.block(id).dataset.selected).toBe("false");
+      await expect.element(deleteButton).toBeDisabled();
+      await expect.element(rippleButton).toBeDisabled();
+      await view.key("Delete");
+      await view.key("Delete", { shiftKey: true });
+      await view.key("Backspace");
+      expect(view.harness.apply).not.toHaveBeenCalled();
+    };
+    await choose("v3", 350);
     await expect.element(deleteButton).toBeEnabled();
-    await view.screen.rerender(view.ui(edit, 7, true));
-    expect(view.block("v3").dataset.selected).toBe("false");
-    await expect.element(deleteButton).toBeDisabled();
-    await expect.element(view.screen.getByRole("button", { name: "Ripple delete" })).toBeDisabled();
-    await view.key("Delete");
-    await view.key("Delete", { shiftKey: true });
-    await view.key("Backspace");
-    expect(view.harness.apply).not.toHaveBeenCalled();
+    // Folding to the toolbar and ruler lets go of it.
+    await view.screen.rerender(view.ui(edit, 7, 56));
+    await nothingDeletes("v3");
+    // A partial fold (a wide picture, S7V-122) shows some tracks, and a clip there can be
+    // chosen; once the folded timeline changes height, its track may be out of sight, so the
+    // choice goes.
+    await view.screen.rerender(view.ui(edit, 7, 189));
+    await choose("v1", 50);
+    await expect.element(deleteButton).toBeEnabled();
+    await view.screen.rerender(view.ui(edit, 7, 66));
+    await nothingDeletes("v1");
     // Unfolded again, nothing comes back chosen.
     await view.screen.rerender(view.ui(edit, 7));
+    expect(view.block("v1").dataset.selected).toBe("false");
     expect(view.block("v3").dataset.selected).toBe("false");
   });
 

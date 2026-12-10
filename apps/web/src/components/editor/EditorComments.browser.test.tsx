@@ -57,6 +57,7 @@ const commands = vi.hoisted(() => ({
   remove: vi.fn(),
   reopen: vi.fn(),
   dismiss: vi.fn(),
+  apply: vi.fn(async () => ({ _tag: "Success", value: { revision: 8 } })),
 }));
 const toasts = vi.hoisted(() => ({ add: vi.fn() }));
 const confirm = vi.hoisted(() => ({ request: vi.fn(async () => true) }));
@@ -130,8 +131,10 @@ vi.mock(import("../../state/use-atom-command"), () => ({
                 ? commands.reopen
                 : label.endsWith("comments:dismiss")
                   ? commands.dismiss
-                  : // A split or an undo from the timeline's keys: applied, nothing to show.
-                    vi.fn(async () => ({ _tag: "Success", value: { revision: 8 } }));
+                  : label.endsWith("edit:apply")
+                    ? commands.apply
+                    : // A split or an undo from the timeline's keys: applied, nothing to show.
+                      vi.fn(async () => ({ _tag: "Success", value: { revision: 8 } }));
   }) as never,
 }));
 vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
@@ -2744,13 +2747,17 @@ describe("comments the assistant resolved", () => {
         await expect.poll(() => timeline().getBoundingClientRect().height).toBeGreaterThan(56);
         await expect.poll(hint).not.toBeNull();
         await expect.element(screen.getByRole("button", { name: "Show more rows" })).toBeVisible();
-        expect(hint()!.textContent).toBe("Press the up arrow (Show more rows) to see Media.");
+        // On its own line it says where the arrow is; beside it, it needn't.
+        const ownLine = !document.querySelector("[data-testid=editor-tab-bar]")!.contains(hint());
+        expect(hint()!.textContent).toBe(
+          `Click the arrow${ownLine ? " beside the tabs" : ""} (Show more rows) to see Media.`,
+        );
         expect(hint()!.scrollHeight).toBeLessThanOrEqual(hint()!.clientHeight + 1);
         await page.screenshot({ path: `${ROWS_SHOTS}/short-media-tracks-${w}x${h}.png` });
         // Beside the tabs or on its own line, it reads whole on every list tab.
         for (const tab of ["comments", "versions"] as const) {
           await open(tab);
-          await expect.poll(() => hint()?.textContent).toMatch(/^Press the up arrow/u);
+          await expect.poll(() => hint()?.textContent).toMatch(/^Click the arrow/u);
           const shown = hint()!;
           expect(shown.scrollHeight).toBeLessThanOrEqual(shown.clientHeight + 1);
           expect(shown.scrollWidth).toBeLessThanOrEqual(shown.clientWidth + 1);
@@ -2795,6 +2802,82 @@ describe("comments the assistant resolved", () => {
         await expect.poll(() => wholeRows("versions").length).toBe(rows);
       },
     );
+
+    // S7V-122 re-check 2: a wide picture's fold keeps some tracks in view, so a clip there can be
+    // chosen. Once the folded timeline changes height its track may be out of sight: the choice
+    // goes, and nothing deletes a clip the creator can't see.
+    describe("a clip chosen in a partly folded timeline", () => {
+      const toolbarButton = (name: string) =>
+        page
+          .getByRole("toolbar", { name: "Timeline editing" })
+          .getByRole("button", { name, exact: true });
+      const chooseClipA = async () => {
+        const clip = document.querySelector<HTMLElement>('[data-timeline-item="a"]')!;
+        const lane = clip.getBoundingClientRect();
+        expect(lane.bottom).toBeLessThanOrEqual(timeline().getBoundingClientRect().bottom);
+        await userEvent.click(clip, { position: { x: 40, y: lane.height / 2 } });
+        await expect.poll(() => clip.dataset.selected).toBe("true");
+        await expect.element(toolbarButton("Delete")).toBeEnabled();
+      };
+      const nothingDeletes = async () => {
+        await expect
+          .poll(
+            () => document.querySelector<HTMLElement>('[data-timeline-item="a"]')?.dataset.selected,
+          )
+          .not.toBe("true");
+        await expect.element(toolbarButton("Delete")).toBeDisabled();
+        await expect.element(toolbarButton("Ripple delete")).toBeDisabled();
+        document.querySelector<HTMLElement>("[data-testid=timeline-scroller]")?.focus();
+        await userEvent.keyboard("{Delete}");
+        await userEvent.keyboard("{Shift>}{Delete}{/Shift}");
+        await userEvent.keyboard("{Backspace}");
+        expect(commands.apply).not.toHaveBeenCalled();
+      };
+
+      it("lets go of it when the window gets shorter (16:9, 1440x900 to 1440x760)", async () => {
+        await page.viewport(1440, 900);
+        using _tracks = tracksStorage();
+        reset(LANDSCAPE);
+        state.versions = versionsOf(2);
+        commands.apply.mockClear();
+        await using _screen = await layout();
+        await expect.element(commentButton()).toBeVisible();
+        await open("versions");
+        await expect.poll(() => timeline().getBoundingClientRect().height).toBeGreaterThan(152);
+        await chooseClipA();
+        await page.screenshot({ path: `${ROWS_SHOTS}/partial-chosen-1440x900.png` });
+        await page.viewport(1440, 760);
+        await expect.poll(() => timeline().getBoundingClientRect().height).toBe(56);
+        await nothingDeletes();
+        await page.screenshot({ path: `${ROWS_SHOTS}/partial-shorter-1440x760.png` });
+      });
+
+      it.each([
+        ["media", "two clips are imported"],
+        ["versions", "an outside edit adds versions"],
+      ] as const)("lets go of it in %s when %s", async (tab, _when) => {
+        await page.viewport(1440, 900);
+        using _tracks = tracksStorage();
+        reset(LANDSCAPE);
+        state.versions = versionsOf(2);
+        commands.apply.mockClear();
+        await using screen = await layout();
+        await expect.element(commentButton()).toBeVisible();
+        await open(tab);
+        await expect.poll(() => timeline().getBoundingClientRect().height).toBeGreaterThan(152);
+        await chooseClipA();
+        if (tab === "media") withClips(4);
+        else state.versions = versionsOf(6);
+        await screen.rerender(stage());
+        // The room grows to the four rows (the mocked list itself keeps its first render).
+        await expect
+          .poll(() => box("[data-testid=editor-tab-room]").height)
+          .toBeGreaterThanOrEqual(4 * 62);
+        await expect.poll(() => timeline().getBoundingClientRect().height).toBeLessThan(152);
+        await nothingDeletes();
+        await page.screenshot({ path: `${ROWS_SHOTS}/partial-${tab}-grown-1440x900.png` });
+      });
+    });
 
     it("keeps the tracks while the divider makes them taller with a list open (16:9, 1440x1500)", async () => {
       await page.viewport(1440, 1500);
