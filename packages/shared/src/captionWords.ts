@@ -74,6 +74,27 @@ interface ClipWord {
 }
 
 /**
+ * `words` in time order with no two sharing a frame (S7V-119), so a transcript saved before the
+ * engine kept its words apart reads as one saved after. A port of the engine's
+ * `transcript_words.apart`: a word starting inside the one before it ends that one where it
+ * starts; else it starts where that one ends; else (wholly inside it) the two become one word.
+ */
+function apart(words: ReadonlyArray<ClipWord>): ClipWord[] {
+  const out: ClipWord[] = [];
+  for (const word of [...words].sort((left, right) => left.start - right.start)) {
+    if (word.end <= word.start) continue;
+    const last = out.at(-1);
+    if (last === undefined || word.start >= last.end) out.push(word);
+    else if (word.start > last.start) {
+      out[out.length - 1] = { ...last, end: word.start };
+      out.push(word);
+    } else if (word.end > last.end) out.push({ ...word, start: last.end });
+    else out[out.length - 1] = { ...last, text: `${last.text} ${word.text}` };
+  }
+  return out;
+}
+
+/**
  * A caption text fix (S7V-086), kept in the transcript caption track's `metadata.s7.fixes`: the
  * words shown for one stretch of a clip's speech instead of the transcript's. It is tied to the
  * clip's own frames (at the edit's rate), not to a caption item, because items are rebuilt after
@@ -275,12 +296,16 @@ function captionGroups(
   const sourceOf = (media: string, transcript: CaptionTranscript) => {
     let source = sources.get(media);
     if (source === undefined) {
-      source = transcript.words.map((word) => ({
-        // Python's `str.strip()`; the export joins and splits words on whitespace either way.
-        text: word.text.trim(),
-        start: toRate(word.startFrame, transcript.fps, document.fps),
-        end: toRate(word.endFrame, transcript.fps, document.fps),
-      }));
+      source = apart(
+        transcript.words
+          .map((word) => ({
+            // Python's `str.strip()`; the export joins and splits words on whitespace either way.
+            text: word.text.trim(),
+            start: toRate(word.startFrame, transcript.fps, document.fps),
+            end: toRate(word.endFrame, transcript.fps, document.fps),
+          }))
+          .filter((word) => word.text !== ""),
+      );
       for (const fix of fixes) if (fix.media === media) source = fixedWords(source, fix);
       sources.set(media, source);
     }

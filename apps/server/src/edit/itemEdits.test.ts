@@ -600,14 +600,50 @@ describe("a caption text fix lasts (S7V-086 decision 1)", () => {
   });
 });
 
+type Random = (below: number) => number;
+
+/** An irregular transcript whose words don't overlap, and its length in edit frames. */
+const irregularWords = (random: Random) => {
+  const words: Array<CaptionTranscript["words"][number]> = [];
+  let frame = random(5);
+  for (let index = 0; index < 40; index++) {
+    const length = 1 + random(14);
+    words.push({ text: `w${index}`, startFrame: frame, endFrame: frame + length });
+    frame += length + random(7);
+  }
+  return { transcript: { fps: FPS, words }, frames: frame };
+};
+
+/**
+ * Words as the engine saved them before S7V-119, at 25 fps: the aligner's 80 ms steps, one word
+ * in ten with no length, each start moved to its step's middle, then at least one frame each. So
+ * a word with no length can share its frame with the next word.
+ */
+const alignerWords = (random: Random) => {
+  const STEP = 0.08;
+  const frame = (seconds: number) => Math.round(seconds * 25);
+  const words: Array<CaptionTranscript["words"][number]> = [];
+  let at = STEP * random(5);
+  for (let index = 0; index < 40; index++) {
+    const end = at + STEP * (random(10) === 0 ? 0 : 1 + random(6));
+    const start = frame(Math.min(at + STEP / 2, end));
+    words.push({ text: `w${index}`, startFrame: start, endFrame: Math.max(start + 1, frame(end)) });
+    at = end + STEP * random(3);
+  }
+  return { transcript: { fps: { num: 25, den: 1 }, words }, frames: Math.ceil(at * FPS.num) };
+};
+
 describe("after captionText the caption reads the requested text (S7V-086 review finding 1)", () => {
   /**
-   * Seeded: 3,000 edits of one clip in three runs over an irregular transcript whose words don't
-   * overlap, four captionText calls each (a word changed, added, removed or a stretch replaced; one
-   * call in three at a caption's first or last word, where the clip's edge clips the speech).
+   * Seeded: 3,000 edits of one clip in three runs, four captionText calls each (a word changed,
+   * added, removed or a stretch replaced; one call in three at a caption's first or last word,
+   * where the clip's edge clips the speech). The failures, as JSON.
    */
-  it("in 12,000 seeded calls, also after a later rebuild", () => {
-    let seed = 86;
+  const seededCalls = (
+    first: number,
+    transcriptOf: (random: Random) => { transcript: CaptionTranscript; frames: number },
+  ) => {
+    let seed = first;
     const random = (below: number) => {
       seed = (seed * 1103515245 + 12345) & 0x7fffffff;
       return (seed >> 8) % below;
@@ -615,14 +651,8 @@ describe("after captionText the caption reads the requested text (S7V-086 review
     const failures: string[] = [];
     let calls = 0;
     for (let round = 0; round < 3000; round++) {
-      const words: Array<CaptionTranscript["words"][number]> = [];
-      let frame = random(5);
-      for (let index = 0; index < 40; index++) {
-        const length = 1 + random(14);
-        words.push({ text: `w${index}`, startFrame: frame, endFrame: frame + length });
-        frame += length + random(7);
-      }
-      const transcripts = new Map([["a", { fps: FPS, words }]]);
+      const { transcript: words, frames: frame } = transcriptOf(random);
+      const transcripts = new Map([["a", words]]);
       const third = Math.floor(frame / 3);
       let at = 0;
       const clips = [0, third + random(9), 2 * third + random(9)].map((from, index) => {
@@ -687,6 +717,17 @@ describe("after captionText the caption reads the requested text (S7V-086 review
       }
     }
     expect(calls).toBe(12_000);
+    return failures;
+  };
+
+  it("in 12,000 seeded calls over words that don't overlap, also after a later rebuild", () => {
+    const failures = seededCalls(86, irregularWords);
+    expect(failures.length).toBe(0);
+    expect(failures.slice(0, 5)).toEqual([]);
+  });
+
+  it("should handle a caption fix next to a zero-length word: 12,000 seeded calls (S7V-119)", () => {
+    const failures = seededCalls(119, alignerWords);
     expect(failures.length).toBe(0);
     expect(failures.slice(0, 5)).toEqual([]);
   });

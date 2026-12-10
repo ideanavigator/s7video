@@ -96,15 +96,55 @@ describe("mapCaptionWords", () => {
     ]);
     const words = transcript([
       ["across", 25, 65],
+      ["touch", 20, 25],
+      ["after", 65, 70],
+    ]);
+    expect(flat(document, words)).toEqual([
+      [
+        ["touch", 20, 25],
+        ["across", 25, 30],
+      ],
+      [
+        ["across", 30, 35],
+        ["after", 35, 40],
+      ],
+    ]);
+  });
+
+  it("should read old overlapping words without overlap (S7V-119)", () => {
+    // Saved before the engine kept words apart: each word ends where the next starts.
+    const document = edit([
+      [0, 30, 0],
+      [30, 30, 60],
+    ]);
+    const words = transcript([
+      ["across", 25, 65],
       ["touch", 20, 30],
       ["after", 30, 60],
     ]);
     expect(flat(document, words)).toEqual([
       [
-        ["touch", 20, 30],
+        ["touch", 20, 25],
         ["across", 25, 30],
       ],
-      [["across", 30, 35]],
+    ]);
+  });
+
+  it("should handle three words in one frame: they read as one word", () => {
+    const document = edit([[0, 30, 0]]);
+    const words = transcript([
+      ["a", 10, 11],
+      ["b", 10, 11],
+      ["c", 10, 11],
+      ["d", 10, 14],
+      ["e", 12, 20],
+    ]);
+    expect(flat(document, words)).toEqual([
+      [
+        ["a b c", 10, 11],
+        ["d", 11, 12],
+        ["e", 12, 20],
+      ],
     ]);
   });
 

@@ -12,6 +12,7 @@ import http.server
 import json
 import math
 import os
+import random
 import threading
 import wave
 from collections.abc import Iterator
@@ -131,6 +132,55 @@ def test_words_to_frames_counts_from_the_first_video_frame() -> None:
     clock = FrameClock(rate=Fraction(25), audio_start=Fraction(1, 2), video_start=Fraction(1, 10))
     [word] = transcribe.words_to_frames([Word("x", 1.0, 1.2)], clock)
     assert (word["startFrame"], word["endFrame"]) == (35, 40)
+
+
+def aligner_words(seed: int, count: int) -> list[Word]:
+    """Words as the aligner reports them: on its 80 ms steps, one in ten with no length, each
+    start moved to its step's middle as `_transcribe_chunk` does."""
+    rng = random.Random(seed)
+    step, at, words = 0.08, 0.0, []
+    for index in range(count):
+        end = at if rng.random() < 0.1 else at + step * rng.randint(1, 6)
+        start, end = transcribe.shift_to_step_middle(at, end, step)
+        words.append(Word(f"w{index}", start, end, 0.9))
+        at = (at if end == start else end) + step * rng.randint(0, 2)
+    return words
+
+
+@pytest.mark.parametrize("rate", [Fraction(24000, 1001), Fraction(25), Fraction(30), Fraction(60)])
+def test_should_never_give_two_transcript_words_the_same_frame(rate: Fraction) -> None:
+    # S7V-119: every word gets a frame, so a word with no length and the next one could share it.
+    clock = FrameClock(rate=rate)
+    shared = 0
+    for seed in range(40):
+        words = aligner_words(seed, 200)
+        old = [(clock.frame(w.start), max(clock.frame(w.start) + 1, clock.frame(w.end))) for w in words]
+        shared += sum(1 for a, b in zip(old, old[1:], strict=False) if b[0] < a[1])
+        frames = transcribe.words_to_frames(words, clock)
+        assert all(w["endFrame"] > w["startFrame"] for w in frames)
+        assert all(b["startFrame"] >= a["endFrame"] for a, b in zip(frames, frames[1:], strict=False))
+        assert " ".join(w["text"] for w in frames) == " ".join(w.text for w in words)
+    if rate <= 25:
+        assert shared > 0  # the old rule made such pairs here; at 30 fps and up a frame is under 40 ms
+
+
+def test_words_to_frames_ends_a_word_where_the_next_starts_and_joins_words_in_one_frame() -> None:
+    clock = FrameClock(rate=Fraction(25))
+    words = [
+        Word("a", 1.0, 1.0, 0.9),
+        Word("b", 1.0, 1.0, 0.5),
+        Word("c", 1.0, 1.0, 0.7),
+        Word("d", 1.0, 1.2, 0.8),
+        Word("e", 1.12, 1.4, None),
+        Word("f", 1.4, 1.6, 0.6),
+    ]
+    frames = transcribe.words_to_frames(words, clock)
+    assert [(w["text"], w["startFrame"], w["endFrame"], w["confidence"]) for w in frames] == [
+        ("a b c", 25, 26, 0.5),
+        ("d", 26, 28, 0.8),
+        ("e", 28, 35, None),
+        ("f", 35, 40, 0.6),
+    ]
 
 
 def test_near_silence_filter_drops_word() -> None:

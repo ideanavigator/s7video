@@ -850,9 +850,22 @@ def test_words_wholly_in_a_removed_range_are_dropped(tmp_path: Path) -> None:
 
 def test_a_word_crossing_a_cut_keeps_only_its_kept_frames(tmp_path: Path) -> None:
     _, plan = transcript_plan(tmp_path, [(0, 30), (60, 90)])
-    # "across" runs 25-65: frames 25-29 before the cut and 60-64 after it; "touch" ends on the cut.
+    # "across" runs 25-65: frames 25-29 before the cut and 60-64 after it.
+    words = transcript_of([("across", 25, 65), ("touch", 20, 25), ("after", 65, 70)])
+    assert mapped(plan, words) == [[("touch", 20, 25), ("across", 25, 30)], [("across", 30, 35), ("after", 35, 40)]]
+
+
+def test_should_read_old_overlapping_words_without_overlap(tmp_path: Path) -> None:
+    # S7V-119: a transcript saved before words were kept apart. Each word ends where the next starts.
+    _, plan = transcript_plan(tmp_path, [(0, 30), (60, 90)])
     words = transcript_of([("across", 25, 65), ("touch", 20, 30), ("after", 30, 60)])
-    assert mapped(plan, words) == [[("touch", 20, 30), ("across", 25, 30)], [("across", 30, 35)]]
+    assert mapped(plan, words) == [[("touch", 20, 25), ("across", 25, 30)]]
+
+
+def test_should_read_three_words_in_one_frame_as_one(tmp_path: Path) -> None:
+    _, plan = transcript_plan(tmp_path, [(0, 30)])
+    words = transcript_of([("a", 10, 11), ("b", 10, 11), ("c", 10, 11), ("d", 10, 14), ("e", 12, 20)])
+    assert mapped(plan, words) == [[("a b c", 10, 11), ("d", 11, 12), ("e", 12, 20)]]
 
 
 def test_transcript_chunks_never_span_a_join(tmp_path: Path) -> None:
