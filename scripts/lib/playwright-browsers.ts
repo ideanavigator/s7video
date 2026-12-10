@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 s7video contributors
 // SPDX-License-Identifier: MIT
-// @effect-diagnostics nodeBuiltinImport:off - Test-config helper; no Effect runtime.
+// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - Test-config helper; no Effect runtime.
 // The Chromium builds browser tests launch (S7V-125). Other projects on the same Mac replace the
 // shared `ms-playwright` cache with their own Playwright's builds, so tests use a folder of their
 // own, filled by `pnpm test:browsers:install`.
