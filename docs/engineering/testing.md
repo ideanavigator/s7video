@@ -117,7 +117,8 @@ change depends on its behaviour, with its cheapest model.
 ## Running tests locally
 
 There is no CI until Sprint 02, so the author and the reviewer run the gates by hand on the head
-commit:
+commit. Browser tests need s7video's own Chromium build: run `pnpm test:browsers:install` once per
+machine ([browsers for browser tests](../internals/testing.md#browsers-for-browser-tests)).
 
 ```bash
 pnpm fmt:check

@@ -30,6 +30,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
@@ -236,14 +237,25 @@ const send = (
     });
   });
 
-const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
+/**
+ * Starts watching for an event now; the returned effect waits for it. A wiring that never emits
+ * it fails in 10 s of real time, naming the event, not at the runner's two-minute limit (S7V-125).
+ */
+const watch = (what: string, predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
-    return yield* orchestrator.streamDomainEvents.pipe(
+    const fiber = yield* orchestrator.streamDomainEvents.pipe(
       Stream.filter(predicate),
       Stream.take(1),
       Stream.runDrain,
       Effect.forkScoped,
+    );
+    return Fiber.join(fiber).pipe(
+      Effect.timeoutOrElse({
+        duration: "10 seconds",
+        orElse: () => Effect.die(`no ${what} event within 10 s`),
+      }),
+      TestClock.withLive,
     );
   });
 
@@ -258,11 +270,12 @@ it.effect(
           const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
           yield* createThread(cwd);
           const running = yield* watch(
+            "running provider turn",
             (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
           );
           yield* send("first", withComment("c-first", "cut this"), { type: "start_immediately" });
           yield* worker.drain();
-          yield* Fiber.join(running);
+          yield* running;
           assert.deepEqual(yield* reported, [
             { messageId: "message:first", commentIds: ["c-first"] },
           ]);
@@ -277,6 +290,7 @@ it.effect(
 
           const first = started[0]!;
           const waiting = yield* watch(
+            "waiting run",
             (event) =>
               event.type === "run.updated" &&
               event.payload.id === first.runId &&
@@ -298,7 +312,7 @@ it.effect(
             failure: null,
             threadDisposition: "reusable",
           });
-          yield* Fiber.join(waiting);
+          yield* waiting;
           yield* worker.drain();
           yield* orchestrator.resumeQueuedRuns;
           yield* worker.drain();
@@ -320,6 +334,7 @@ it.effect("reports a steered message's comments once the provider took it", () =
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         yield* createThread(cwd);
         const running = yield* watch(
+          "running provider turn",
           (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
         );
         yield* send(
@@ -330,7 +345,7 @@ it.effect("reports a steered message's comments once the provider took it", () =
           },
         );
         yield* worker.drain();
-        yield* Fiber.join(running);
+        yield* running;
         assert.deepEqual(yield* reported, []);
 
         yield* send("steer", withComment("c-steer", "and this"), {
@@ -358,13 +373,14 @@ it.effect("reports nothing for a turn the provider refused to start", () =>
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         yield* createThread(cwd);
         const failed = yield* watch(
+          "failed run",
           (event) => event.type === "run.updated" && event.payload.status === "failed",
         );
         yield* send("refused", withComment("c-refused", "cut this"), {
           type: "start_immediately",
         });
         yield* worker.drain();
-        yield* Fiber.join(failed);
+        yield* failed;
         assert.lengthOf(started, 0);
         assert.deepEqual(yield* reported, []);
       }).pipe(Effect.provide(layer));

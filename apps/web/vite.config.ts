@@ -20,6 +20,7 @@ import {
 } from "@t3tools/shared/devProxy";
 
 import { brandConfigPlugin, loadBrandConfig } from "../../scripts/lib/brand-config.ts";
+import { useTestBrowsers } from "../../scripts/lib/playwright-browsers.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { testMediaDir } from "../../scripts/lib/test-media.ts";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
@@ -28,6 +29,7 @@ import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 
 const repoEnv = loadRepoEnv();
 Object.assign(process.env, repoEnv);
+useTestBrowsers(new URL("./package.json", import.meta.url).pathname, "playwright");
 
 // Signal single-origin dev explicitly; loadRepoEnv can restore deleted URL keys from .env.
 const brand = (await loadBrandConfig()).config;
@@ -136,6 +138,36 @@ const browserTestProject = {
       "pdfjs-dist",
       "sql.js",
       "tiff",
+      // Missed by the dependency scanner (plugin-injected runtimes, or imports it can't follow) and
+      // found only while crawling. On a cold cache a late find re-runs the optimizer, which can
+      // reload a test that already started ("Vite unexpectedly reloaded a test", S7V-125).
+      "@base-ui/react/alert-dialog",
+      "@base-ui/react/checkbox",
+      "@base-ui/react/collapsible",
+      "@base-ui/react/combobox",
+      "@base-ui/react/number-field",
+      "@base-ui/react/popover",
+      "@base-ui/react/toast",
+      "@base-ui/react/toggle",
+      "@base-ui/react/toggle-group",
+      "@daypicker/react",
+      "@dnd-kit/core",
+      "@dnd-kit/modifiers",
+      "@dnd-kit/sortable",
+      "@dnd-kit/utilities",
+      "@pierre/diffs/utils/getFiletypeFromFileName",
+      "@pierre/diffs/utils/parsePatchFiles",
+      "@pierre/trees",
+      "culori/css",
+      "culori/fn",
+      "effect/observability",
+      "effect/reactivity/AsyncResult",
+      "lucide",
+      "morphicons/react",
+      "react/compiler-runtime",
+      "react/jsx-runtime",
+      "use-sync-external-store/with-selector",
+      "zustand/vanilla/shallow",
     ],
   },
   test: {

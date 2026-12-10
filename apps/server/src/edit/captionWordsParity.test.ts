@@ -11,6 +11,7 @@ import { mapCaptionWords } from "@t3tools/shared/captionWords";
 import * as Schema from "effect/Schema";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -37,7 +38,8 @@ const PYTHON = `
 import json, sys
 from s7engine import captions_from_words, timebase
 from s7engine.methods import export
-cases = json.load(sys.stdin)
+with open(sys.argv[1]) as cases_file:
+    cases = json.load(cases_file)
 out = []
 for case in cases:
     edit = case["edit"]
@@ -137,14 +139,47 @@ const textEditCut = (): EditDocument => {
   return documentOf({ num: 30000, den: 1001 }, reference.items);
 };
 
-const pythonGroups = (cases: ReadonlyArray<unknown>) =>
-  JSON.parse(
-    NodeChildProcess.execFileSync(
+/** Long enough for a cold `uv` sync on a loaded machine; a normal run takes seconds. */
+const ENGINE_LIMIT_MS = 120_000;
+
+/**
+ * The cases go in a file and the child's stdin is closed (S7V-125): a stall once left the
+ * engine's Python waiting on its stdin pipe for ten minutes. A hang now fails at the limit with
+ * the child's output.
+ */
+const pythonGroups = (cases: ReadonlyArray<unknown>) => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "s7v-caption-parity-"));
+  try {
+    const input = NodePath.join(dir, "cases.json");
+    NodeFS.writeFileSync(input, JSON.stringify(cases));
+    const run = NodeChildProcess.spawnSync(
       UV!,
-      ["run", "--frozen", "--project", "packages/engine", "python", "-I", "-c", PYTHON],
-      { cwd: REPO, input: JSON.stringify(cases), maxBuffer: 64 * 1024 * 1024 },
-    ).toString(),
-  ) as unknown;
+      ["run", "--frozen", "--project", "packages/engine", "python", "-I", "-c", PYTHON, input],
+      {
+        cwd: REPO,
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: ENGINE_LIMIT_MS,
+        killSignal: "SIGTERM",
+        maxBuffer: 64 * 1024 * 1024,
+      },
+    );
+    if (run.error !== undefined || run.status !== 0) {
+      const how =
+        run.error !== undefined && "code" in run.error && run.error.code === "ETIMEDOUT"
+          ? `did not finish within ${ENGINE_LIMIT_MS / 1000} s`
+          : run.error !== undefined
+            ? `failed: ${run.error.message}`
+            : `exited with ${run.status ?? run.signal}`;
+      const tail = (output: Buffer | null) => output?.toString().slice(-4000).trim() || "(none)";
+      throw new Error(
+        `The engine's map_words (${UV} run … python) ${how}.\nstderr:\n${tail(run.stderr)}\nstdout:\n${tail(run.stdout)}`,
+      );
+    }
+    return JSON.parse(run.stdout.toString()) as unknown;
+  } finally {
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }
+};
 
 const words = transcript.words.map(({ text, startFrame, endFrame }) => ({
   text,
