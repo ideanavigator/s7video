@@ -40,6 +40,8 @@ export interface ListRoom {
   /** The tab room's least height, in whole rows. */
   readonly tabsMinPx: number;
   readonly playerMaxPx: number | undefined;
+  /** The timeline's height: its tracks, or folded, its toolbar and ruler and what is spare. */
+  readonly timelinePx: number;
 }
 
 export function listRoom(input: ListRoomInput): ListRoom {
@@ -55,13 +57,31 @@ export function listRoom(input: ListRoomInput): ListRoom {
   const folds = rows >= 2 && rows > unfolded && mostFolded > unfolded;
   const cap = Math.max(playerMinPx, input.playerCapPx);
   const capped = input.playerMaxPx === undefined ? cap : Math.min(input.playerMaxPx, cap);
-  const tracksRoom = { tabsMinPx: baseRows * TAB_ROW_PX, folded: false };
+  const tracksRoom = {
+    tabsMinPx: baseRows * TAB_ROW_PX,
+    folded: false,
+    timelinePx: input.timelineTracksPx,
+  };
   if (!folds) return { folds, ...tracksRoom, playerMaxPx: input.playerMaxPx };
   // Beside the tracks, rows still out of view take what the capped player leaves.
   if (input.showTracks) {
     return { folds, ...tracksRoom, playerMaxPx: baseRows > 0 ? capped : input.playerMaxPx };
   }
-  // The same room for two rows as for twenty, so the picture changes size once, at the fold.
-  const reserved = Math.min(mostFolded, Math.max(LIST_ROWS, fit(input.timelineShortestPx, capped)));
-  return { folds, folded: true, tabsMinPx: reserved * TAB_ROW_PX, playerMaxPx: capped };
+  // The same room for two rows as for twenty, so the picture changes size once, at the fold. A
+  // picture already at its full width can't change size: the list gets the rows it has, and the
+  // timeline keeps what they leave of its tracks.
+  const fullWidth = input.playerMaxPx !== undefined && input.playerMaxPx <= cap;
+  const reserved = fullWidth
+    ? Math.min(rows, mostFolded)
+    : Math.min(mostFolded, Math.max(LIST_ROWS, fit(input.timelineShortestPx, capped)));
+  const spare = input.roomPx - capped - reserved * TAB_ROW_PX;
+  return {
+    folds,
+    folded: true,
+    tabsMinPx: reserved * TAB_ROW_PX,
+    playerMaxPx: capped,
+    timelinePx: fullWidth
+      ? Math.max(input.timelineShortestPx, Math.min(input.timelineTracksPx, spare))
+      : input.timelineShortestPx,
+  };
 }

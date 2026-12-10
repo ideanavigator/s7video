@@ -175,9 +175,27 @@ const SHOW_TRACKS_STORAGE_KEY = "editor-timeline-tracks:v1";
 const FADE_PX = 10;
 /** The two-line hint that takes the tab room's place when not even one row fits. */
 const HINT_LINE_PX = 28;
-/** The four tabs' labels, and the least width the hint reads in beside them in the tab bar. */
+/** The four tabs' labels until measured; each action beside them (Add media, the arrow). */
 const TABS_PX = 340;
-const HINT_MIN_PX = 180;
+const TAB_ACTION_PX = 32;
+/** The hint's small text per letter, with slack for whole words wrapping; then its padding. */
+const HINT_LETTER_PX = 7;
+const HINT_PADDING_PX = 16;
+
+/**
+ * What the hint says when not even one row of the tab fits (S7V-101, S7V-122). The arrow, when
+ * offered, shows rows in one press, so the hint points at it alone.
+ */
+function tabsHint(tabLabel: string, closable: boolean, arrow: boolean): string {
+  if (arrow) return `Press the up arrow (Show more rows) to see ${tabLabel}.`;
+  return closable
+    ? `Close a notice above or make the window taller to see ${tabLabel}.`
+    : `Make the window taller to see ${tabLabel}.`;
+}
+
+/** Whether the hint reads whole in two lines in `widthPx`. */
+const hintFits = (hint: string, widthPx: number) =>
+  Math.ceil(hint.length / 2) * HINT_LETTER_PX + HINT_PADDING_PX <= widthPx;
 /** The disabled "Add media" in a browser: what it does, and where files go instead. */
 const ADD_MEDIA_OFF_TEXT =
   "Add media: drop files into the chat, or use the desktop app for large files.";
@@ -205,6 +223,15 @@ function listScroller(panel: HTMLElement): HTMLElement | undefined {
       element.scrollHeight > element.clientHeight + 1 &&
       ["auto", "scroll"].includes(getComputedStyle(element).overflowY),
   );
+}
+
+/** Scrolls a tab into view in its sideways-scrolling tab list, and nothing else on the page. */
+function revealTab(list: HTMLElement, tab: Element | null) {
+  if (tab === null) return;
+  const box = list.getBoundingClientRect();
+  const at = tab.getBoundingClientRect();
+  if (at.left < box.left) list.scrollLeft -= box.left - at.left;
+  else if (at.right > box.right) list.scrollLeft += at.right - box.right;
 }
 
 /** Whether a list has rows out of view above, and whether it is scrolled to its end. */
@@ -1162,9 +1189,85 @@ export default function EditorPanel(props: {
       ? TAB_ROW_PX
       : tabsMinPx(panelSize.height, topPx, playerRoom.min);
   const tabsCollapsed = tabsMin < TAB_ROW_PX;
-  // The hint sits beside the tabs; in a panel too narrow to read it there, on its own line.
+  const comments = useProjectComments(projectRef);
+  const commentViews = comments._tag === "ready" ? comments.snapshot.comments : [];
+  const versions = useProjectVersions(projectRef);
+  // The open list's rows (S7V-122): a list with more than the tab room shows folds the timeline.
+  const listCount =
+    tab === "comments"
+      ? comments._tag === "ready"
+        ? commentViews.length + (comments.snapshot.warning === undefined ? 0 : 1)
+        : 0
+      : tab === "versions"
+        ? versions._tag === "ready"
+          ? versions.versions.length
+          : 0
+        : tab === "media" && library._tag === "ready"
+          ? library.snapshot.items.length + library.snapshot.importing.length
+          : 0;
+  const [showTracks, setShowTracks] = useState(storedShowTracks);
+  // The divider's height, so the fold is worked out beside the tracks as tall as they show.
+  const [timelineHeight, setTimelineHeight] = useState(storedTimelineHeight);
+  // What the column keeps above the timeline besides the tab room or its hint, with their gap.
+  const aboveTabsPx =
+    playerRoom === null
+      ? null
+      : PANEL_PADDING_PX + topPx + playerRoom.min + TAB_BAR_PX + COLUMN_GAPS_PX;
+  /** The column's split for `rows` of the open list, with `hintPx` for the hint's own line. */
+  const roomFor = (rows: number, hintPx: number) =>
+    panelSize === null || playerRoom === null || aboveTabsPx === null
+      ? null
+      : listRoom({
+          roomPx:
+            panelSize.height - PANEL_PADDING_PX - topPx - TAB_BAR_PX - COLUMN_GAPS_PX - GAP_PX,
+          playerMinPx: playerRoom.min,
+          playerMaxPx: playerRoom.max,
+          playerCapPx: Math.ceil(PLAYER_CAP_SHARE * panelSize.height) + PLAYER_CONTROLS_PX,
+          timelineTracksPx: timelineTracksPx(
+            timelineHeight,
+            panelSize.height,
+            aboveTabsPx + (tabsCollapsed ? hintPx : GAP_PX + TAB_ROW_PX),
+          ),
+          timelineShortestPx: TIMELINE_SHORTEST_PX,
+          rows,
+          baseRows: tabsCollapsed ? 0 : 1,
+          showTracks,
+        });
+  const tabLabel = TABS.find((entry) => entry.id === tab)?.label ?? "this";
+  // The tab labels' own width, measured, and the chosen tab kept whole when the tab list scrolls
+  // sideways in a narrow panel.
+  const [tabsPx, setTabsPx] = useState(TABS_PX);
+  const tabListElement = useRef<HTMLDivElement | null>(null);
+  const observeTabList = (element: HTMLDivElement | null) => {
+    tabListElement.current = element;
+    return element === null
+      ? undefined
+      : observeResize(element, () => {
+          setTabsPx(element.scrollWidth);
+          revealTab(element, element.querySelector("[role=tab][aria-selected=true]"));
+        });
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the tab list (DOM, outside React) so the newly chosen tab shows whole
+  useEffect(() => {
+    const list = tabListElement.current;
+    if (list !== null) revealTab(list, list.querySelector(`#editor-tab-${tab}`));
+  }, [tab]);
+  // The hint sits beside the tabs and their actions; where it can't read whole there, it takes
+  // its own line. Worked out with the hint beside the tabs, so its place doesn't change the answer.
+  const arrowBeside = roomFor(listCount, 0)?.folds === true;
+  // Its own line only where the timeline keeps at least its toolbar and ruler below it.
   const hintOwnLine =
-    panelSize !== null && panelSize.width - PANEL_PADDING_PX < TABS_PX + HINT_MIN_PX;
+    panelSize !== null &&
+    aboveTabsPx !== null &&
+    panelSize.height - aboveTabsPx - GAP_PX - HINT_LINE_PX >= TIMELINE_SHORTEST_PX &&
+    !hintFits(
+      tabsHint(tabLabel, top.closable, arrowBeside),
+      panelSize.width -
+        PANEL_PADDING_PX -
+        tabsPx -
+        (tab === "media" ? TAB_ACTION_PX : 0) -
+        (arrowBeside ? TAB_ACTION_PX : 0),
+    );
   const hintLinePx = hintOwnLine ? GAP_PX + HINT_LINE_PX : 0;
   // The speech model's notice gives way before the tabs do (UX guide rule 3, S7V-083): when it
   // alone keeps a row of the tabs from fitting, it folds into an icon beside Comment. Worked out
@@ -1264,7 +1367,6 @@ export default function EditorPanel(props: {
         ? undefined
         : Math.floor(tabRoomPx / TAB_ROW_PX) * TAB_ROW_PX,
   };
-  const tabLabel = TABS.find((entry) => entry.id === tab)?.label ?? "this";
 
   const showEdit = () => {
     rememberPlayerFrame(projectKey, 0);
@@ -1313,8 +1415,6 @@ export default function EditorPanel(props: {
     library._tag === "ready" ? library.snapshot.items.map((item) => [item.id, item] as const) : [],
   );
 
-  const comments = useProjectComments(projectRef);
-  const commentViews = comments._tag === "ready" ? comments.snapshot.comments : [];
   const waitingComments = waitingCommentCount(commentViews);
   const playerShowsVideo = view._tag === "play" || view._tag === "play-timeline";
   // Comments go on the main edit only; its canvas is what the marks are placed on.
@@ -1405,59 +1505,21 @@ export default function EditorPanel(props: {
     return () => useCommentCommand.setState({ start: null });
   }, [canStartComment, offerComment]);
 
-  const versions = useProjectVersions(projectRef);
-  // The open list's rows (S7V-122): a list with more than the tab room shows folds the timeline.
-  const listRows = commenting
-    ? 0
-    : tab === "comments"
-      ? comments._tag === "ready"
-        ? commentViews.length + (comments.snapshot.warning === undefined ? 0 : 1)
-        : 0
-      : tab === "versions"
-        ? versions._tag === "ready"
-          ? versions.versions.length
-          : 0
-        : tab === "media" && library._tag === "ready"
-          ? library.snapshot.items.length + library.snapshot.importing.length
-          : 0;
-  const [showTracks, setShowTracks] = useState(storedShowTracks);
-  // The divider's height, so the fold is worked out beside the tracks as tall as they show.
-  const [timelineHeight, setTimelineHeight] = useState(storedTimelineHeight);
-  // What the column keeps above the timeline besides the tab room or its hint, with their gap.
-  const aboveTabsPx =
-    playerRoom === null
-      ? null
-      : PANEL_PADDING_PX + topPx + playerRoom.min + TAB_BAR_PX + COLUMN_GAPS_PX;
-  const room =
-    panelSize === null || playerRoom === null || aboveTabsPx === null
-      ? null
-      : listRoom({
-          roomPx:
-            panelSize.height - PANEL_PADDING_PX - topPx - TAB_BAR_PX - COLUMN_GAPS_PX - GAP_PX,
-          playerMinPx: playerRoom.min,
-          playerMaxPx: playerRoom.max,
-          playerCapPx: Math.ceil(PLAYER_CAP_SHARE * panelSize.height) + PLAYER_CONTROLS_PX,
-          timelineTracksPx: timelineTracksPx(
-            timelineHeight,
-            panelSize.height,
-            aboveTabsPx + (tabsCollapsed ? hintLinePx : GAP_PX + TAB_ROW_PX),
-          ),
-          timelineShortestPx: TIMELINE_SHORTEST_PX,
-          rows: listRows,
-          baseRows: tabsCollapsed ? 0 : 1,
-          showTracks,
-        });
+  const listRows = commenting ? 0 : listCount;
+  const room = roomFor(listRows, hintLinePx);
   const folded = room?.folded === true;
   // Not even one row fits beside the tracks: the hint says why (S7V-101).
   const tabsHidden = tabsCollapsed && !folded && !commenting;
-  const hint = top.closable
-    ? `Close a notice above or make the window taller to see ${tabLabel}.`
-    : `Make the window taller to see ${tabLabel}.`;
+  const hint = tabsHint(tabLabel, top.closable, room?.folds === true);
   const roomTabsMin = room?.tabsMinPx ?? tabsMin;
-  const toggleTracks = () => {
-    const next = !showTracks;
-    setShowTracks(next);
-    storeShowTracks(next);
+  const chooseTracks = (show: boolean) => {
+    setShowTracks(show);
+    storeShowTracks(show);
+  };
+  // A divider resize with a list open is a choice for the tracks, so it never folds them midway.
+  const onTimelineHeight = (height: number) => {
+    setTimelineHeight(height);
+    if (listRows >= 2 && !showTracks) chooseTracks(true);
   };
   // Rows out of view, for the fades at the tab room's edges (S7V-122): from the counts, so a
   // virtual list that lays out its rows late still gets them, then from where the list scrolls.
@@ -1902,6 +1964,7 @@ export default function EditorPanel(props: {
           them. The tab list reaches over the bar's border, so the chosen tab's line still covers it.
         */}
         <div
+          ref={observeTabList}
           role="tablist"
           aria-label="Editor views"
           className={cn(
@@ -1934,7 +1997,7 @@ export default function EditorPanel(props: {
           {room?.folds === true ? (
             <IconAction
               label={room.folded ? "Show the timeline's tracks" : "Show more rows"}
-              onClick={toggleTracks}
+              onClick={() => chooseTracks(!showTracks)}
             >
               {room.folded ? <ChevronDownIcon aria-hidden /> : <ChevronUpIcon aria-hidden />}
             </IconAction>
@@ -2102,7 +2165,8 @@ export default function EditorPanel(props: {
                 : aboveTabsPx + (tabsHidden ? hintLinePx : GAP_PX + roomTabsMin)
           }
           folded={folded && !commenting}
-          onHeightChange={setTimelineHeight}
+          foldedHeightPx={room?.timelinePx}
+          onHeightChange={onTimelineHeight}
         />
       )}
       <ImportDialog

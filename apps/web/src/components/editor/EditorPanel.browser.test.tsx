@@ -2089,8 +2089,12 @@ describe("EditorPanel", () => {
             }
             const hint = document.querySelector("[data-testid=editor-tabs-hint]");
             if (hint !== null) {
+              // With the arrow beside the tabs (S7V-122), the hint points at it instead.
+              const arrow = screen.getByRole("button", { name: "Show more rows" }).query();
               expect(hint.textContent).toBe(
-                "Close a notice above or make the window taller to see Versions.",
+                arrow === null
+                  ? "Close a notice above or make the window taller to see Versions."
+                  : "Press the up arrow (Show more rows) to see Versions.",
               );
               expect(hint.scrollHeight).toBeLessThanOrEqual(hint.clientHeight + 1);
               expect(whole(hint)).toBe(true);

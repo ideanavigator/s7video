@@ -105,6 +105,8 @@ export function TimelinePane(props: {
    * divider waits. The stored height is kept for when the tracks come back.
    */
   readonly folded?: boolean | undefined;
+  /** Folded beside a picture that can't use the room, the timeline keeps this much of it. */
+  readonly foldedHeightPx?: number | undefined;
   /** The viewer dragged the divider or used its arrow keys. */
   readonly onHeightChange?: ((height: number) => void) | undefined;
 }) {
@@ -187,7 +189,7 @@ export function TimelinePane(props: {
         className="min-h-0 shrink-0 overflow-hidden rounded-md border data-[frozen=true]:opacity-60"
         data-frozen={props.frozen === true}
         data-folded={folded}
-        style={{ height: folded ? TIMELINE_SHORTEST_PX : shown }}
+        style={{ height: folded ? (props.foldedHeightPx ?? TIMELINE_SHORTEST_PX) : shown }}
       >
         {props.document === null ? (
           <TimelineSkeleton />

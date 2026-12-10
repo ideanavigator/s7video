@@ -50,7 +50,7 @@ const editor = (
 /** The player area's height once the column is laid out: it takes the room up to its most. */
 const playerOf = (input: ReturnType<typeof editor>) => {
   const room = listRoom(input);
-  const timeline = room.folded ? input.timelineShortestPx : input.timelineTracksPx;
+  const timeline = room.timelinePx;
   const left = input.roomPx - timeline - room.tabsMinPx;
   return Math.min(left, room.playerMaxPx ?? left);
 };
@@ -111,6 +111,7 @@ describe("listRoom", () => {
         folded: false,
         tabsMinPx: TAB_ROW_PX,
         playerMaxPx: editor(1440, 900, "9:16").playerMaxPx,
+        timelinePx: 260,
       });
     }
   });
@@ -160,9 +161,23 @@ describe("listRoom", () => {
     expect(input.timelineTracksPx).toBe(260);
     expect(listRoom(input)).toMatchObject({ folds: true, folded: true });
     for (const rows of [1, 2, 6]) {
+      // A divider resize is a choice for the tracks too (EditorPanel), so it never folds them.
       const room = listRoom({ ...input, rows, showTracks: true });
       expect(room.tabsMinPx, `${rows} rows`).toBe(TAB_ROW_PX);
       expect(room.folded).toBe(false);
+    }
+  });
+
+  it("should give the tracks what a full-width picture can't use, folded (16:9 at 1440x900)", () => {
+    // Two versions: both rows show, and the timeline keeps the rest instead of a blank room.
+    const two = listRoom(editor(1440, 900, "16:9", { rows: 2 }));
+    expect(two).toMatchObject({ folded: true, tabsMinPx: 2 * TAB_ROW_PX, timelinePx: 189 });
+    // Six: the four rows that fit above the share, and the few pixels left.
+    const six = listRoom(editor(1440, 900, "16:9", { rows: 6 }));
+    expect(six).toMatchObject({ folded: true, tabsMinPx: 4 * TAB_ROW_PX, timelinePx: 65 });
+    for (const room of [two, six]) {
+      const input = editor(1440, 900, "16:9");
+      expect(input.roomPx - room.timelinePx - room.tabsMinPx).toBe(input.playerMaxPx);
     }
   });
 

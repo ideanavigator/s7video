@@ -2722,6 +2722,14 @@ describe("comments the assistant resolved", () => {
           await expect.poll(() => timeline().getBoundingClientRect().height).toBe(56);
           await expect.poll(() => wholeRows(tab).length).toBe(rows);
           expect(hint()).toBeNull();
+          // The chosen tab shows whole, even where the tab list scrolls sideways.
+          const list = box("[role=tablist]");
+          await expect
+            .poll(() => {
+              const chosen = box(`#editor-tab-${tab}`);
+              return chosen.left >= list.left - 0.5 && chosen.right <= list.right + 0.5;
+            })
+            .toBe(true);
           const editor = box("[data-testid=editor-panel]");
           expect(picture().height).toBeGreaterThanOrEqual(0.45 * editor.height - 0.5);
           expect(box("[data-testid=editor-tab-room]").bottom).toBeLessThanOrEqual(
@@ -2730,11 +2738,24 @@ describe("comments the assistant resolved", () => {
           expect(timeline().getBoundingClientRect().bottom).toBeLessThanOrEqual(editor.bottom);
           await page.screenshot({ path: `${ROWS_SHOTS}/short-${tab}-${w}x${h}.png` });
         }
-        // The tracks, when chosen, come back with the hint.
+        // The tracks, when chosen, come back with the hint, which points at the arrow first and
+        // reads whole.
         await screen.getByRole("button", { name: "Show the timeline's tracks" }).click();
         await expect.poll(() => timeline().getBoundingClientRect().height).toBeGreaterThan(56);
         await expect.poll(hint).not.toBeNull();
         await expect.element(screen.getByRole("button", { name: "Show more rows" })).toBeVisible();
+        expect(hint()!.textContent).toBe("Press the up arrow (Show more rows) to see Media.");
+        expect(hint()!.scrollHeight).toBeLessThanOrEqual(hint()!.clientHeight + 1);
+        await page.screenshot({ path: `${ROWS_SHOTS}/short-media-tracks-${w}x${h}.png` });
+        // Beside the tabs or on its own line, it reads whole on every list tab.
+        for (const tab of ["comments", "versions"] as const) {
+          await open(tab);
+          await expect.poll(() => hint()?.textContent).toMatch(/^Press the up arrow/u);
+          const shown = hint()!;
+          expect(shown.scrollHeight).toBeLessThanOrEqual(shown.clientHeight + 1);
+          expect(shown.scrollWidth).toBeLessThanOrEqual(shown.clientWidth + 1);
+          await page.screenshot({ path: `${ROWS_SHOTS}/short-${tab}-tracks-${w}x${h}.png` });
+        }
       },
     );
 
@@ -2752,19 +2773,63 @@ describe("comments the assistant resolved", () => {
         const tracks = timeline().getBoundingClientRect().height;
         // The five tracks show whole (S7V-033).
         expect(tracks).toBeGreaterThanOrEqual(256);
-        // A row out of view folds the tracks; the arrow brings them back as tall as they were.
+        // A row out of view folds the tracks. The picture already fills the width, so the list
+        // gets the rows it has and the timeline keeps the rest: no blank room under the rows.
         await open("versions");
-        await expect.poll(() => timeline().getBoundingClientRect().height).toBe(56);
-        await screen.getByRole("button", { name: "Show the timeline's tracks" }).click();
+        const showTracks = screen.getByRole("button", { name: "Show the timeline's tracks" });
+        await expect.element(showTracks).toBeVisible();
+        const rows = Math.min(count, 4);
+        await expect.poll(() => wholeRows("versions").length).toBe(rows);
+        const room = box("[data-testid=editor-tab-room]");
+        expect(room.height - rows * 62).toBeLessThan(62);
+        if (count === 2) expect(timeline().getBoundingClientRect().height).toBeGreaterThan(152);
+        await page.screenshot({ path: `${ROWS_SHOTS}/wide-versions-${count}-folded-1440x900.png` });
+        // The arrow brings the tracks back as tall as they were.
+        await showTracks.click();
         await expect.poll(() => timeline().getBoundingClientRect().height).toBe(tracks);
         await expect
           .element(screen.getByRole("separator", { name: "Resize timeline" }))
           .toHaveAttribute("aria-valuenow", String(tracks));
         await page.screenshot({ path: `${ROWS_SHOTS}/wide-versions-${count}-tracks-1440x900.png` });
         await screen.getByRole("button", { name: "Show more rows" }).click();
-        await expect.poll(() => timeline().getBoundingClientRect().height).toBe(56);
+        await expect.poll(() => wholeRows("versions").length).toBe(rows);
       },
     );
+
+    it("keeps the tracks while the divider makes them taller with a list open (16:9, 1440x1500)", async () => {
+      await page.viewport(1440, 1500);
+      using _tracks = tracksStorage();
+      localStorage.removeItem("editor-timeline-height:v1");
+      reset(LANDSCAPE);
+      state.versions = versionsOf(5);
+      try {
+        await using screen = await layout();
+        await expect.element(commentButton()).toBeVisible();
+        await open("versions");
+        // Every version shows beside the tracks: nothing folds yet.
+        await expect.poll(() => wholeRows("versions").length).toBe(5);
+        const divider = screen.getByRole("separator", { name: "Resize timeline" });
+        await expect.element(divider).toBeVisible();
+        divider.element().focus();
+        let before = Number(divider.element().getAttribute("aria-valuenow"));
+        for (let press = 0; press < 5; press++) {
+          await userEvent.keyboard("{ArrowUp}");
+          await expect
+            .poll(() => Number(divider.element().getAttribute("aria-valuenow")))
+            .toBeGreaterThan(before);
+          before = Number(divider.element().getAttribute("aria-valuenow"));
+          expect(timeline().getBoundingClientRect().height).toBe(before);
+          expect(document.activeElement).toBe(divider.element());
+        }
+        // The resize chose the tracks: the arrow offers the rows, and the choice is kept.
+        expect(
+          screen.getByRole("button", { name: "Show the timeline's tracks" }).query(),
+        ).toBeNull();
+        expect(localStorage.getItem("editor-timeline-tracks:v1")).toBe("true");
+      } finally {
+        localStorage.removeItem("editor-timeline-height:v1");
+      }
+    });
 
     it("keeps the tracks for one row or none, and in comment mode", async () => {
       await page.viewport(1440, 900);
