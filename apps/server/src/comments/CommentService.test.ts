@@ -550,6 +550,97 @@ describe("CommentService", () => {
     ),
   );
 
+  it.effect("should store and clear a left-open reason", () =>
+    withProject((project) =>
+      Effect.gen(function* () {
+        const { comments, projectId, root } = project;
+        const reason = <A>(effect: Effect.Effect<A, { readonly reason: string }>) =>
+          effect.pipe(
+            Effect.flip,
+            Effect.map((error) => error.reason),
+          );
+        const reply = { threadId: ThreadId.make("thread-a"), runId: RunId.make("run-1") };
+        const why = { note: "  I can't make the picture brighter yet ", reply };
+        const made = yield* comment(project, 120, "make this brighter");
+        const { id } = made.comment;
+        const stored = () => JSON.parse(readStore(root)).comments[0];
+
+        // Only a sent comment, or one a message delivered that the store missed.
+        assert.strictEqual(yield* reason(comments.leaveOpen(projectId, id, why)), "wrong-state");
+        const delivered = yield* comments.leaveOpen(projectId, id, {
+          ...why,
+          deliveredIn: message,
+        });
+        assert.strictEqual(delivered.comment.state, "sent");
+        assert.deepInclude(delivered.comment.sent, message);
+        assert.deepInclude(delivered.comment.leftOpen, {
+          ...reply,
+          note: "I can't make the picture brighter yet",
+        });
+        // Kept on disk, and still sent after a restart.
+        assert.strictEqual(stored().leftOpen.note, "I can't make the picture brighter yet");
+        assert.strictEqual((yield* afterRestart(project)).comments[0]!.comment.state, "sent");
+
+        // The same message marked again changes nothing; a new message is a new ask.
+        assert.deepEqual(yield* comments.markSent(projectId, [id], message), []);
+        assert.property(stored(), "leftOpen");
+        const again = { ...message, messageId: MessageId.make("message-2") };
+        const resent = yield* comments.markSent(projectId, [id], again);
+        assert.deepInclude(resent[0]!.comment.sent, again);
+        assert.notProperty(resent[0]!.comment, "leftOpen");
+        assert.notProperty(stored(), "leftOpen");
+
+        // A resolve clears it.
+        yield* comments.leaveOpen(projectId, id, why);
+        const resolved = yield* comments.resolve(projectId, id, { by: "assistant", note: "Done" });
+        assert.notProperty(resolved.comment, "leftOpen");
+        assert.strictEqual(yield* reason(comments.leaveOpen(projectId, id, why)), "wrong-state");
+
+        // A reopen clears it; so does a dismiss.
+        yield* comments.reopen(projectId, id);
+        yield* comments.markSent(projectId, [id], {
+          ...message,
+          messageId: MessageId.make("message-3"),
+        });
+        yield* comments.leaveOpen(projectId, id, why);
+        const dismissed = yield* comments.dismiss(projectId, id);
+        assert.notProperty(dismissed.comment, "leftOpen");
+        assert.strictEqual(yield* reason(comments.leaveOpen(projectId, id, why)), "wrong-state");
+        const reopened = yield* comments.reopen(projectId, id);
+        assert.strictEqual(reopened.comment.state, "open");
+        assert.notProperty(reopened.comment, "leftOpen");
+        assert.notProperty(stored(), "leftOpen");
+      }),
+    ),
+  );
+
+  it.effect("should read a comment file without the left-open field, and one with it", () =>
+    withProject((project) =>
+      Effect.gen(function* () {
+        const { comments, projectId, root } = project;
+        const made = yield* comment(project, 120, "make this brighter");
+        yield* comments.markSent(projectId, [made.comment.id], message);
+        // As the older app writes it: sent, no reason.
+        const older = readStore(root);
+        assert.notInclude(older, "leftOpen");
+        const listed = yield* afterRestart(project);
+        assert.strictEqual(listed.comments[0]!.comment.state, "sent");
+        assert.notProperty(listed.comments[0]!.comment, "leftOpen");
+        assert.notProperty(listed, "warning");
+        // As this app writes it, read back by a fresh service.
+        const file = JSON.parse(older);
+        file.comments[0].leftOpen = { at: 5, note: "Can't do colour yet" };
+        NodeFS.writeFileSync(commentsFile(root), JSON.stringify(file));
+        const reread = yield* afterRestart(project);
+        assert.deepEqual(reread.comments[0]!.comment.leftOpen, {
+          at: 5,
+          note: "Can't do colour yet",
+        });
+        assert.notProperty(reread, "warning");
+      }),
+    ),
+  );
+
   it.effect("removes a comment's picture with it", () =>
     withProject((project) =>
       Effect.gen(function* () {

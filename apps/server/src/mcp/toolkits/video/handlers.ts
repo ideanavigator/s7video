@@ -1032,14 +1032,17 @@ const handlers = {
     }),
   ),
   // No version and no undo step, but the user sees it, so plan-mode and read-only callers are refused.
-  video_comment_resolve: McpToolAccess.actsAsCaller(({ commentId, note }) =>
+  // With `open`, the comment stays sent and shows the assistant's reason (S7V-123).
+  video_comment_resolve: McpToolAccess.actsAsCaller(({ commentId, note, open }) =>
     Effect.gen(function* () {
-      yield* refusePlanMode("resolve a comment");
+      yield* refusePlanMode(open === true ? "leave a comment open" : "resolve a comment");
       const project = yield* callerProject();
       const comments = yield* AgentComments.AgentComments;
-      return yield* comments
-        .resolve(project, commentId, note)
-        .pipe(Effect.mapError(commentFailure));
+      return yield* (open === true ? comments.leaveOpen : comments.resolve)(
+        project,
+        commentId,
+        note,
+      ).pipe(Effect.mapError(commentFailure));
     }),
   ),
 } satisfies McpToolAccess.Handlers<typeof VideoToolkit.tools>;

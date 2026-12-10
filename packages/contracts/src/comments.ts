@@ -100,6 +100,20 @@ export const CommentResolution = Schema.Struct({
 });
 export type CommentResolution = typeof CommentResolution.Type;
 
+/**
+ * The assistant could not do a sent comment and said why (S7V-123). The comment stays sent, so it
+ * is still counted as waiting; a reopen, a new send, a resolve or a dismiss clears it. A file
+ * without it reads as before, and an older app reading one with it drops it.
+ */
+export const CommentLeftOpen = Schema.Struct({
+  at: Schema.Int,
+  /** The assistant's reply that left it open. */
+  threadId: Schema.optionalKey(ThreadId),
+  runId: Schema.optionalKey(RunId),
+  note: Schema.String.check(Schema.isMaxLength(COMMENT_NOTE_MAX)),
+});
+export type CommentLeftOpen = typeof CommentLeftOpen.Type;
+
 export const CommentRecord = Schema.Struct({
   id: CommentId,
   /** Epoch milliseconds. */
@@ -112,6 +126,8 @@ export const CommentRecord = Schema.Struct({
   /** The last message it went to the assistant in. */
   sent: Schema.optionalKey(CommentSent),
   resolution: Schema.optionalKey(CommentResolution),
+  /** Sent, and the assistant could not do it: its reason. */
+  leftOpen: Schema.optionalKey(CommentLeftOpen),
   /** When it was last reopened: a message from before then no longer counts as sending it. */
   reopenedAt: Schema.optionalKey(Schema.Int),
   /** The annotated picture, relative to the project: always `commentStillPath(id)`. */

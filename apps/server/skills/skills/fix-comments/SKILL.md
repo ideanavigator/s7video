@@ -32,17 +32,20 @@ message. If the message has none, say so and stop: never look for other comments
    - captions, a caption look, sound or music, a zoom, the video's shape: the tool and skill for
      that, as if the user had asked in words.
    - anything else (brightness, colour, speed, a blur, a new shot, a font): you cannot do it.
-     Change nothing for that comment.
+     Change nothing for that comment and leave it open (step 5).
    - a note you cannot act on because it is unclear ("fix this" with no mark you can read): do
-     not guess. Leave it open and ask about it in your reply.
+     not guess. Leave it open (step 5) and ask about it in your reply.
 4. Make all the changes in this one reply, so they become one version. Do not export.
 5. After a comment's change went through, call `video_comment_resolve` with its id and a `note`
    that says what you changed in plain words: one short line, 60 characters at most ("Trimmed
    the start by 1.2 s"). The user reads it in a narrow row.
    Resolve only a comment you really fixed. Never resolve one you could not do, one whose tool
-   call failed, or one you only have a question about: it stays open.
+   call failed, or one you only have a question about. Leave each of those open: call
+   `video_comment_resolve` with its id, `open: true` and a `note` that says why, 60 characters at
+   most ("I can't make the picture brighter yet"). The user sees it on the comment.
 6. Reply with one short line per comment, by its time: what you changed, or why it is still open
-   ("0:41 I can't make the picture brighter yet, so that comment is still open."). Use editing
+   ("0:41 I can't make the picture brighter yet, so that comment is still open."), also for the
+   ones you left open with a note. Use editing
    words and seconds, never frame numbers or ids. End with: "Say undo to take the changes back."
 
 Never edit `edit.json` or the comments' files yourself and never use git on them. If a tool

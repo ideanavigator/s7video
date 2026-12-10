@@ -108,7 +108,9 @@ export class CommentService extends Context.Service<
     ) => Effect.Effect<void, CommentsError>;
     /**
      * Marks open comments as sent in one message. Comments already sent, closed or gone are left
-     * alone, so a second send changes nothing. Returns the ones it marked. Server-side only.
+     * alone, so a second send changes nothing; only a sent comment the assistant left open is
+     * marked again, in a message other than its last, and its reason goes. Returns the ones it
+     * marked. Server-side only.
      */
     readonly markSent: (
       projectId: ProjectId,
@@ -127,6 +129,22 @@ export class CommentService extends Context.Service<
       resolution: {
         readonly by: CommentAuthor;
         readonly note?: string | undefined;
+        readonly reply?: { readonly threadId: ThreadId; readonly runId: RunId } | undefined;
+        readonly deliveredIn?:
+          | { readonly threadId: ThreadId; readonly messageId: MessageId }
+          | undefined;
+      },
+    ) => Effect.Effect<CommentView, CommentsError>;
+    /**
+     * The assistant could not do a sent comment (S7V-123): it stays sent, with the reason and the
+     * reply that gave it. `deliveredIn` works as in `resolve`. A reopen, a send in another
+     * message, a resolve or a dismiss clears it.
+     */
+    readonly leaveOpen: (
+      projectId: ProjectId,
+      commentId: CommentId,
+      reason: {
+        readonly note: string;
         readonly reply?: { readonly threadId: ThreadId; readonly runId: RunId } | undefined;
         readonly deliveredIn?:
           | { readonly threadId: ThreadId; readonly messageId: MessageId }
@@ -174,6 +192,9 @@ const parseFile = (text: string): CommentsFile | "newer" | "damaged" => {
   const ids = new Set(file.value.comments.map((comment) => comment.id));
   return ids.size === file.value.comments.length ? file.value : "damaged";
 };
+
+/** A comment without the assistant's "left open" reason. */
+const withoutLeftOpen = ({ leftOpen: _leftOpen, ...rest }: CommentRecord): CommentRecord => rest;
 
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const isPng = (bytes: Uint8Array) =>
@@ -745,8 +766,18 @@ const make = Effect.gen(function* () {
       const marked = yield* mutate(projectId, (comments) => {
         const result: CommentRecord[] = [];
         const next = comments.map((comment) => {
-          if (!wanted.has(comment.id) || comment.state !== "open") return comment;
-          const sent: CommentRecord = { ...comment, state: "sent", sent: { ...message, at } };
+          if (!wanted.has(comment.id)) return comment;
+          // Sent again after the assistant left it open: a new ask, so the old reason goes.
+          const again =
+            comment.state === "sent" &&
+            comment.leftOpen !== undefined &&
+            comment.sent?.messageId !== message.messageId;
+          if (comment.state !== "open" && !again) return comment;
+          const sent: CommentRecord = {
+            ...withoutLeftOpen(comment),
+            state: "sent",
+            sent: { ...message, at },
+          };
           result.push(sent);
           return sent;
         });
@@ -773,7 +804,7 @@ const make = Effect.gen(function* () {
           );
         }
         return Effect.succeed({
-          ...comment,
+          ...withoutLeftOpen(comment),
           // A delivered comment the store missed is marked sent now, in the message that had it.
           ...(comment.state === "open" && resolution.deliveredIn !== undefined
             ? { sent: { ...resolution.deliveredIn, at } }
@@ -790,6 +821,35 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const leaveOpen: CommentService["Service"]["leaveOpen"] = Effect.fn("CommentService.leaveOpen")(
+    function* (projectId, commentId, reason) {
+      const at = yield* Clock.currentTimeMillis;
+      return yield* change(projectId, commentId, (comment) => {
+        const delivered =
+          comment.state === "sent" ||
+          (comment.state === "open" && reason.deliveredIn !== undefined);
+        if (!delivered) {
+          return Effect.fail(
+            wrongState(
+              projectId,
+              comment.state === "open"
+                ? "The assistant can only leave open a comment that was sent to it."
+                : "This comment is already closed.",
+            ),
+          );
+        }
+        return Effect.succeed({
+          ...comment,
+          ...(comment.state === "open" && reason.deliveredIn !== undefined
+            ? { sent: { ...reason.deliveredIn, at } }
+            : {}),
+          state: "sent" as const,
+          leftOpen: { at, ...reason.reply, note: reason.note.trim() },
+        });
+      });
+    },
+  );
+
   const reopen: CommentService["Service"]["reopen"] = Effect.fn("CommentService.reopen")(
     function* (projectId, commentId) {
       const reopenedAt = yield* Clock.currentTimeMillis;
@@ -797,7 +857,7 @@ const make = Effect.gen(function* () {
         if (comment.state !== "resolved" && comment.state !== "dismissed") {
           return Effect.fail(wrongState(projectId, "This comment is already open."));
         }
-        const { resolution: _resolution, ...rest } = comment;
+        const { resolution: _resolution, leftOpen: _leftOpen, ...rest } = comment;
         return Effect.succeed({ ...rest, state: "open" as const, reopenedAt });
       });
     },
@@ -807,7 +867,7 @@ const make = Effect.gen(function* () {
     function* (projectId, commentId) {
       return yield* change(projectId, commentId, (comment) =>
         comment.state === "open" || comment.state === "sent"
-          ? Effect.succeed({ ...comment, state: "dismissed" as const })
+          ? Effect.succeed({ ...withoutLeftOpen(comment), state: "dismissed" as const })
           : Effect.fail(wrongState(projectId, "This comment is already closed.")),
       );
     },
@@ -821,6 +881,7 @@ const make = Effect.gen(function* () {
     remove,
     markSent,
     resolve,
+    leaveOpen,
     reopen,
     dismiss,
     still,
