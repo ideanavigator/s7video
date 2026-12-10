@@ -252,6 +252,8 @@ from; the per-ticket entries and how this file is compiled are in
   them. (S7V-114)
 - A comment picture you take out of a message stays out, even if the chat can't be read or you
   dismiss and reopen the comment before it goes. (S7V-120)
+- A caption fix reads exactly as asked, even where the speech model timed two words onto one
+  instant. A neighbouring word could, rarely, vanish or stay. (S7V-119)
 
 ### Security
 

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
-from . import captions_ass, timebase
+from . import captions_ass, timebase, transcript_words
 
 
 @dataclass(frozen=True)
@@ -51,23 +51,39 @@ def _to_rate(frame: int, scale: Fraction) -> int:
     return math.floor(frame * scale + Fraction(1, 2))
 
 
+def _clip_words(transcript: dict[str, Any], rate: Fraction) -> list[captions_ass.Word]:
+    """A transcript's words in clip frames at `rate`, none sharing a frame (S7V-119): a transcript
+    saved before `words_to_frames` kept words apart is read as if it had."""
+    scale = rate / timebase.from_rational(transcript["fps"])
+    words = [
+        (text, _to_rate(word["startFrame"], scale), _to_rate(word["endFrame"], scale))
+        for word in transcript["words"]
+        if (text := str(word["text"]).strip())
+    ]
+    return [
+        captions_ass.Word(" ".join(words[index][0] for index in members), start, end)
+        for start, end, members in transcript_words.apart([(start, end) for _, start, end in words])
+    ]
+
+
 def map_words(segments: list[Any], transcripts: dict[str, dict[str, Any]], rate: Fraction) -> list[list[captions_ass.Word]]:
     """The kept words on the timeline, one list per uncut run, in timeline order."""
     groups: list[list[captions_ass.Word]] = []
+    sources: dict[str, list[captions_ass.Word]] = {}
     for run in _runs(segments):
         transcript = transcripts.get(run.media)
         if transcript is None:
             continue
-        scale = rate / timebase.from_rational(transcript["fps"])
+        if run.media not in sources:
+            sources[run.media] = _clip_words(transcript, rate)
         low, high = run.source_in, run.source_in + run.frames
         words: list[captions_ass.Word] = []
-        for word in transcript["words"]:
-            text = str(word["text"]).strip()
-            start = max(_to_rate(word["startFrame"], scale), low)
-            end = min(_to_rate(word["endFrame"], scale), high)
-            if text and end > start:
+        for word in sources[run.media]:
+            start = max(word.start, low)
+            end = min(word.end, high)
+            if end > start:
                 shift = run.timeline_start - low
-                words.append(captions_ass.Word(text, start + shift, end + shift))
+                words.append(captions_ass.Word(word.text, start + shift, end + shift))
         words.sort(key=lambda word: word.start)
         if words:
             groups.append(words)
