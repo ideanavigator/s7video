@@ -850,9 +850,12 @@ def test_words_wholly_in_a_removed_range_are_dropped(tmp_path: Path) -> None:
 
 def test_a_word_crossing_a_cut_keeps_only_its_kept_frames(tmp_path: Path) -> None:
     _, plan = transcript_plan(tmp_path, [(0, 30), (60, 90)])
-    # "across" runs 25-65: frames 25-29 before the cut and 60-64 after it.
-    words = transcript_of([("across", 25, 65), ("touch", 20, 25), ("after", 65, 70)])
-    assert mapped(plan, words) == [[("touch", 20, 25), ("across", 25, 30)], [("across", 30, 35), ("after", 35, 40)]]
+    # "across" runs 25-65: frames 25-29 before the cut and 60-64 after it; "last" ends exactly where the kept range ends, kept whole.
+    words = transcript_of([("across", 25, 65), ("touch", 20, 25), ("after", 65, 70), ("last", 85, 90)])
+    assert mapped(plan, words) == [
+        [("touch", 20, 25), ("across", 25, 30)],
+        [("across", 30, 35), ("after", 35, 40), ("last", 55, 60)],
+    ]
 
 
 def test_should_read_old_overlapping_words_without_overlap(tmp_path: Path) -> None:

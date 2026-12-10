@@ -98,6 +98,8 @@ describe("mapCaptionWords", () => {
       ["across", 25, 65],
       ["touch", 20, 25],
       ["after", 65, 70],
+      // Ends exactly where the kept range ends: kept whole.
+      ["last", 85, 90],
     ]);
     expect(flat(document, words)).toEqual([
       [
@@ -107,6 +109,7 @@ describe("mapCaptionWords", () => {
       [
         ["across", 30, 35],
         ["after", 35, 40],
+        ["last", 55, 60],
       ],
     ]);
   });

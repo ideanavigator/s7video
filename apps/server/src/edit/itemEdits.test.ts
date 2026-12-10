@@ -615,22 +615,41 @@ const irregularWords = (random: Random) => {
 };
 
 /**
- * Words as the engine saved them before S7V-119, at 25 fps: the aligner's 80 ms steps, one word
- * in ten with no length, each start moved to its step's middle, then at least one frame each. So
- * a word with no length can share its frame with the next word.
+ * Words as the engine saved them before S7V-119, at 25 or 24000/1001 fps: the aligner's 80 ms
+ * steps, one word in ten with no length, one in twenty starting a step before the word before it
+ * ends (as where two chunks meet), each start moved to its step's middle, then at least one frame
+ * each. So words can share frames in each of the three ways `overlapKinds` counts.
  */
 const alignerWords = (random: Random) => {
   const STEP = 0.08;
-  const frame = (seconds: number) => Math.round(seconds * 25);
+  const fps = random(2) === 0 ? { num: 25, den: 1 } : { num: 24000, den: 1001 };
+  const frame = (seconds: number) => Math.round((seconds * fps.num) / fps.den);
   const words: Array<CaptionTranscript["words"][number]> = [];
-  let at = STEP * random(5);
+  // The audio's clock starts up to 40 ms off the video's frames.
+  let at = STEP * random(5) + random(40) / 1000;
   for (let index = 0; index < 40; index++) {
-    const end = at + STEP * (random(10) === 0 ? 0 : 1 + random(6));
+    const steps = random(10) === 0 ? 0 : 1 + random(6);
+    const end = at + STEP * steps;
     const start = frame(Math.min(at + STEP / 2, end));
     words.push({ text: `w${index}`, startFrame: start, endFrame: Math.max(start + 1, frame(end)) });
-    at = end + STEP * random(3);
+    at = steps >= 2 && random(20) === 0 ? end - STEP : end + STEP * random(3);
   }
-  return { transcript: { fps: { num: 25, den: 1 }, words }, frames: Math.ceil(at * FPS.num) };
+  return { transcript: { fps, words }, frames: Math.ceil(at * FPS.num) + 3 };
+};
+
+/** How each word that starts inside the word before it lies: the three cases `apart` mends. */
+const overlapKinds = (
+  words: CaptionTranscript["words"],
+  kinds = { startsLater: 0, endsLater: 0, inside: 0 },
+) => {
+  words.slice(1).forEach((word, index) => {
+    const before = words[index]!;
+    if (word.startFrame >= before.endFrame) return;
+    if (word.startFrame > before.startFrame) kinds.startsLater++;
+    else if (word.endFrame > before.endFrame) kinds.endsLater++;
+    else kinds.inside++;
+  });
+  return kinds;
 };
 
 describe("after captionText the caption reads the requested text (S7V-086 review finding 1)", () => {
@@ -727,7 +746,16 @@ describe("after captionText the caption reads the requested text (S7V-086 review
   });
 
   it("should handle a caption fix next to a zero-length word: 12,000 seeded calls (S7V-119)", () => {
-    const failures = seededCalls(119, alignerWords);
+    const kinds = overlapKinds([]);
+    const failures = seededCalls(119, (random) => {
+      const made = alignerWords(random);
+      overlapKinds(made.transcript.words, kinds);
+      return made;
+    });
+    expect(
+      Object.values(kinds).every((count) => count > 0),
+      JSON.stringify(kinds),
+    ).toBe(true);
     expect(failures.length).toBe(0);
     expect(failures.slice(0, 5)).toEqual([]);
   });
