@@ -89,8 +89,9 @@ async function mount(
     },
   });
   const actions = editing(7).actions;
-  const ui = (document: EditDocument, revision: number) => (
+  const ui = (document: EditDocument, revision: number, folded = false) => (
     <Timeline
+      folded={folded}
       projectKey="env-1:project-edit"
       document={document}
       playheadVisible
@@ -320,6 +321,29 @@ describe("Timeline editing (S7V-034)", () => {
     expect(view.harness.undo).toHaveBeenCalledTimes(1);
     await view.key("z", { metaKey: true, shiftKey: true });
     expect(view.harness.redo).toHaveBeenCalledTimes(1);
+  });
+
+  // S7V-122: folding the tracks for a list hides the chosen clip, so it lets go of it.
+  it("lets go of the chosen clip when the tracks fold, so Delete removes nothing out of sight", async () => {
+    const view = await mount();
+    await using _screen = view.screen;
+    view.pointer("pointerdown", view.block("v3"), view.xOf(350), view.yOf("v3"));
+    view.pointer("pointerup", window.document, view.xOf(350), view.yOf("v3"));
+    await act(async () => {});
+    expect(view.block("v3").dataset.selected).toBe("true");
+    const deleteButton = view.screen.getByRole("button", { name: "Delete", exact: true });
+    await expect.element(deleteButton).toBeEnabled();
+    await view.screen.rerender(view.ui(edit, 7, true));
+    expect(view.block("v3").dataset.selected).toBe("false");
+    await expect.element(deleteButton).toBeDisabled();
+    await expect.element(view.screen.getByRole("button", { name: "Ripple delete" })).toBeDisabled();
+    await view.key("Delete");
+    await view.key("Delete", { shiftKey: true });
+    await view.key("Backspace");
+    expect(view.harness.apply).not.toHaveBeenCalled();
+    // Unfolded again, nothing comes back chosen.
+    await view.screen.rerender(view.ui(edit, 7));
+    expect(view.block("v3").dataset.selected).toBe("false");
   });
 
   // S7V-101: "click a clip, press S" splits where the click was; S off every clip says why.
