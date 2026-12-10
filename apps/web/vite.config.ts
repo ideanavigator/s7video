@@ -20,6 +20,7 @@ import {
 } from "@t3tools/shared/devProxy";
 
 import { brandConfigPlugin, loadBrandConfig } from "../../scripts/lib/brand-config.ts";
+import { useTestBrowsers } from "../../scripts/lib/playwright-browsers.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { testMediaDir } from "../../scripts/lib/test-media.ts";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
@@ -28,6 +29,7 @@ import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 
 const repoEnv = loadRepoEnv();
 Object.assign(process.env, repoEnv);
+useTestBrowsers(new URL("./package.json", import.meta.url).pathname, "playwright");
 
 // Signal single-origin dev explicitly; loadRepoEnv can restore deleted URL keys from .env.
 const brand = (await loadBrandConfig()).config;

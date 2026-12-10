@@ -17,6 +17,7 @@ Rules for writing tests, and for asking for them in review. AGENTS.md summarises
   - `it.effect` runs on a `TestClock`; `Effect.sleep` only advances through `TestClock.adjust`. `it.live` is wall-clock and only for subprocess or network fixtures.
   - No `yieldNow` or `sleep` polling loops. Await the `Deferred`, take from the `Queue`, or drain the worker.
   - No per-test timeout argument or `retry`. The project timeout is the ceiling, and flaky tests are fixed, not retried.
+  - A wait that a broken wiring would leave hanging (a store's stream, a domain event, a subprocess) gets a limit that fails fast and says what it waited for: 10 s of real time for an in-process milestone (`Effect.timeoutOrElse`, under `TestClock.withLive` in `it.effect`), and a `timeout` that reports the child's output for a subprocess. The limit only turns a hang into a clear failure; the test must never need it to pass (S7V-125).
   - No `performance.now()` or `Date.now()` deltas. Assert on events and counts, not elapsed time.
   - Browser tests assert through `expect.element` or `vi.waitFor`, never `requestAnimationFrame` or `transitionend`.
   - `vi.mock` factories must not spread a real module that pulls in Shiki or the diff workers.
@@ -41,3 +42,13 @@ Rules for writing tests, and for asking for them in review. AGENTS.md summarises
     expect(onSave).toHaveBeenCalledWith("Title");
   });
   ```
+
+## Browsers for browser tests
+
+Web browser tests (Vitest's Playwright provider) and the server's `src/preview` tests launch Playwright's headless Chromium. Other projects on the same Mac replace the shared `~/Library/Caches/ms-playwright` with their own Playwright's builds, so the test configs point Playwright at s7video's own folder, `~/Library/Caches/s7video-playwright` (`scripts/lib/playwright-browsers.ts`; an explicit `PLAYWRIGHT_BROWSERS_PATH` wins). Run `pnpm test:browsers:install` once per machine and again after a Playwright upgrade: it installs the build each package's Playwright needs, downloads nothing when it is there, and prints the folder and its size. A test run whose build is missing warns with that command before Chromium fails to launch.
+
+Playwright reads the variable once, when it loads, so the configs set it before anything imports Playwright, and only in a Vitest run: builds and dev servers keep their own browser.
+
+## Dev homes start on Replay
+
+A dev server (`vp run dev`) seeds the free `Replay (dev)` provider, and makes it the default model when the home has none, so a new thread in a fresh dev home sends to Replay, not to the first paid provider (S7V-125). A default the developer picked stays, and a Replay turned off is not made the default. Packaged and desktop builds have no dev URL and seed neither. To use Codex in a dev home, see [Codex in a dev home](./providers.md#codex-in-a-dev-home).
