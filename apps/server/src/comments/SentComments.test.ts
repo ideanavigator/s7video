@@ -225,7 +225,8 @@ describe("SentCommentsReactor", () => {
         const second = yield* comment(30, "too loud");
         const untagged = yield* comment(60, "not in the message");
         const records = [first, second].map((id) => commentRecord(id, projectId));
-        // The reactor writes on its own fiber; the store's own stream says when it has.
+        // The reactor writes on its own fiber; the store's own stream says when it has. A wiring
+        // that never writes fails here in seconds, not at the runner's two-minute limit (S7V-125).
         const until = (commentId: string, state: string) =>
           comments.subscribe(projectId).pipe(
             Stream.map((snapshot) => snapshot.comments.find((v) => v.comment.id === commentId)),
@@ -233,6 +234,15 @@ describe("SentCommentsReactor", () => {
             Stream.take(1),
             Stream.runDrain,
             Effect.orDie,
+            Effect.timeoutOrElse({
+              duration: "10 seconds",
+              orElse: () =>
+                Effect.flatMap(stateOf(commentId), (now) =>
+                  Effect.die(
+                    `comment ${commentId} never became "${state}" within 10 s; it is ${JSON.stringify(now)}`,
+                  ),
+                ),
+            }),
             Effect.andThen(stateOf(commentId)),
           );
 

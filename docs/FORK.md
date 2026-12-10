@@ -851,6 +851,27 @@ main checkout keeps the shared `s7video-dev` profile, and packaged builds ignore
 - `app/DesktopUserData.ts`: `resolveUserDataPath` uses that folder for an unpackaged dev app, and
   the branded profile folder otherwise.
 
+## Dev and test tooling (S7V-125)
+
+A dev home starts on the free replay provider, and the tests that could hang or reload fail fast.
+
+- `apps/server/src/provider/ProviderInstanceRegistryHydration.ts`: **this changes upstream
+  behaviour in dev servers.** `seedDevReplayInstance` also makes `Replay (dev)` the default model
+  when the home has none and Replay is on, so a new thread no longer takes the first (paid)
+  provider. Packaged and desktop builds, which have no dev URL, are unchanged. Its test file gains
+  the cases.
+- `apps/web/vite.config.ts` and `apps/server/vite.config.ts`: a Vitest run points Playwright at
+  s7video's own browsers folder (`scripts/lib/playwright-browsers.ts`, filled by
+  `pnpm test:browsers:install`); the web browser project also pre-bundles the 27 packages the
+  dependency scanner misses, so a cold cache optimizes once. `apps/web/tsconfig.json` lists the
+  helper, and the root `package.json` gains the script.
+- `.github/workflows/ci.yml` (`test_web`, `test_server`) and `.github/workflows/release.yml` (the
+  web and server test jobs): a step sets `PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright`, the
+  folder their existing steps install into and cache, which the helper honours. The upstream install,
+  cache and system-dependency steps are unchanged.
+- `docs/internals/testing.md` and `docs/internals/providers.md`: the wait limits, the browsers
+  folder, the Replay default and Codex in a dev home.
+
 ## Packaged builds after the strip (S7V-111)
 
 S7V-002 removed upstream's Cursor runtime-dependency list from

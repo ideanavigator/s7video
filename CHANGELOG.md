@@ -159,6 +159,10 @@ from; the per-ticket entries and how this file is compiled are in
   FFmpeg, signs in to ChatGPT for Codex, and no longer opens Apple's "install developer tools"
   window. The installer is not signed yet; the signed one comes with the first shared build.
   (S7V-110)
+- For developers: comment and caption tests fail fast instead of hanging, golden tests load on a
+  cold cache, browser tests use their own Playwright folder (`pnpm test:browsers:install`), a fresh
+  dev home starts on Replay (dev), and `docs/internals/providers.md` says how to run Codex in a dev
+  home. (S7V-125)
 
 ### Removed
 
