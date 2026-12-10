@@ -10,6 +10,8 @@ import {
   type ThreadContextRecord,
 } from "@t3tools/contracts";
 
+import { formatVideoCommentProviderPayload } from "./videoCommentContext.ts";
+
 const CONTEXT_PROTOCOL = "t3-context:";
 const COMPOSER_CONTEXT_HREF_PREFIX = `${CONTEXT_PROTOCOL}//v1/`;
 const CONTEXT_KIND_PATTERN = /^[a-z][a-z0-9-]{0,39}$/;
@@ -310,6 +312,9 @@ function formatComposerContextProviderPayload(record: KnownComposerContextRecord
         `environmentId: ${record.environmentId}`,
         "The user means this machine. Not linked here yet: call t3_environment_link with this environmentId. Linked: pass it as environmentId, or target.environmentId for delegate_task.",
       ].join("\n");
+    // s7video (S7V-084)
+    case "video-comment":
+      return formatVideoCommentProviderPayload(record);
   }
 }
 

@@ -41,6 +41,7 @@ import {
   type ScopedThreadRef,
   type ThreadContextRecord,
   type EnvironmentContextRecord,
+  type ComposerContextRecord,
   type ThreadId,
   type ThreadLinkedPullRequest,
   type RunId,
@@ -752,6 +753,8 @@ export function deriveComposerSendState(options: {
   existingAttachmentCount?: number;
   terminalContexts: ReadonlyArray<TerminalContextDraft>;
   elementContextCount?: number;
+  /** s7video (S7V-084): comment tags alone are a message, so the send button agrees with Enter. */
+  extraContextCount?: number;
 }): {
   trimmedPrompt: string;
   sendableTerminalContexts: TerminalContextDraft[];
@@ -762,7 +765,7 @@ export function deriveComposerSendState(options: {
   const sendableTerminalContexts = filterTerminalContextsWithText(options.terminalContexts);
   const expiredTerminalContextCount =
     options.terminalContexts.length - sendableTerminalContexts.length;
-  const elementContextCount = options.elementContextCount ?? 0;
+  const elementContextCount = (options.elementContextCount ?? 0) + (options.extraContextCount ?? 0);
   return {
     trimmedPrompt,
     sendableTerminalContexts,
@@ -1178,6 +1181,7 @@ export interface PlanFollowUpComposerSnapshot {
   readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
+  readonly extraContexts?: ReadonlyArray<ComposerContextRecord> | undefined;
 }
 
 // A draft typed while the send was in flight is newer and stays. Composer refs and the cursor
@@ -1193,6 +1197,7 @@ export function restorePlanFollowUpComposer(input: {
   readonly writePreviewAnnotations: (annotations: ReadonlyArray<PreviewAnnotationPayload>) => void;
   readonly writeThreadContexts: (records: ReadonlyArray<ThreadContextRecord>) => void;
   readonly writeEnvironmentContexts: (records: ReadonlyArray<EnvironmentContextRecord>) => void;
+  readonly writeExtraContexts?: (records: ReadonlyArray<ComposerContextRecord>) => void;
   readonly resetCursor: (options: {
     cursor: number;
     prompt: string;
@@ -1207,6 +1212,7 @@ export function restorePlanFollowUpComposer(input: {
   input.writePreviewAnnotations(input.snapshot.previewAnnotations);
   input.writeThreadContexts(input.snapshot.threadContexts);
   input.writeEnvironmentContexts(input.snapshot.environmentContexts);
+  input.writeExtraContexts?.(input.snapshot.extraContexts ?? []);
   if (!input.routeIsCurrent) return;
   input.resetCursor({
     cursor: collapseExpandedComposerCursor(input.snapshot.prompt, input.snapshot.prompt.length),
@@ -1368,6 +1374,11 @@ export interface ComposerSendContents {
   readonly reviewComments: ReadonlyArray<ReviewCommentContext>;
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
+  /** s7video (S7V-084): what goes out, and what a failed send puts back in the draft. */
+  readonly extraContexts?: ReadonlyArray<ComposerContextRecord> | undefined;
+  readonly restorableExtraContexts?: ReadonlyArray<ComposerContextRecord> | undefined;
+  /** Images made for this send alone (a comment's picture); a failed send does not restore them. */
+  readonly sendOnlyImageIds?: ReadonlySet<string> | undefined;
 }
 
 /**
@@ -1388,6 +1399,11 @@ export function snapshotComposerSend(contents: ComposerSendContents) {
     reviewComments: [...contents.reviewComments],
     threadContexts: [...contents.threadContexts],
     environmentContexts: [...contents.environmentContexts],
+    extraContexts: [...(contents.extraContexts ?? [])],
+    restorableExtraContexts: [
+      ...(contents.restorableExtraContexts ?? contents.extraContexts ?? []),
+    ],
+    restorableImages: images.filter((image) => contents.sendOnlyImageIds?.has(image.id) !== true),
     messageText: contents.terminalContexts
       .filter((context) => !terminalContexts.includes(context))
       .reduce(

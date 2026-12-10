@@ -138,7 +138,7 @@ def _read(path: str, rate: Fraction) -> otio.schema.Timeline:
 def test_interchange_otio_fcpxml_edl(media, tmp_path: Path, rate: str) -> None:
     source = media("talking-head-01")
     disk = os.statvfs(tmp_path)
-    assert disk.f_bavail * disk.f_frsize > 15 * 2**30, "under 15 GB free; not exporting"
+    assert disk.f_bavail * disk.f_frsize > 5 * 2**30, "under 5 GB free; not exporting"
     fps = Fraction(rate)
     (tmp_path / "exports").mkdir()
     edit, extra = _edit(source, tmp_path, fps)

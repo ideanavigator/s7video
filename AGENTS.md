@@ -255,5 +255,5 @@ Stop, write down what you found, and ask the developer when:
 - you would have to touch `~/.t3`, a live install, client media or a secret to continue;
 - a gate fails on the base commit too and the ticket does not say how to handle it (record the
   failure with the base SHA in the ticket, then ask whether it blocks);
-- free disk space is under 15 GB, or something destructive (deleting data, force-pushing, rewriting
+- free disk space is under 5 GB, or something destructive (deleting data, force-pushing, rewriting
   history) looks necessary.

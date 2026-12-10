@@ -45,6 +45,7 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
 } from "@t3tools/contracts";
 import type { EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as Schema from "effect/Schema";
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
@@ -188,6 +189,7 @@ import { readThreadShell } from "~/state/entities";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import type { ComposerContextRecord, ThreadPullRequestLink } from "@t3tools/contracts";
+import { EMPTY_EXTRA_CONTEXTS, reconcileExtraContextReferences } from "../../lib/extraContexts";
 import { threadContextAttachment } from "~/lib/threadContextAttachment";
 import {
   type ComposerCommandItem,
@@ -243,6 +245,7 @@ import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { isVideoAttachment, type SessionPhase, type Thread, type ThreadShell } from "../../types";
 import { type ComposerPromptHistoryPosition } from "./composerPromptHistory";
 import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
+import { useIsVideoProject } from "../../editor/editStore";
 import type {
   LatestProposedPlanState,
   PendingApproval,
@@ -332,6 +335,7 @@ export interface ChatComposerHandle {
     reviewComments: ReviewCommentContext[];
     threadContexts: ThreadContextRecord[];
     environmentContexts: EnvironmentContextRecord[];
+    extraContexts: ReadonlyArray<ComposerContextRecord>;
     selectedPromptEffort: string | null;
     selectedModelSelection: ModelSelection;
     multipleModelSelections: ReadonlyArray<ModelSelection> | null;
@@ -714,6 +718,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerReviewComments = composerDraft.reviewComments;
   const composerThreadContexts = attachmentDraft.threadContexts;
   const composerEnvironmentContexts = composerDraft.environmentContexts;
+  const composerExtraContexts = composerDraft.extraContexts ?? EMPTY_EXTRA_CONTEXTS;
   const {
     pendingSnapShotAnimations,
     pendingSnapShotIds,
@@ -729,6 +734,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerContextActions = {
     environmentId,
     cwd: gitCwd ?? undefined,
+    // s7video (S7V-084): Backspace on a focused comment tag; the caret goes back to the text.
+    removeExtraContext: (contextId: string) => {
+      setComposerDraftExtraContexts(
+        composerDraftTarget,
+        composerExtraContexts.filter((record) => record.contextId !== contextId),
+      );
+      composerEditorRef.current?.focusAtEnd();
+    },
     expandImage: (imageId: string) => {
       const preview = buildExpandedImagePreview(composerImages, imageId);
       if (preview) onExpandImage(preview);
@@ -765,6 +778,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     previewAnnotations: composerPreviewAnnotations,
     threadContexts: composerThreadContexts,
     environmentContexts: composerEnvironmentContexts,
+    extraContexts: composerExtraContexts,
     images: composerImages,
     files: composerFiles,
     uploadsByImageId,
@@ -1127,6 +1141,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     existingAttachmentCount: editingQueuedAttachments?.length ?? 0,
     terminalContexts: composerTerminalContexts,
     elementContextCount: composerPreviewAnnotations.length + composerReviewComments.length,
+    extraContextCount: composerExtraContexts.length,
   });
   const composerTriggerKind = composerTrigger?.kind ?? null;
   const compactSlashCommandAvailable =
@@ -1140,6 +1155,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerPreviewAnnotations.length === 0 &&
     composerReviewComments.length === 0;
   const linkedEnvironments = useLinkedEnvironments(environmentId);
+  // s7video (S7V-085): the / menu explains a comment skill the assistant does not get.
+  const videoProject = useIsVideoProject(
+    activeProjectId === null ? null : scopeProjectRef(environmentId, activeProjectId),
+  );
   const {
     items: composerMenuItems,
     isLoading: isComposerMenuLoading,
@@ -1163,6 +1182,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
     workspaceSkillsScanning,
     questionAttachmentTarget,
+    videoProject,
   });
 
   const composerMenuOpen = Boolean(composerTrigger);
@@ -1317,6 +1337,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const setComposerDraftEnvironmentContexts = useComposerDraftStore(
     (store) => store.setEnvironmentContexts,
   );
+  const setComposerDraftExtraContexts = useComposerDraftStore((store) => store.setExtraContexts);
   const buildContextClipboardFragment = (contextIds: ReadonlyArray<string>): string | null => {
     const wanted = new Set(contextIds);
     const copiedFiles = new Map<string, File>();
@@ -1686,6 +1707,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ) {
       setComposerDraftEnvironmentContexts(composerDraftTarget, nextEnvironments);
     }
+
+    // s7video (S7V-084): a deleted tag takes its record out of the draft; undo brings it back.
+    const nextExtras = reconcileExtraContextReferences(referenced, composerExtraContexts, retained);
+    if (nextExtras !== null) setComposerDraftExtraContexts(composerDraftTarget, nextExtras);
 
     for (const comment of composerReviewComments) {
       const contextId = reviewCommentContextId(comment.id);
@@ -3007,6 +3032,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         reviewComments: composerReviewComments,
         threadContexts: composerThreadContexts,
         environmentContexts: composerEnvironmentContexts,
+        extraContexts: composerExtraContexts,
         selectedPromptEffort,
         selectedModelSelection,
         multipleModelSelections:
@@ -3063,6 +3089,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerReviewComments,
       composerThreadContexts,
       composerEnvironmentContexts,
+      composerExtraContexts,
       focusComposer,
       environmentId,
       primaryEnvironmentId,

@@ -2,6 +2,7 @@ import ChatMarkdown from "./ChatMarkdown";
 import { isSvgAttachment } from "@t3tools/shared/image";
 import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
 import type {
+  ComposerContextRecord,
   EnvironmentContextRecord,
   PreviewAnnotationPayload,
   ThreadContextRecord,
@@ -37,6 +38,8 @@ import type { TerminalContextDraft } from "~/lib/terminalContext";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { ComposerPendingTerminalContextChip } from "./chat/ComposerPendingTerminalContexts";
 import { EnvironmentContextChip } from "./EnvironmentContextChip";
+import { VideoCommentChip } from "./editor/VideoCommentChip";
+import { isVideoCommentRecord } from "../editor/commentChips";
 import { ThreadContextChip } from "./ThreadContextChip";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import {
@@ -66,7 +69,9 @@ export type ComposerDraftContextRecord =
   | { kind: "image"; record: ComposerImageAttachment; upload?: AttachmentUploadState | undefined }
   | { kind: "file"; record: ComposerFileAttachment; upload?: AttachmentUploadState | undefined }
   | { kind: "thread"; record: ThreadContextRecord }
-  | { kind: "environment"; record: EnvironmentContextRecord };
+  | { kind: "environment"; record: EnvironmentContextRecord }
+  // s7video (S7V-084): a finished record of `extraContexts`, drawn by its own kind's handler.
+  | { kind: "extra"; record: ComposerContextRecord };
 
 export interface ComposerContextActions {
   environmentId: EnvironmentId | null;
@@ -76,6 +81,8 @@ export interface ComposerContextActions {
   openFile: (fileId: string) => void;
   openMention: (path: string) => void;
   openPullRequest: (event: MouseEvent<HTMLElement>, url: string) => void;
+  /** s7video (S7V-084): takes a record of `extraContexts`, and its tag, out of the draft. */
+  removeExtraContext?: ((contextId: string) => void) | undefined;
 }
 
 export const ComposerContextActionsContext = createContext<ComposerContextActions>({
@@ -106,6 +113,7 @@ export function composerContextRecordsFromDraft(input: {
   previewAnnotations?: ReadonlyArray<PreviewAnnotationPayload>;
   threadContexts?: ReadonlyArray<ThreadContextRecord>;
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
+  extraContexts?: ReadonlyArray<ComposerContextRecord>;
   images?: ReadonlyArray<ComposerImageAttachment>;
   files?: ReadonlyArray<ComposerFileAttachment>;
   uploadsByImageId?: Readonly<Record<string, AttachmentUploadState>>;
@@ -144,6 +152,9 @@ export function composerContextRecordsFromDraft(input: {
   }
   for (const record of input.environmentContexts ?? []) {
     records.set(record.contextId, { kind: "environment", record });
+  }
+  for (const record of input.extraContexts ?? []) {
+    records.set(record.contextId, { kind: "extra", record });
   }
   return records;
 }
@@ -487,6 +498,17 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
       render: (entry, context) =>
         entry.kind === "environment" ? (
           <EnvironmentContextChip record={entry.record} />
+        ) : (
+          <UnresolvedContextChip label={context.label} />
+        ),
+    },
+    // s7video (S7V-084)
+    {
+      kind: "video-comment",
+      canRender: (entry) => entry.kind === "extra" && isVideoCommentRecord(entry.record),
+      render: (entry, context) =>
+        entry.kind === "extra" && isVideoCommentRecord(entry.record) ? (
+          <VideoCommentChip record={entry.record} />
         ) : (
           <UnresolvedContextChip label={context.label} />
         ),

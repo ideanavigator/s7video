@@ -16,7 +16,16 @@ differently; check their policy.
 
 - Your raw footage. Originals are never modified and never uploaded by s7video.
 - Proxies, thumbnails, waveforms, transcripts, edit documents, notes, versions, review comments and
-  renders, in your project folder.
+  renders, in your project folder. A comment you tag in a message goes to your AI provider with
+  that message, when you send it: its note, its moment, where you drew, and for Claude and Codex a
+  picture of the frame with your marks (for the first ten comments of a message). While an
+  assistant works in a chat, it can also ask for the picture of a comment you sent in that chat,
+  including one the message went without; that holds for every assistant, not only Claude and
+  Codex. s7video's own comment tools do not hand over a picture you took out of a message before
+  it went, a comment you sent only in another chat, or a comment you have not sent. That is not a
+  lock: your comments are files in the project folder, and an assistant that runs as an installed
+  command-line agent can read any file in the project you opened (see "What leaves your computer,
+  by mode" below).
 - Chats with the agent, settings and app state, in the s7video data folder (`~/.s7video`).
 - The built-in video helper, which reads clips, grabs frames and transcribes speech, runs on your
   Mac as a separate program and sends nothing anywhere. Transcription runs offline: the audio and

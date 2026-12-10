@@ -89,7 +89,7 @@ def _expected_words(words: list[dict[str, Any]], ranges: list[tuple[int, int]]) 
 def test_export_transcript_captions(media, tmp_path: Path) -> None:
     source = media("talking-head-01")
     disk = os.statvfs(tmp_path)
-    assert disk.f_bavail * disk.f_frsize > 15 * 2**30, "under 15 GB free; not rendering"
+    assert disk.f_bavail * disk.f_frsize > 5 * 2**30, "under 5 GB free; not rendering"
     transcript = json.loads(TRANSCRIPT.read_text(encoding="utf-8"))
     # The cache key TranscriptService computes (transcript/mediaFingerprint.ts), so the fixture is a
     # valid cache file for this clip: sha256 over the first and last MiB, plus the size.

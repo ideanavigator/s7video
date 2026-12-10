@@ -4,6 +4,7 @@
 // edit service method, map its errors. The Editor panel reaches the same services directly.
 import {
   type CaptionsError,
+  type CommentsError,
   type EditConflict,
   type EditDocument,
   type EditSnapshot,
@@ -25,7 +26,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
+import * as AgentComments from "../../../comments/AgentComments.ts";
 import { RE_DUCK_REMINDER } from "../../../edit/audioPlacement.ts";
+import { changedItems, itemEditOps, listItems } from "../../../edit/itemEdits.ts";
 import * as AudioTrackService from "../../../edit/AudioTrackService.ts";
 import { CANVAS_FOR_RATIO } from "../../../edit/canvasForClip.ts";
 import { parseCaptionCustom } from "../../../edit/captionCustom.ts";
@@ -48,12 +51,19 @@ import {
   resolveSharedFile,
   type VideoProject,
 } from "../../VideoProjectScope.ts";
-import { VideoFrameToolkit, VideoStandardToolkit, type VideoToolkit } from "./tools.ts";
+import {
+  VideoCommentPictureToolkit,
+  VideoFrameToolkit,
+  VideoStandardToolkit,
+  type VideoToolkit,
+} from "./tools.ts";
 
 const DEFAULT_FRAME_WIDTH = 640;
 const MAX_FRAME_WIDTH = 1920;
 const CANCEL_WAIT = "5 seconds";
 const MAX_JOB_WAIT_SECONDS = 30;
+/** How many changed items `video_edit_items` lists back; a cut renumbers every caption after it. */
+const CHANGED_ITEMS_MAX = 40;
 
 export const NO_ROOM_TO_COPY =
   "There is not enough free space to copy this file into the project. Ask the user to add it in Assets and choose to use the file where it is.";
@@ -130,6 +140,19 @@ const keepsOwnCaptions = (clips: ReadonlyArray<string>) =>
     : clips.length === 1
       ? `${clips[0]} keeps its own captions; say "caption that clip too" to add ours.`
       : `${CaptionTrackService.listed(clips)} keep their own captions; say "caption those clips too" to add ours.`;
+
+/** The comment rules' own plain reasons; a store that could not be read or written is ours. */
+const COMMENT_REFUSALS: ReadonlySet<CommentsError["reason"]> = new Set([
+  "unknown-comment",
+  "wrong-state",
+  "empty-note",
+  "no-picture",
+]);
+const commentFailure = (error: CommentsError) =>
+  new OrchestratorMcpFailure({
+    code: COMMENT_REFUSALS.has(error.reason) ? "invalid_request" : "orchestration_error",
+    message: error.explanation,
+  });
 
 const noSuchJob = () =>
   new OrchestratorMcpFailure({
@@ -439,11 +462,19 @@ const handlers = {
       };
     }),
   ),
-  video_edit_read: McpToolAccess.readsAsCaller(() =>
+  video_edit_read: McpToolAccess.readsAsCaller(({ items }) =>
     Effect.gen(function* () {
       const { snapshot } = yield* callerProject();
       const { document } = snapshot;
+      const listed = items === undefined ? { items: undefined } : listItems(document, items);
+      if ("error" in listed) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: listed.error,
+        });
+      }
       return {
+        ...(listed.items === undefined ? {} : listed),
         revision: snapshot.revision,
         fps: document.fps,
         canvas: document.canvas,
@@ -464,6 +495,42 @@ const handlers = {
         markers: document.markers.length,
         canUndo: snapshot.canUndo,
         canRedo: snapshot.canRedo,
+      };
+    }),
+  ),
+  // Writes the edit (one checkpoint), so plan-mode and read-only callers are refused.
+  video_edit_items: McpToolAccess.actsAsCaller(({ ops }) =>
+    Effect.gen(function* () {
+      yield* refusePlanMode("edit the timeline");
+      const project = yield* callerProject();
+      const before = project.snapshot;
+      const planned = itemEditOps(before.document, ops);
+      if (planned._tag === "refused") {
+        const which = planned.index === null ? "" : `Op ${planned.index + 1}: `;
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: `Nothing changed. ${which}${planned.reason}`,
+        });
+      }
+      const edits = yield* EditDocumentService.EditDocumentService;
+      const after = yield* edits
+        .apply(project.projectId, planned.ops, {
+          origin: "agent",
+          baseRevision: before.revision,
+          reply: project.reply,
+          summary: planned.summary,
+        })
+        .pipe(Effect.mapError(editRefusal));
+      const changed = changedItems(before.document, after.document);
+      return {
+        revision: after.revision,
+        durationFrames: editDurationFrames(after.document),
+        items: changed.slice(0, CHANGED_ITEMS_MAX),
+        message:
+          after.revision === before.revision
+            ? "Nothing changed: the edit already is that way."
+            : `${planned.summary}. ${changed.length > CHANGED_ITEMS_MAX ? `items shows the first ${CHANGED_ITEMS_MAX} of ${changed.length} changed items. ` : ""}Captions get new ids after a cut, so read them again before editing one. Say undo to put it back.`,
+        ...cleanupOf(after),
       };
     }),
   ),
@@ -940,12 +1007,48 @@ const handlers = {
       };
     }),
   ),
+  // S7V-085. Read-only: works in plan mode. Only comments the user sent are listed.
+  video_comments: McpToolAccess.readsAsCaller(({ all }) =>
+    Effect.gen(function* () {
+      const project = yield* callerProject();
+      const comments = yield* AgentComments.AgentComments;
+      return yield* comments
+        .list(project, { all: all === true })
+        .pipe(Effect.mapError(commentFailure));
+    }),
+  ),
+  // Read-only. The picture is found by the comment's id; the agent names no file.
+  video_comment_picture: McpToolAccess.readsAsCaller(({ commentId }) =>
+    Effect.gen(function* () {
+      const project = yield* callerProject();
+      const comments = yield* AgentComments.AgentComments;
+      const { pngBase64, width, height, ...rest } = yield* comments
+        .picture(project, commentId)
+        .pipe(Effect.mapError(commentFailure));
+      return {
+        ...rest,
+        screenshot: { mimeType: "image/png" as const, data: pngBase64, width, height },
+      };
+    }),
+  ),
+  // No version and no undo step, but the user sees it, so plan-mode and read-only callers are refused.
+  video_comment_resolve: McpToolAccess.actsAsCaller(({ commentId, note }) =>
+    Effect.gen(function* () {
+      yield* refusePlanMode("resolve a comment");
+      const project = yield* callerProject();
+      const comments = yield* AgentComments.AgentComments;
+      return yield* comments
+        .resolve(project, commentId, note)
+        .pipe(Effect.mapError(commentFailure));
+    }),
+  ),
 } satisfies McpToolAccess.Handlers<typeof VideoToolkit.tools>;
 
 export const layerStandard = McpToolAccess.toLayer(VideoStandardToolkit, {
   video_import: handlers.video_import,
   video_probe: handlers.video_probe,
   video_edit_read: handlers.video_edit_read,
+  video_edit_items: handlers.video_edit_items,
   video_job_status: handlers.video_job_status,
   video_job_cancel: handlers.video_job_cancel,
   video_export: handlers.video_export,
@@ -964,8 +1067,14 @@ export const layerStandard = McpToolAccess.toLayer(VideoStandardToolkit, {
   video_version_restore: handlers.video_version_restore,
   video_zoom: handlers.video_zoom,
   video_caption_style: handlers.video_caption_style,
+  video_comments: handlers.video_comments,
+  video_comment_resolve: handlers.video_comment_resolve,
 });
 
 export const layerFrame = McpToolAccess.toLayer(VideoFrameToolkit, {
   video_frame: handlers.video_frame,
+});
+
+export const layerCommentPicture = McpToolAccess.toLayer(VideoCommentPictureToolkit, {
+  video_comment_picture: handlers.video_comment_picture,
 });

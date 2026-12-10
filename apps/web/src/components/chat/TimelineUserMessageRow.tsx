@@ -88,8 +88,11 @@ import {
 } from "./TimelineRowParts";
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
 import {
+  isChipOwnedImage,
   resolvePreviewAnnotationImage,
+  resolveVideoCommentImage,
   userMessageFileLabel,
+  videoCommentPictureIds,
 } from "./TimelineUserMessageRow.logic";
 
 // Drawn inside the media so dark screenshots keep an edge on the dark background.
@@ -481,7 +484,8 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const chippedAttachmentIds = new Set(
     attachmentReferences.map((reference) => reference.attachmentId),
   );
-  const regularImages = userImages.filter((image) => !image.name.startsWith("preview-annotation-"));
+  const commentPictureIds = videoCommentPictureIds(resolvedContext.recordsById);
+  const regularImages = userImages.filter((image) => !isChipOwnedImage(image, commentPictureIds));
   const unchippedFiles = otherUserFiles.filter((file) => !chippedAttachmentIds.has(file.id));
   // Images or videos sent without words show as media, not as a bubble around them.
   const mediaOnly =
@@ -629,7 +633,13 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             previewImages,
             annotationRecordIds,
           })
-        : null;
+        : record?.kind === "video-comment"
+          ? resolveVideoCommentImage({
+              record,
+              recordsById: resolvedContext.recordsById,
+              userImages,
+            })
+          : null;
     const attachment =
       record?.kind === "image"
         ? (userImages.find((image) => image.id === record.attachmentId) ?? null)

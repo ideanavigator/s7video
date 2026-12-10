@@ -234,6 +234,37 @@ export const InterchangeEngineResult = Schema.Struct({
 });
 export type InterchangeEngineResult = typeof InterchangeEngineResult.Type;
 
+/**
+ * `edit.frame`: one timeline frame of the edit as the export draws it, written as a PNG at `path`
+ * (S7V-082). Its long side is at most the `maxSide` asked for, 960 px by default.
+ */
+export const EditFrameResult = Schema.Struct({
+  path: TrimmedNonEmptyString,
+  timelineFrame: NonNegativeInt,
+  width: PositiveInt,
+  height: PositiveInt,
+});
+export type EditFrameResult = typeof EditFrameResult.Type;
+
+export const EditFrameStillInput = Schema.Struct({
+  projectId: ProjectId,
+  /** A frame of the edit at its own rate; one past its end is refused. */
+  timelineFrame: NonNegativeInt,
+});
+export type EditFrameStillInput = typeof EditFrameStillInput.Type;
+
+/**
+ * `edit.frameStill`: that frame as the export draws it, captions included, as a base64 PNG at most
+ * 960 px on its long side. A data URL of it never taints a canvas, on a LAN connection either.
+ */
+export const EditFrameStill = Schema.Struct({
+  pngBase64: Schema.String,
+  width: PositiveInt,
+  height: PositiveInt,
+  timelineFrame: NonNegativeInt,
+});
+export type EditFrameStill = typeof EditFrameStill.Type;
+
 /** Every engine method's response schema, for checks that apply to all of them. */
 export const ENGINE_RESPONSE_SCHEMAS = {
   "engine.ping": EnginePingResult,
@@ -246,6 +277,7 @@ export const ENGINE_RESPONSE_SCHEMAS = {
   "media.filmstrip": MediaFilmstripResult,
   "job.cancel": EngineJobCancelResult,
   "export.render": ExportRenderResult,
+  "edit.frame": EditFrameResult,
   "interchange.check": InterchangeCheckResult,
   "interchange.export": InterchangeEngineResult,
 } as const;

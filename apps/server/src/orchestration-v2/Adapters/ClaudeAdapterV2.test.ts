@@ -689,9 +689,13 @@ describe("ClaudeAdapterV2 video edit instructions", () => {
     const text = append({ mcp: true, videoToolsAvailable: true });
     assert.include(text, T3_CODE_VIDEO_EDIT_INSTRUCTIONS_WITH_TOOL_SEARCH);
     assert.include(text, "query `+video`");
+    // S7V-086 added the item-edits sentence (about +120 B, in the Sprint 07 budget forecast).
+    assert.include(text, "video_edit_items");
+    // S7V-085 added the comment sentence (+121 B).
+    assert.include(text, "video_comment_resolve");
     assert.isAtMost(
       Buffer.byteLength(T3_CODE_VIDEO_EDIT_INSTRUCTIONS_WITH_TOOL_SEARCH, "utf8"),
-      250,
+      495,
     );
   });
 

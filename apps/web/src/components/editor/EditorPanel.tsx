@@ -6,9 +6,10 @@
  * it is imported (S7V-076). The panel belongs to a thread; the edit belongs to
  * the project, so every thread of a project shows the same edit.
  */
-import { scopedProjectKey } from "@t3tools/client-runtime/environment";
+import { scopedProjectKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
+  type CommentView,
   type EditOp,
   type EditSnapshot,
   type EngineJobId,
@@ -16,12 +17,14 @@ import {
   ExportStartError,
   type ProjectId,
   type ScopedProjectRef,
+  type ScopedThreadRef,
 } from "@t3tools/contracts";
 import {
   ChevronDownIcon,
   ChevronUpIcon,
   ClapperboardIcon,
   FilmIcon,
+  MessageSquarePlusIcon,
   PlayIcon,
   PlusIcon,
   SendToBackIcon,
@@ -29,15 +32,42 @@ import {
   UploadIcon,
 } from "lucide-react";
 import * as Schema from "effect/Schema";
-import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 
 import { useAssetUrlState } from "../../assets/assetUrls";
+import { DraftId, useComposerThreadDraft } from "../../composerDraftStore";
+import {
+  addCommentToChat,
+  commentIdsInChat,
+  commentIdsInQueue,
+  cutTagsToast,
+  removeCommentFromChat,
+  syncCommentTags,
+} from "../../editor/commentChips";
+import { useCommentCommand } from "../../editor/commentCommand";
+import { useQuietThreadProjection } from "../../state/entities";
+import {
+  commentFrame,
+  commentsInTimelineOrder,
+  useProjectComments,
+  waitingCommentCount,
+} from "../../editor/commentStore";
 import {
   editEnvironment,
   rememberedPlayerFrame,
   rememberPlayerFrame,
   requestPlayerSeek,
   selectPlayerSource,
+  requestPlayerPause,
   subscribePlayerFrame,
   useEditPlayerStore,
   useProjectExport,
@@ -46,6 +76,7 @@ import {
 } from "../../editor/editStore";
 import {
   editPlaybackPlan,
+  formatPlaybackClock,
   type PlayerFramePlan,
   type TimelinePlan,
 } from "../../editor/editPlayback";
@@ -77,6 +108,12 @@ import { ImportDialog } from "./ImportDialog";
 import { MultiClipPlayer, type MultiClipSource } from "./MultiClipPlayer";
 import { SpeechModelPrompt } from "./SpeechModelPrompt";
 import { applyOutcomeOfError, stepOutcomeOfError } from "../../editor/timelineEditing";
+import { isEditableFocused } from "../../lib/editableFocus";
+import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
+import { CommentBar } from "./CommentBar";
+import { CommentLayer, CommentMarks } from "./CommentLayer";
+import { useCommentMode } from "./commentMode";
+import { commentLabel, CommentsTab } from "./CommentsTab";
 import { editFrameToPlayerFrame } from "./timeline/editFrames";
 import type { TimelineEditing } from "./timeline/Timeline";
 import type { EditApplyOutcome, TimelineNotice } from "./timeline/timelineEditor";
@@ -85,15 +122,27 @@ import { cn } from "../../lib/utils";
 import { type TranscriptEditing, TranscriptTab } from "./TranscriptTab";
 import { VersionsTab } from "./VersionsTab";
 
-type EditorTab = "versions" | "transcript" | "media";
+type EditorTab = "versions" | "comments" | "transcript" | "media";
 
 const MAX_AUTOMATIC_RETRIES = 1;
 
 const TABS: ReadonlyArray<{ readonly id: EditorTab; readonly label: string }> = [
   { id: "versions", label: "Versions" },
+  { id: "comments", label: "Comments" },
   { id: "transcript", label: "Transcript" },
   { id: "media", label: "Media" },
 ];
+
+/** An Editor with no chat beside it has no chat box to tag comments in. */
+const NO_CHAT = DraftId.make("editor-without-chat");
+
+/** Why Comment is off while an older version or a clip from Media plays (PRD-003 §5.2). */
+export const COMMENT_OFF_TEXT = "Comments go on the main edit";
+const COMMENT_LABEL = "Comment on this moment";
+/** The tab's count stays short at the panel's least width. */
+const COUNT_MAX = 99;
+/** The comment bar under the player: its tools, a one-line note and their gap. */
+const COMMENT_BAR_PX = 66;
 
 export const DROP_OVERLAY_TEXT = "Drop to add to this project. Nothing is uploaded.";
 
@@ -147,6 +196,8 @@ function tabsMinPx(panelHeight: number, topPx: number, playerMinPx: number): num
 }
 
 const NOTICE_GAP_PX = 8;
+/** The speech model's one-line notice with its gap: the room the tabs get back when it folds. */
+const SPEECH_NOTICE_PX = 36 + NOTICE_GAP_PX;
 /** The "Show N more notices" line under the notices that fit, while they are closed. */
 const NOTICE_CUE_PX = 28;
 
@@ -195,9 +246,16 @@ function PlayerMessage(props: {
   );
 }
 
+/** What a comment adds to the player (S7V-083): its layer over the picture, and a still player. */
+interface PlayerComment {
+  readonly overlay: ReactNode;
+  readonly frozen: boolean;
+}
+
 function PlayingSource(props: {
   readonly projectRef: ScopedProjectRef;
   readonly view: Extract<PlayerView, { _tag: "play" }>;
+  readonly comment: PlayerComment;
 }) {
   const { projectRef, view } = props;
   const projectKey = scopedProjectKey(projectRef);
@@ -264,7 +322,15 @@ function PlayingSource(props: {
       startFrame={rememberedPlayerFrame(projectKey)}
       onPositionChange={(frame) => rememberPlayerFrame(projectKey, frame)}
       onPlayingChange={setPlaying}
-      overlay={view.mode === "edit" ? <CaptionOverlay projectRef={projectRef} /> : null}
+      overlay={
+        view.mode === "edit" ? (
+          <>
+            <CaptionOverlay projectRef={projectRef} />
+            {props.comment.overlay}
+          </>
+        ) : null
+      }
+      frozen={props.comment.frozen}
       // A source that loaded earns its quiet retry back, for the next URL expiry.
       onLoaded={() => setErrors(0)}
       onError={() => {
@@ -314,6 +380,7 @@ function PlayingTimeline(props: {
   readonly projectRef: ScopedProjectRef;
   readonly view: Extract<PlayerView, { _tag: "play-timeline" }>;
   readonly actions: ReturnType<typeof useAssetsActions>;
+  readonly comment: PlayerComment;
 }) {
   const { projectRef, view, actions } = props;
   const projectKey = scopedProjectKey(projectRef);
@@ -395,7 +462,13 @@ function PlayingTimeline(props: {
         onPositionChange={(frame) => rememberPlayerFrame(projectKey, frame)}
         onPlayingChange={setPlaying}
         onSourceError={onSourceError}
-        overlay={<CaptionOverlay projectRef={projectRef} />}
+        overlay={
+          <>
+            <CaptionOverlay projectRef={projectRef} />
+            {props.comment.overlay}
+          </>
+        }
+        frozen={props.comment.frozen}
         renderSourceProblem={(mediaId) => {
           const source = view.sources.find((entry) => entry.mediaId === mediaId);
           const status = sources.get(mediaId)?.status;
@@ -448,6 +521,7 @@ function PlayerArea(props: {
   readonly projectRef: ScopedProjectRef;
   readonly view: PlayerView;
   readonly actions: ReturnType<typeof useAssetsActions>;
+  readonly comment: PlayerComment;
 }) {
   const { view, actions } = props;
   const canAddFiles = window.desktopBridge !== undefined;
@@ -527,6 +601,7 @@ function PlayerArea(props: {
           projectRef={props.projectRef}
           view={view}
           actions={actions}
+          comment={props.comment}
         />
       );
     case "play":
@@ -535,6 +610,7 @@ function PlayerArea(props: {
           key={`${view.mode}:${view.asset.id}`}
           projectRef={props.projectRef}
           view={view}
+          comment={props.comment}
         />
       );
   }
@@ -736,6 +812,25 @@ function ExportButton(props: {
   );
 }
 
+/** Brings a comment's row into the tab's view, once the tab has drawn it. */
+function revealCommentRow(id: string) {
+  // Two frames: the list arrives with the next snapshot, a frame after the tab is chosen.
+  window.requestAnimationFrame(() =>
+    window.requestAnimationFrame(() =>
+      document
+        .querySelector(`[role=list][aria-label=Comments] [data-comment="${id}"]`)
+        ?.scrollIntoView({ block: "nearest" }),
+    ),
+  );
+}
+
+/** Gives the chat back the room a wide picture's comment took from it (S7V-083). */
+function giveBackPanel(widened: { current: ScopedThreadRef | null }) {
+  const thread = widened.current;
+  widened.current = null;
+  if (thread !== null) useRightPanelStore.getState().setMaximized(thread, false);
+}
+
 /** The notice when the edit changed under a gesture (S7V-034 AC-7). */
 export const CHANGED_ELSEWHERE_NOTICE = "The assistant changed the edit; try again.";
 
@@ -826,6 +921,8 @@ function RefusedChangeNotice(props: { readonly snapshot: EditSnapshot | null }) 
 export default function EditorPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
+  /** The chat this panel belongs to, so comment mode can widen the panel for a wide picture. */
+  readonly threadRef?: ScopedThreadRef | undefined;
 }) {
   const projectRef: ScopedProjectRef = {
     environmentId: props.environmentId,
@@ -840,9 +937,22 @@ export default function EditorPanel(props: {
   const setSource = useEditPlayerStore((state) => state.setSource);
   const actions = useAssetsActions(projectRef);
   const [tab, setTab] = useState<EditorTab>("versions");
+  /** From a comment's "Fixed in vN": the Versions tab, with that version's row in view. */
+  const showVersionInTab = (n: number) => {
+    setTab("versions");
+    // After the render that shows the tab: its rows are laid out, and the pressed badge is gone.
+    window.requestAnimationFrame(() => {
+      document.getElementById("editor-tab-versions")?.focus({ preventScroll: true });
+      document
+        .querySelector(`[role=list][aria-label=Versions] [data-version="${n}"]`)
+        ?.scrollIntoView({ block: "nearest" });
+    });
+  };
   const [panelSize, setPanelSize] = useState<PanelSize | null>(null);
-  const observePanel = (element: HTMLDivElement | null) =>
-    element === null
+  const panelElement = useRef<HTMLDivElement | null>(null);
+  const observePanel = (element: HTMLDivElement | null) => {
+    panelElement.current = element;
+    return element === null
       ? undefined
       : observeResize(element, () =>
           setPanelSize((current) =>
@@ -851,8 +961,17 @@ export default function EditorPanel(props: {
               : { width: element.clientWidth, height: element.clientHeight },
           ),
         );
+  };
   // The header, the export row and the notices (S7V-101), and whether anything closable is up.
-  const [top, setTop] = useState({ px: 0, closable: false, aboveNoticesPx: 0 });
+  // `plainPx` is the block without its notices, and `otherNotices` whether one besides the speech
+  // model's is up; both read in the same pass, so they never disagree with each other.
+  const [top, setTop] = useState({
+    px: 0,
+    closable: false,
+    aboveNoticesPx: 0,
+    plainPx: 0,
+    otherNotices: false,
+  });
   const observeTop = (element: HTMLDivElement | null) =>
     element === null
       ? undefined
@@ -862,12 +981,24 @@ export default function EditorPanel(props: {
             .some((child) => child.getBoundingClientRect().height > 0);
           const group = element.querySelector<HTMLElement>("[data-testid=editor-notices-group]");
           const aboveNoticesPx = group === null ? 0 : group.offsetTop - element.offsetTop;
+          const rows = [...element.children].filter(
+            (child): child is HTMLElement =>
+              child instanceof HTMLElement && child !== group && child.offsetHeight > 0,
+          );
+          const plainPx =
+            rows.reduce((total, row) => total + row.offsetHeight, 0) +
+            Math.max(0, rows.length - 1) * GAP_PX;
+          const otherNotices = [
+            ...(group?.querySelectorAll<HTMLElement>("[data-notice]") ?? []),
+          ].some((notice) => notice.dataset.notice !== "speech-model" && notice.offsetHeight > 0);
           setTop((current) =>
             current.px === element.offsetHeight &&
             current.closable === closable &&
-            current.aboveNoticesPx === aboveNoticesPx
+            current.aboveNoticesPx === aboveNoticesPx &&
+            current.plainPx === plainPx &&
+            current.otherNotices === otherNotices
               ? current
-              : { px: element.offsetHeight, closable, aboveNoticesPx },
+              : { px: element.offsetHeight, closable, aboveNoticesPx, plainPx, otherNotices },
           );
         });
   const topPx = top.px;
@@ -943,6 +1074,17 @@ export default function EditorPanel(props: {
       ? TAB_ROW_PX
       : tabsMinPx(panelSize.height, topPx, playerRoom.min);
   const tabsCollapsed = tabsMin < TAB_ROW_PX;
+  // The speech model's notice gives way before the tabs do (UX guide rule 3, S7V-083): when it
+  // alone keeps a row of the tabs from fitting, it folds into an icon beside Comment. Worked out
+  // from the top block without its notices, so folding does not change the answer; with another
+  // notice up, the notices keep their own rules (S7V-101).
+  const [speechSlot, setSpeechSlot] = useState<HTMLSpanElement | null>(null);
+  const speechFolds =
+    panelSize !== null &&
+    playerRoom !== null &&
+    !top.otherNotices &&
+    tabsMinPx(panelSize.height, top.plainPx + SPEECH_NOTICE_PX, playerRoom.min) < TAB_ROW_PX &&
+    tabsMinPx(panelSize.height, top.plainPx, playerRoom.min) >= TAB_ROW_PX;
   // The top block never takes the timeline's toolbar and ruler: past this, its notices scroll.
   // The notices take what the player's share and the timeline leave: closed, the timeline keeps
   // its video row; opened, only its toolbar and ruler. Whole notices only, the urgent one first.
@@ -1077,6 +1219,249 @@ export default function EditorPanel(props: {
     library._tag === "ready" ? library.snapshot.items.map((item) => [item.id, item] as const) : [],
   );
 
+  const comments = useProjectComments(projectRef);
+  const commentViews = comments._tag === "ready" ? comments.snapshot.comments : [];
+  const waitingComments = waitingCommentCount(commentViews);
+  const playerShowsVideo = view._tag === "play" || view._tag === "play-timeline";
+  // Comments go on the main edit only; its canvas is what the marks are placed on.
+  const commentPlan =
+    source.kind === "edit" &&
+    edit._tag === "ready" &&
+    (view._tag === "play-timeline" || (view._tag === "play" && view.mode === "edit")) &&
+    view.plan.canvas !== undefined
+      ? { ...view.plan, canvas: view.plan.canvas }
+      : null;
+  const fps = edit._tag === "ready" ? edit.snapshot.document.fps : null;
+  const [shownCommentId, setShownCommentId] = useState<string | null>(null);
+  // The chat whose panel comment mode widened, so its room is given back however the mode ends.
+  const widenedFor = useRef<ScopedThreadRef | null>(null);
+  const noteRef = useRef<HTMLTextAreaElement | null>(null);
+  const commentMode = useCommentMode({
+    projectRef,
+    projectKey,
+    edit: commentPlan !== null && edit._tag === "ready" ? edit.snapshot : null,
+    onSaved: (saved) => {
+      setTab("comments");
+      setShownCommentId(saved.comment.id);
+      revealCommentRow(saved.comment.id);
+      // Every new comment is tagged in this chat's box (S7V-084). The tag is added to the end
+      // of the draft without asking the chat box for its caret, so the keys stay in the Editor.
+      if (props.threadRef !== undefined)
+        addCommentToChat(props.threadRef, projectRef.projectId, saved);
+    },
+    onClosed: () => {
+      // The keys go back to the player, so Space plays and C comments again (UX guide rule 12).
+      window.requestAnimationFrame(() => {
+        const panel = panelElement.current;
+        const target =
+          panel?.querySelector<HTMLElement>("[role=group][aria-label^=Player]") ??
+          panel?.querySelector<HTMLElement>("[data-testid=editor-comment]");
+        target?.focus({ preventScroll: true });
+      });
+    },
+  });
+  const draft = commentPlan === null ? null : commentMode.draft;
+  const commenting = draft !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the right panel's width is kept per chat outside this panel: a comment that ends, or is hidden because the edit can no longer take one, gives the room back
+  useEffect(() => {
+    if (!commenting) giveBackPanel(widenedFor);
+  }, [commenting]);
+  const threadKey = props.threadRef === undefined ? null : scopedThreadKey(props.threadRef);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the same room, given back when the Editor closes or moves to another chat while a comment is open
+  useEffect(
+    () => () => {
+      const widened = widenedFor.current;
+      if (widened !== null && scopedThreadKey(widened) === threadKey) giveBackPanel(widenedFor);
+    },
+    [threadKey],
+  );
+  const startComment = () => {
+    if (commentPlan === null || commentMode.draft !== null) return;
+    if (!commentMode.start()) return;
+    setShownCommentId(null);
+    const { threadRef } = props;
+    if (threadRef !== undefined && panelSize !== null) {
+      // A picture that already fills the panel's width only grows when the panel does.
+      const roomPx =
+        panelSize.height -
+        PANEL_PADDING_PX -
+        topPx -
+        PLAYER_CONTROLS_PX -
+        COMMENT_BAR_PX -
+        TIMELINE_FLOOR_PX -
+        COLUMN_GAPS_PX;
+      const { canvas } = commentPlan;
+      const fullWidthPx = ((panelSize.width - PANEL_PADDING_PX) * canvas.height) / canvas.width;
+      const panel = selectThreadRightPanelState(
+        useRightPanelStore.getState().byThreadKey,
+        threadRef,
+      );
+      if (fullWidthPx < roomPx && panel.maximized !== true) {
+        widenedFor.current = threadRef;
+        useRightPanelStore.getState().setMaximized(threadRef, true);
+      }
+    }
+  };
+  const canStartComment = commentPlan !== null && !commenting;
+  const offerComment = useStableCallback(startComment);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- offers "Add comment at playhead" to the command palette, outside this panel, while the edit can take a comment
+  useEffect(() => {
+    if (!canStartComment) return;
+    useCommentCommand.setState({ start: offerComment });
+    return () => useCommentCommand.setState({ start: null });
+  }, [canStartComment, offerComment]);
+
+  const shownComment =
+    commenting || commentPlan === null
+      ? undefined
+      : commentViews.find((entry) => entry.comment.id === shownCommentId);
+  const shownFrame = shownComment === undefined ? null : commentFrame(shownComment);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the player clock (outside React): a comment's marks stay on the picture until it moves off the comment's frame
+  useEffect(() => {
+    if (shownFrame === null || shownCommentId === null) return;
+    return subscribePlayerFrame(projectKey, (frame) => {
+      // A seek can settle a frame beside the one asked for; playing moves further at once.
+      if (Math.abs(frame - shownFrame) <= 1) return;
+      setShownCommentId((current) => (current === shownCommentId ? null : current));
+    });
+  }, [projectKey, shownFrame, shownCommentId]);
+  const showComment = (target: CommentView) => {
+    const frame = commentFrame(target);
+    if (frame !== null) {
+      requestPlayerPause(projectKey);
+      seekFromTimeline(frame);
+    }
+    setShownCommentId(target.comment.id);
+  };
+  // The comments tagged in this chat's box, so a row can say it waits there or offer to add it.
+  const chatDraft = useComposerThreadDraft(props.threadRef ?? NO_CHAT);
+  const taggedIds = commentIdsInChat(chatDraft.extraContexts);
+  const queuedIds = commentIdsInQueue(
+    useQuietThreadProjection(props.threadRef ?? null)?.projection ?? null,
+  );
+  const tagsReady = comments._tag === "ready";
+  const syncTags = useStableCallback(
+    (views: ReadonlyArray<CommentView>, forChat: string | null) => {
+      if (props.threadRef === undefined || forChat === null) return;
+      const { cut } = syncCommentTags(props.threadRef, projectRef.projectId, views);
+      if (cut > 0) toastManager.add(cutTagsToast(cut));
+    },
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the chat box's draft is a store outside this panel: when the comments or the edit change, a tag shows its comment's new note and time, and one whose moment was cut is taken out (S7V-084 AC-4)
+  useEffect(() => {
+    if (tagsReady) syncTags(commentViews, threadKey);
+  }, [tagsReady, commentViews, threadKey, syncTags]);
+  const showFromChat = useStableCallback((forProject: string, id: string) => {
+    if (forProject !== projectRef.projectId) return;
+    const target = commentViews.find((entry) => entry.comment.id === id);
+    if (target === undefined) return;
+    setTab("comments");
+    showComment(target);
+    revealCommentRow(id);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- offers "show this comment" to the comment tags in the chat, outside this panel, while this Editor is open
+  useEffect(() => {
+    useCommentCommand.setState({ show: showFromChat });
+    return () => useCommentCommand.setState({ show: null });
+  }, [showFromChat]);
+  const playerComment = {
+    frozen: commenting,
+    overlay:
+      draft !== null && commentPlan !== null ? (
+        <CommentLayer
+          still={draft.still}
+          size={draft.still._tag === "ready" ? draft.still : commentPlan.canvas}
+          shapes={draft.shapes}
+          tool={draft.tool}
+          // A finished mark hands the keys back to the note: draw, then type.
+          onAdd={(shape) => {
+            commentMode.addShape(shape);
+            noteRef.current?.focus({ preventScroll: true });
+          }}
+          onFull={() => {
+            commentMode.refuseShape();
+            noteRef.current?.focus({ preventScroll: true });
+          }}
+        />
+      ) : shownComment !== undefined &&
+        shownFrame !== null &&
+        commentPlan !== null &&
+        fps !== null &&
+        (shownComment.comment.annotation?.length ?? 0) > 0 ? (
+        <CommentMarks
+          shapes={shownComment.comment.annotation ?? []}
+          size={commentPlan.canvas}
+          label={`Marks of the ${commentLabel(shownComment, fps).replace(/^C/, "c")}`}
+        />
+      ) : null,
+  };
+  // One pin per comment that still plays somewhere, along the timeline, so the arrow keys walk
+  // them in the order they sit; a dismissed one is only in the list. The pins are the main
+  // edit's: none while an older version or a clip plays.
+  const pinned = commentsInTimelineOrder(commentViews).filter(
+    (entry) => commentFrame(entry) !== null && entry.comment.state !== "dismissed",
+  );
+  const pins =
+    fps === null || commentPlan === null
+      ? undefined
+      : {
+          shownId: shownComment?.comment.id ?? null,
+          onPin: (id: string) => {
+            const target = commentViews.find((entry) => entry.comment.id === id);
+            if (target === undefined) return;
+            setTab("comments");
+            showComment(target);
+            revealCommentRow(id);
+          },
+          pins: pinned.map((entry, index) => {
+            const frame = commentFrame(entry) ?? 0;
+            // Comments on one frame share a spot: each dot sits a little further right, and
+            // the tooltip says how many there are.
+            const together = pinned.filter((other) => commentFrame(other) === frame);
+            return {
+              id: entry.comment.id,
+              frame,
+              state: entry.comment.state,
+              label: commentLabel(entry, fps),
+              ...(together.length < 2
+                ? {}
+                : {
+                    stack: index - pinned.indexOf(together[0]!),
+                    tooltip: `${together.length} comments at ${formatPlaybackClock(frame, fps)}`,
+                  }),
+            };
+          }),
+        };
+  const onEditorKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented) return;
+    // A dialog opened from the Editor is elsewhere on the page; its keys are its own.
+    if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
+    // Escape while an input method is composing only ends the composition; the comment stays.
+    if (event.key === "Escape" && commenting && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      commentMode.cancel();
+      return;
+    }
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    if (event.key.toLowerCase() !== "c" || isEditableFocused(event.target)) return;
+    if (!canStartComment) return;
+    event.preventDefault();
+    startComment();
+  };
+  // A press on what waits while a comment is open (the timeline, the player's controls, the
+  // panel's own background) would take focus out of the Editor, and the next letters would go
+  // to the chat box. The note keeps the keys; the picture and the comment bar have their own rules.
+  const keepNoteFocused = (event: MouseEvent<HTMLDivElement>) => {
+    if (!commenting) return;
+    // A dialog opened from the Editor is elsewhere on the page; its presses are its own.
+    if (!(event.target instanceof Element) || !event.currentTarget.contains(event.target)) return;
+    // Only the bar's own controls take focus; its label, the room between them and the picture
+    // (drawn on with pointer events, which this leaves alone) hand it back to the note.
+    if (event.target.closest("[data-testid=comment-bar] :is(button, textarea)")) return;
+    event.preventDefault();
+    noteRef.current?.focus({ preventScroll: true });
+  };
+
   return (
     <div
       ref={observePanel}
@@ -1085,6 +1470,9 @@ export default function EditorPanel(props: {
       // The Editor owns its keys: S, Delete and Mod+Z never reach the chat composer (S7V-101).
       data-editor-keys
       data-dragging={dragging}
+      data-commenting={commenting}
+      onKeyDown={onEditorKeyDown}
+      onMouseDownCapture={keepNoteFocused}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
@@ -1100,7 +1488,14 @@ export default function EditorPanel(props: {
       <div role="status" aria-live="polite" className="sr-only">
         {dragging ? DROP_OVERLAY_TEXT : ""}
       </div>
-      <div ref={observeTop} className="flex shrink-0 flex-col gap-2" data-testid="editor-top">
+      <div
+        ref={observeTop}
+        // While a comment is written, the export row and the notices wait: the picture gets
+        // their room (UX guide rule 3), and they are back when the comment is saved or left.
+        className="flex shrink-0 flex-col gap-2 [&[data-commenting=true]>*:not(:first-child)]:hidden"
+        data-commenting={commenting}
+        data-testid="editor-top"
+      >
         <div className="flex min-h-7 shrink-0 items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2 text-sm">
             {view._tag === "play" && view.mode === "clip" ? (
@@ -1126,24 +1521,57 @@ export default function EditorPanel(props: {
               </>
             ) : null}
           </div>
-          {edit._tag === "ready" &&
-          previewingVersion === null &&
-          (view._tag === "play-timeline" || (view._tag === "play" && view.mode === "edit")) ? (
-            <div className="flex min-w-0 items-center gap-2">
-              {exportResult.playHidden === null ? null : (
-                // The hidden export row's way back, so the latest export stays reachable.
-                <IconAction label="Play the latest export" onClick={exportResult.playHidden}>
-                  <PlayIcon aria-hidden />
-                </IconAction>
-              )}
-              <ExportButton
-                projectRef={projectRef}
-                projectExport={projectExport}
-                started={startedExport}
-                onStarted={setStartedExport}
-              />
-            </div>
-          ) : null}
+          <div className="flex min-w-0 items-center gap-2">
+            {/* Where the speech model's notice folds to when it would hide the tabs. */}
+            <span ref={setSpeechSlot} className="contents" data-testid="editor-folded-notices" />
+            {edit._tag === "ready" && playerShowsVideo ? (
+              <>
+                {/* Off, not gone, while an older version or a clip plays: its tooltip says why. */}
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        size="icon-sm"
+                        variant={commenting ? "secondary" : "ghost"}
+                        data-testid="editor-comment"
+                        aria-label={
+                          commentPlan === null
+                            ? `${COMMENT_LABEL}. ${COMMENT_OFF_TEXT}.`
+                            : COMMENT_LABEL
+                        }
+                        aria-pressed={commenting}
+                        aria-disabled={commentPlan === null}
+                        onClick={() => (commenting ? commentMode.cancel() : startComment())}
+                      >
+                        <MessageSquarePlusIcon aria-hidden />
+                      </Button>
+                    }
+                  />
+                  <TooltipPopup side="bottom">
+                    {commentPlan === null ? COMMENT_OFF_TEXT : `${COMMENT_LABEL} (C)`}
+                  </TooltipPopup>
+                </Tooltip>
+                {previewingVersion === null &&
+                (view._tag === "play-timeline" ||
+                  (view._tag === "play" && view.mode === "edit")) ? (
+                  <>
+                    {exportResult.playHidden === null ? null : (
+                      // The hidden export row's way back, so the latest export stays reachable.
+                      <IconAction label="Play the latest export" onClick={exportResult.playHidden}>
+                        <PlayIcon aria-hidden />
+                      </IconAction>
+                    )}
+                    <ExportButton
+                      projectRef={projectRef}
+                      projectExport={projectExport}
+                      started={startedExport}
+                      onStarted={setStartedExport}
+                    />
+                  </>
+                ) : null}
+              </>
+            ) : null}
+          </div>
         </div>
         {exportResult.row}
         {/*
@@ -1154,8 +1582,9 @@ export default function EditorPanel(props: {
         <div
           className="flex flex-col [&:not(:has([data-notice]:not(:empty)))]:hidden"
           data-testid="editor-notices-group"
-          onFocus={() => {
-            focusInNotices.current = true;
+          onFocus={(event) => {
+            // A folded notice's button is this group's child in React only, not on the page.
+            if (event.currentTarget.contains(event.target)) focusInNotices.current = true;
           }}
           onBlur={(event) => {
             // A notice or button that goes away blurs with nowhere to go: focus is still "here".
@@ -1202,7 +1631,10 @@ export default function EditorPanel(props: {
                   className="outline-none empty:hidden"
                   inert={noticeOutOfView("speech-model")}
                 >
-                  <SpeechModelPrompt projectRef={projectRef} />
+                  <SpeechModelPrompt
+                    projectRef={projectRef}
+                    foldInto={speechFolds && !commenting ? speechSlot : null}
+                  />
                 </div>
               </div>
             </div>
@@ -1254,13 +1686,39 @@ export default function EditorPanel(props: {
         style={{
           flex: "1000 0 0%",
           minHeight: playerRoom?.min,
-          maxHeight: playerRoom?.max,
+          // While a comment is written the tabs are away and the picture takes their room too.
+          maxHeight: commenting ? undefined : playerRoom?.max,
         }}
         data-testid="editor-player-area"
       >
-        <PlayerArea projectRef={projectRef} view={view} actions={actions} />
+        <PlayerArea projectRef={projectRef} view={view} actions={actions} comment={playerComment} />
       </div>
-      <div role="tablist" aria-label="Editor views" className="flex shrink-0 gap-1 border-b">
+      {draft !== null && fps !== null ? (
+        <CommentBar
+          timecode={formatPlaybackClock(draft.frame, fps)}
+          tool={draft.tool}
+          onTool={commentMode.setTool}
+          canDraw={draft.still._tag === "ready"}
+          marks={draft.shapes.length}
+          onUndo={commentMode.undoShape}
+          onClear={commentMode.clearShapes}
+          note={draft.note}
+          onNote={commentMode.setNote}
+          saving={draft.saving}
+          message={draft.message}
+          onSave={commentMode.save}
+          onCancel={commentMode.cancel}
+          onNoteElement={(element) => {
+            noteRef.current = element;
+          }}
+        />
+      ) : null}
+      <div
+        role="tablist"
+        aria-label="Editor views"
+        hidden={commenting}
+        className={commenting ? "hidden" : "flex shrink-0 gap-1 border-b"}
+      >
         {TABS.map((entry) => (
           <button
             key={entry.id}
@@ -1269,10 +1727,12 @@ export default function EditorPanel(props: {
             id={`editor-tab-${entry.id}`}
             aria-selected={tab === entry.id}
             aria-controls={`editor-tabpanel-${entry.id}`}
-            className="-mb-px border-b-2 border-transparent px-2 py-1 text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-selected:border-primary aria-selected:text-foreground"
+            className="-mb-px shrink-0 border-b-2 border-transparent px-2 py-1 text-sm whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-selected:border-primary aria-selected:text-foreground"
             onClick={() => setTab(entry.id)}
           >
-            {entry.label}
+            {entry.id === "comments" && waitingComments > 0
+              ? `${entry.label} (${waitingComments > COUNT_MAX ? `${COUNT_MAX}+` : waitingComments})`
+              : entry.label}
           </button>
         ))}
         {tabsCollapsed ? (
@@ -1292,8 +1752,8 @@ export default function EditorPanel(props: {
       */}
       <div
         ref={observeTabRoom}
-        hidden={tabsCollapsed}
-        className={tabsCollapsed ? "hidden" : "flex min-h-0 flex-col"}
+        hidden={tabsCollapsed || commenting}
+        className={tabsCollapsed || commenting ? "hidden" : "flex min-h-0 flex-col"}
         style={{ flex: "1 1 0%", minHeight: tabsMin }}
         data-testid="editor-tab-room"
       >
@@ -1337,6 +1797,37 @@ export default function EditorPanel(props: {
         </div>
         <div
           role="tabpanel"
+          id="editor-tabpanel-comments"
+          aria-labelledby="editor-tab-comments"
+          hidden={tab !== "comments"}
+          className="min-h-0"
+          style={tabPanelStyle}
+        >
+          {fps === null ? null : (
+            <CommentsTab
+              projectRef={projectRef}
+              state={comments}
+              fps={fps}
+              shownId={shownCommentId}
+              onShow={showComment}
+              taggedIds={taggedIds}
+              queuedIds={queuedIds}
+              onAddToChat={
+                props.threadRef === undefined
+                  ? undefined
+                  : (target) => addCommentToChat(props.threadRef!, projectRef.projectId, target)
+              }
+              onRemoveFromChat={
+                props.threadRef === undefined
+                  ? undefined
+                  : (target) => removeCommentFromChat(props.threadRef!, target.comment.id)
+              }
+              onShowVersion={showVersionInTab}
+            />
+          )}
+        </div>
+        <div
+          role="tabpanel"
           id="editor-tabpanel-versions"
           aria-labelledby="editor-tab-versions"
           hidden={tab !== "versions"}
@@ -1365,15 +1856,20 @@ export default function EditorPanel(props: {
           projectRef={projectRef}
           mediaById={mediaById}
           editing={editing}
+          pins={pins}
+          frozen={commenting}
           minAbovePx={
             playerRoom === null
               ? undefined
-              : PANEL_PADDING_PX +
-                topPx +
-                playerRoom.min +
-                TAB_BAR_PX +
-                COLUMN_GAPS_PX +
-                (tabsCollapsed ? 0 : GAP_PX + tabsMin)
+              : commenting && panelSize !== null
+                ? // The timeline keeps its ruler, with the pins, and the video row.
+                  panelSize.height - TIMELINE_FLOOR_PX
+                : PANEL_PADDING_PX +
+                  topPx +
+                  playerRoom.min +
+                  TAB_BAR_PX +
+                  COLUMN_GAPS_PX +
+                  (tabsCollapsed ? 0 : GAP_PX + tabsMin)
           }
         />
       )}

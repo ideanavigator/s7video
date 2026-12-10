@@ -81,10 +81,13 @@ import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import * as VideoHandlers from "./toolkits/video/handlers.ts";
 import {
   VIDEO_PROJECT_TOOL_NAMES,
+  VideoCommentPictureTool,
+  VideoCommentPictureToolkit,
   VideoFrameTool,
   VideoFrameToolkit,
   VideoStandardToolkit,
 } from "./toolkits/video/tools.ts";
+import * as AgentComments from "../comments/AgentComments.ts";
 import * as EditDocumentService from "../edit/EditDocumentService.ts";
 import * as EngineService from "../engine/EngineService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -887,6 +890,32 @@ const registerVideoFrame = Effect.fn("McpHttpServer.registerVideoFrame")(functio
   );
 });
 
+/** s7video (S7V-085): a comment's picture reaches the model as an image, as `video_frame`'s does. */
+const registerVideoCommentPicture = Effect.fn("McpHttpServer.registerVideoCommentPicture")(
+  function* () {
+    const services = yield* Effect.context<
+      | ThreadManagementService.ThreadManagementService
+      | ProjectService.ProjectService
+      | EditDocumentService.EditDocumentService
+      | EngineService.EngineService
+      | AgentComments.AgentComments
+      | FileSystem.FileSystem
+      | Path.Path
+    >();
+    const built = yield* decodeAsAdvertised(VideoCommentPictureToolkit);
+    yield* registerImageTool(
+      VideoCommentPictureTool,
+      (payload) =>
+        built
+          .handle("video_comment_picture", payload)
+          .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+      (effect) => effect.pipe(Effect.provideContext(services)),
+      "comment picture",
+      (error) => (isOrchestratorMcpFailure(error) ? error.message : "Comment picture failed."),
+    );
+  },
+);
+
 /**
  * Tools that hand work to another thread's agent: they create it, message it,
  * steer it, or move context into it. Their events name the receiving agent too.
@@ -1256,6 +1285,7 @@ export const layerDeviceToolkit = Layer.mergeAll(
 export const layerVideoToolkit = Layer.mergeAll(
   toolkitRegistration(VideoStandardToolkit, VideoHandlers.layerStandard),
   imageToolRegistration(registerVideoFrame(), VideoHandlers.layerFrame),
+  imageToolRegistration(registerVideoCommentPicture(), VideoHandlers.layerCommentPicture),
 );
 
 export const layerMcpTransport = McpServer.layerHttp({

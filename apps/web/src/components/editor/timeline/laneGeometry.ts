@@ -14,5 +14,8 @@ export const spanX = (frames: number, durationFrames: number): string =>
 export const spanWidth = (frames: number, durationFrames: number): string =>
   `max(1px, calc(${(frames / durationFrames) * 100}% - 1px))`;
 
+/** Marks a comment's pin on the ruler (S7V-083): the controller leaves presses and keys on it alone. */
+export const PIN_ATTRIBUTE = "data-timeline-pin";
+
 /** Marks an element the controller sizes to the span on every zoom step. */
 export const SPAN_ATTRIBUTE = "data-timeline-span";

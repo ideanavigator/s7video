@@ -602,7 +602,9 @@ small wiring as the other `edit.*` methods: `edit.versions`, `edit.versionGet`, 
 `RpcInstrumentation.ts` also puts `edit.historyClean` and `edit.historyDismiss` (S7V-050) in the
 `edit` group. The caption stills (S7V-075) get the same wiring: `captions.stills` in
 `contracts/rpc.ts`, a thin handler in `ws.ts`, read scope in `auth/RpcAuthorization.ts` and the
-`engine` group in `observability/RpcInstrumentation.ts`. The caption looks (S7V-037) added
+`engine` group in `observability/RpcInstrumentation.ts`; `edit.frameStill` (S7V-082, the picture of
+one frame as the export draws it) is wired the same way, and `ws.test.ts` mocks its service. The
+caption looks (S7V-037) added
 `captions.presets` and `captions.setStyle` the same way for the Editor's look strip; S7V-099
 removed the strip (captions are shaped in the chat) and took both methods back out of those five
 files. `ws.test.ts` still mocks the caption track service the server layer builds.
@@ -629,6 +631,143 @@ with small, additive edits:
 and `terminal.write` (a shell can write any file), as well as the agent's own file tools. They are
 not path-checked writes, and `.s7history/` is git-ignored, so they cannot be guarded by path. S7V-054
 already treats an `edit.json` change made through them as an outside edit.
+
+## Review comments (S7V-081)
+
+Comments live in each project's `.s7comments/` folder, outside the edit and its versions
+([review comments](internals/comments.md)). `projects.writeFile` refuses any path with a
+`.s7comments` segment, in the same check as `.s7history` above. Upstream files with small, additive
+edits:
+
+- `packages/contracts/src/rpc.ts`, `index.ts` and `clientRpcPermissions.ts`: the `comments.*` methods
+  and the operate scope for the six that write.
+- `packages/client-runtime/src/rpc/client.ts`: `comments.subscribe` is a subscription tag.
+- `apps/server/src/ws.ts`, `server.ts`, `auth/RpcAuthorization.ts` and
+  `observability/RpcInstrumentation.ts`: handlers, the service layer, read scope for list and
+  subscribe, and the `comments` trace label.
+- `apps/server/src/workspace/WorkspaceFileSystem.ts`: the `.s7comments` refusal.
+- `apps/server/src/ws.test.ts`, `auth/RpcAuthorization.test.ts` and
+  `workspace/WorkspaceFileSystem.test.ts`: the service mock and tests for the scopes and the refusal.
+
+### The comment tool in the Editor (S7V-083)
+
+The Comment button, comment mode, the ruler's pins and the Comments tab are new code in
+`apps/web/src/components/editor/` and `apps/web/src/editor/`. A comment's picture arrives with
+`comments.create` (`stillPng`) and is read back with the new `comments.still`. Upstream files with
+small, additive edits:
+
+- `packages/contracts/src/rpc.ts`: the `comments.still` method.
+- `apps/server/src/ws.ts`, `auth/RpcAuthorization.ts` and `observability/RpcInstrumentation.ts`:
+  its handler, read scope and trace label. `auth/RpcAuthorization.test.ts` lists it with the
+  methods a reader may call.
+- `apps/web/src/components/CommandPalette.tsx`: "Add comment at playhead", offered while the
+  Editor on screen can take a comment (`editor/commentCommand.ts`).
+- `apps/web/src/components/chat/RightPanelSurfaceContent.tsx`: the Editor panel gets its chat's
+  `threadRef`, so comment mode can widen the panel for a wide picture and give the room back.
+- `apps/web/src/components/chat/useChatShortcuts.browser.test.tsx`: the S7V-101 test now presses
+  C as well as S.
+- `apps/web/src/components/CommandPalette.browser.test.tsx`: one test for the palette entry.
+- `packages/contracts/src/ipc.ts`, `apps/web/src/confirmDialog.ts` and
+  `apps/web/src/components/ConfirmDialogHost.tsx`: `ConfirmDialogOptions.confirmLabel`, so the
+  themed dialog's button can say "Delete" instead of "Confirm". Without it the button is as before.
+
+### Comments in the chat box (S7V-084)
+
+Each new comment is tagged in its chat's box and goes to the assistant with the next message
+([how](internals/comments.md#in-the-chat)). The new code is in `apps/web/src/editor/commentChips.ts`,
+`commentChipSend.ts`, `commentPicture.ts`, `commentStill.ts`,
+`apps/web/src/components/editor/VideoCommentChip.tsx`, `apps/web/src/lib/extraContexts.ts`,
+`packages/shared/src/videoCommentContext.ts` and `apps/server/src/comments/SentComments.ts` and
+`SentCommentsReactor.ts`.
+
+A composer draft gets one generic, optional field, `extraContexts`: finished context records that
+the composer carries as they are through send, restore, the stash, undo and the queued-message
+edit. `video-comment` is the first kind in it. A later s7video kind needs its record in the
+contracts, its text in the shared formatter and its chip, and no further edit to the composer
+files below. Every upstream file this card changed, each with a small, additive edit:
+
+- `packages/contracts/src/composerContext.ts`: the `video-comment` kind and
+  `VideoCommentContextRecord`. `composerContext.test.ts`: its fixture and four tests.
+  `ChatView.logic.test.ts` and `timelineMinimapItems.test.ts` each gained one test.
+- `packages/shared/src/composerContextReferences.ts`: one `case` that calls
+  `formatVideoCommentProviderPayload`. `packages/shared/package.json`: the
+  `./videoCommentContext` export.
+- `apps/web/src/composerDraftStore.ts`: the `extraContexts` field in the draft and in what is
+  stored, kept by the normalizer, `partialize` and hydration; `addExtraContexts` and
+  `setExtraContexts`; the "has content" checks; clearing with the rest of the composer.
+- `apps/web/src/lib/composerContextRecords.ts`: `buildMessageContext` takes `extraContexts`.
+- `apps/web/src/components/ChatView.logic.ts`: `extraContexts` in the plan follow-up and send
+  snapshots; a snapshot also knows which records and images a failed send puts back.
+  `deriveComposerSendState` takes `extraContextCount`, so tags alone can be sent.
+- `apps/web/src/components/chat/chatViewSend.ts`: a failed send restores those.
+- `apps/web/src/components/chat/useComposerSend.ts`: reads `extraContexts` from the composer,
+  lets `useCommentChipSend` make comment tags ready (the only `await` it adds, and only for a draft
+  that holds one), and passes the result on with the other contexts.
+- `apps/web/src/components/chat/ChatComposer.tsx`: `extraContexts` in `getSendContext`, in the
+  send state and in the chips' records; a deleted tag takes its record out of the draft, and undo
+  brings it back; the `removeExtraContext` action for a focused tag.
+- `apps/web/src/components/chat/composerContextUndo.ts`: the `extras` map for that undo.
+- `apps/web/src/components/chat/useQueuedRunEdit.ts`: `extraContexts` in an edited queued
+  message; a comment whose picture the edit removed stops naming it.
+- `apps/web/src/components/chat/timelineMinimapItems.ts`: the minimap's preview and its
+  screen-reader name show an inline tag as its words, not as link markup.
+- `apps/web/src/index.css`: two rules at the end, for a comment tag's line in the chat box and the
+  box's height while it holds tags.
+- `apps/web/src/components/chat/useComposerStash.ts`: the stash keeps and clears them.
+- `apps/web/src/components/chat/useComposerContextImport.ts`: a pasted or unstashed
+  `video-comment` record goes back into `extraContexts`, without the picture a sent message bound.
+- `apps/web/src/components/contextPresentationRegistry.ts`: the kind's definition.
+- `apps/web/src/components/composerContextPresentation.tsx`: the `extra` draft record, the
+  chip's handler in the chat box and the optional `removeExtraContext` action.
+- `apps/web/src/components/chat/UserMessageContextChips.tsx`: the chip's handler in a sent
+  message.
+- `apps/web/src/components/chat/TimelineUserMessageRow.tsx` and `TimelineUserMessageRow.logic.ts`:
+  a sent comment's picture is found through its image record and is not shown again as the
+  message's own media (`videoCommentPictureIds` and `isChipOwnedImage`, which also covers preview
+  annotations as before).
+- `apps/server/src/orchestration-v2/ProviderTurnStartService.ts`: the session it starts a turn on
+  reports the message once the provider accepted the turn (`SentComments.reportingAcceptedTurn`).
+- `apps/server/src/orchestration-v2/ProviderTurnControlService.ts`: a steered message is reported
+  after `steerTurn` succeeds.
+- `apps/server/src/server.ts`: `SentComments.layer` for the orchestration, and
+  `SentCommentsReactor.layerWithStore` (the reactor with the comment store) in its place.
+
+Both orchestration services read `SentComments` with `Effect.serviceOption`, so upstream's own
+tests and layers need no change, and without the service nothing is reported. The chip uses the
+existing `video` accent; `ContextChip.tsx` and `contextChipAccents.ts` are unchanged.
+
+### The assistant's comment tools (S7V-085)
+
+`video_comments`, `video_comment_picture` and `video_comment_resolve`, and the built-in skills
+`fix-comments` and `review-comments` ([how](internals/comments.md#the-assistants-tools)). The new
+code is in `apps/server/src/comments/AgentComments.ts` and `pngCheck.ts`, the video toolkit and
+`apps/server/skills/skills/`. Upstream files changed, each with a small, additive edit:
+
+- `apps/server/src/mcp/McpHttpServer.ts`: `registerVideoCommentPicture`, beside
+  `registerVideoFrame`, and its line in `layerVideoToolkit`.
+- `apps/server/src/mcp/McpTools.testkit.ts` and `apps/server/src/server.ts`: the `AgentComments`
+  service, mocked and provided.
+- `packages/provider-core/src/server/orchestrationInstructions.ts`: one sentence on resolving
+  comments in the video edit line. `apps/server/src/provider/CodexDeveloperInstructions.test.ts`,
+  `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts` and
+  `ClaudeCapabilitiesProbe.test.ts`: its size and the two skills' names.
+- `apps/server/src/provider/Drivers/ClaudeSkills.ts`: a built-in skill's `short_description` is
+  read from `agents/openai.yaml` beside `display_name` and sent as `shortDescription`.
+- `apps/web/src/components/chat/ComposerCommandMenu.tsx`: one rule, `friendlySkill`. A skill
+  whose source is "system" and that has a friendly name (the app's built-in skills, and Codex's
+  own bundled skills that carry a display name) shows its whole name, no "System" badge, and its
+  description on a second line when the menu is narrow. Every other item is drawn as upstream.
+- `apps/web/src/components/chat/useComposerMenuItems.ts` and `ChatComposer.tsx`: `videoProject`,
+  for the / menu's line about a comment skill the assistant does not get.
+- `apps/web/src/components/chat/useComposerSend.ts`: a comment skill sent with no comment tagged
+  is held (`isCommentSkillWithoutComments`).
+- `packages/contracts/src/composerContext.ts`, `apps/web/src/lib/extraContexts.ts`: `stillRemoved`
+  on a `video-comment` record, set when the creator takes its picture out of a queued message.
+- `apps/server/src/provider/agentContextBudget.json`: the measured sizes.
+- `evals/mcp-tool-use/run.ts`, `run.test.ts` and `README.md`: the `expect.comments` rule and the
+  cases in `cases/video-comments.ndjson`.
+- `apps/web/src/components/chat/ComposerCommandMenu.browser.test.tsx`: one test and its
+  screenshots.
 
 ## Media data assets (S7V-035)
 

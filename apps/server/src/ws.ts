@@ -216,6 +216,7 @@ import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts
 import * as ProjectService from "./project/ProjectService.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
+import * as CommentService from "./comments/CommentService.ts";
 import * as EditDocumentService from "./edit/EditDocumentService.ts";
 import { refuseClientMediaOps } from "./edit/clientEditOps.ts";
 import * as MediaLibraryService from "./media/MediaLibraryService.ts";
@@ -224,6 +225,7 @@ import { mutateProjectWithClone } from "./project/ProjectMutation.ts";
 import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as EngineService from "./engine/EngineService.ts";
 import * as CaptionStillsService from "./export/CaptionStillsService.ts";
+import * as EditFrameService from "./export/EditFrameService.ts";
 import * as ExportService from "./export/ExportService.ts";
 import * as TranscriptService from "./transcript/TranscriptService.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
@@ -1310,6 +1312,7 @@ export const layerWsRpc = (
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
       const systemGit = yield* SystemGit.SystemGit;
       const editDocuments = yield* EditDocumentService.EditDocumentService;
+      const comments = yield* CommentService.CommentService;
       const mediaLibrary = yield* MediaLibraryService.MediaLibraryService;
       const scratchThreadPromotion = yield* ScratchThreadPromotion.ScratchThreadPromotion;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
@@ -1371,6 +1374,7 @@ export const layerWsRpc = (
       const engine = yield* EngineService.EngineService;
       const exports = yield* ExportService.ExportService;
       const captionStills = yield* CaptionStillsService.CaptionStillsService;
+      const editFrames = yield* EditFrameService.EditFrameService;
       const transcripts = yield* TranscriptService.TranscriptService;
       const repositoryIdentityResolver =
         yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
@@ -2786,6 +2790,17 @@ export const layerWsRpc = (
             dryRun: input.dryRun === true,
           }),
         [WS_METHODS.editHistoryDismiss]: (input) => editDocuments.dismissCleanup(input.projectId),
+        [WS_METHODS.commentsList]: (input) => comments.list(input.projectId),
+        [WS_METHODS.commentsSubscribe]: (input) => comments.subscribe(input.projectId),
+        [WS_METHODS.commentsCreate]: ({ projectId, ...input }) => comments.create(projectId, input),
+        [WS_METHODS.commentsUpdate]: ({ projectId, commentId, ...changes }) =>
+          comments.update(projectId, commentId, changes),
+        [WS_METHODS.commentsRemove]: (input) => comments.remove(input.projectId, input.commentId),
+        [WS_METHODS.commentsResolve]: (input) =>
+          comments.resolve(input.projectId, input.commentId, { by: "you", note: input.note }),
+        [WS_METHODS.commentsReopen]: (input) => comments.reopen(input.projectId, input.commentId),
+        [WS_METHODS.commentsDismiss]: (input) => comments.dismiss(input.projectId, input.commentId),
+        [WS_METHODS.commentsStill]: (input) => comments.still(input.projectId, input.commentId),
         [WS_METHODS.mediaImportPlan]: (input) => mediaLibrary.plan(input),
         [WS_METHODS.mediaImport]: (input) => mediaLibrary.import(input),
         [WS_METHODS.mediaList]: (input) => mediaLibrary.list(input.projectId),
@@ -2811,6 +2826,8 @@ export const layerWsRpc = (
         [WS_METHODS.exportInterchange]: (input) => exports.startInterchange(input),
         [WS_METHODS.exportStatus]: (input) => exports.status(input.jobId),
         [WS_METHODS.captionsStills]: (input) => captionStills.stills(input.projectId),
+        [WS_METHODS.editFrameStill]: (input) =>
+          editFrames.render(input.projectId, input.timelineFrame),
         [WS_METHODS.transcriptGet]: (input) =>
           transcripts.get(input).pipe(Effect.map((transcript) => ({ transcript }))),
         [WS_METHODS.transcribeRun]: (input) => transcripts.transcribe(input),

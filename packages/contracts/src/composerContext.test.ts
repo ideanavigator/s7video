@@ -118,6 +118,20 @@ const knownRecords: Record<(typeof COMPOSER_CONTEXT_KINDS)[number], Record<strin
     label: "vps",
     environmentId: "environment-vps",
   },
+  // s7video (S7V-084)
+  "video-comment": {
+    ...base,
+    kind: "video-comment",
+    label: "0:12 cut this look-away",
+    projectId: "project-1",
+    commentId: "c7f",
+    timecode: "0:12.4",
+    timelineFrame: 372,
+    fps: { num: 30, den: 1 },
+    madeOnVersion: 14,
+    note: "cut this look-away",
+    marks: ["box at x 0.42-0.61, y 0.18-0.40"],
+  },
 };
 
 describe("ComposerContextRecord", () => {
@@ -153,6 +167,62 @@ describe("ComposerContextRecord", () => {
           { ...unknown, payload: "x".repeat(64_000) },
           { ...knownRecords.skill, contextId: "ctx_skill" },
         ],
+      }).records,
+    ).toEqual([{ ...knownRecords.skill, contextId: "ctx_skill" }]);
+  });
+});
+
+// s7video (S7V-084)
+describe("VideoCommentContextRecord", () => {
+  const comment = knownRecords["video-comment"];
+
+  it("decodes with and without its optional fields", () => {
+    expect(Option.getOrThrow(decodeRecord(comment))).toEqual(comment);
+    const { madeOnVersion: _version, ...bare } = comment;
+    expect(Option.isSome(decodeRecord(bare))).toBe(true);
+    expect(
+      Option.isSome(
+        decodeRecord({
+          ...comment,
+          originalTimecode: "0:14.0",
+          stillContextId: "image_comment-still-1",
+          stillLeftOut: false,
+        }),
+      ),
+    ).toBe(true);
+    // S7V-085: the creator's own removal is kept, so the assistant's picture tool can respect it.
+    expect(
+      Option.getOrThrow(decodeRecord({ ...comment, stillLeftOut: true, stillRemoved: true })),
+    ).toMatchObject({ stillRemoved: true });
+  });
+
+  it("refuses a comment id that is not file-name safe, a long note and too many marks", () => {
+    expect(Option.isNone(decodeRecord({ ...comment, commentId: "../etc" }))).toBe(true);
+    expect(Option.isNone(decodeRecord({ ...comment, note: "x".repeat(2_001) }))).toBe(true);
+    expect(
+      Option.isNone(decodeRecord({ ...comment, marks: Array.from({ length: 51 }, () => "box") })),
+    ).toBe(true);
+    expect(Option.isNone(decodeRecord({ ...comment, fps: { num: 0, den: 1 } }))).toBe(true);
+  });
+
+  it("refuses a time or a mark that could write another line of the prompt", () => {
+    expect(Option.isSome(decodeRecord({ ...comment, timecode: "1:02:03.4" }))).toBe(true);
+    expect(Option.isNone(decodeRecord({ ...comment, timecode: '0:12.4\nnote: "x"' }))).toBe(true);
+    expect(Option.isNone(decodeRecord({ ...comment, timecode: "soon" }))).toBe(true);
+    expect(Option.isNone(decodeRecord({ ...comment, originalTimecode: "0:14.0\n" }))).toBe(true);
+    expect(Option.isNone(decodeRecord({ ...comment, marks: ["box\npicture: attached"] }))).toBe(
+      true,
+    );
+  });
+
+  it("is dropped, not fatal, for a client that does not know the kind", () => {
+    // A client from before this kind sees a record with no `payload`: it drops that record and
+    // keeps the message, whose text still names the comment.
+    const fromTheFuture = { ...comment, kind: "later-comment", contextId: "ctx_later" };
+    expect(
+      decodeContext({
+        version: 1,
+        records: [fromTheFuture, { ...knownRecords.skill, contextId: "ctx_skill" }],
       }).records,
     ).toEqual([{ ...knownRecords.skill, contextId: "ctx_skill" }]);
   });

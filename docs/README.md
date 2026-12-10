@@ -18,6 +18,8 @@ The user guides below come from T3 Code and still use its name in places.
 - [Import browser sessions](./user/browser-import.md)
 - [Use T3 Code as your default browser](./user/default-browser.md)
 - [Devices](./user/devices.md)
+- [What the assistant can edit](./user/agent-edits.md)
+- [Leave comments on your video](./user/comments.md)
 - [Usage and limits](./user/usage.md)
 - [Product usage data](./user/telemetry.md)
 - [Remote access](./user/remote-access.md)
@@ -57,10 +59,12 @@ source alone does not explain. Most code changes do not need an internal documen
 - [Voice input](./internals/voice-input.md)
 - [Media import](./internals/media-import.md)
 - [Edit history](./internals/edit-history.md)
+- [Review comments](./internals/comments.md)
 - [Timeline](./internals/timeline.md)
 - [Captions in the edit](./internals/captions.md)
 - [Sound effects, music and loudness](./internals/audio-mix.md)
 - [Punch-in zoom](./internals/punch-in-zoom.md)
+- [One frame of the edit](./internals/edit-frame.md)
 - [Export for editors (OTIO, FCPXML, FCP7 XML, EDL)](./internals/pro-export.md)
 
 ### Runbooks

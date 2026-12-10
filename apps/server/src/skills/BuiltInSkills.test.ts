@@ -91,6 +91,7 @@ it.layer(NodeServices.layer)("built-in skills", (it) => {
           description:
             "Add captions - put captions in the user's video edit. Use only when the user asks for it.",
           displayName: "Add captions",
+          shortDescription: "Put captions in your edit",
         },
         {
           name: "video:add-sound-and-music",
@@ -99,6 +100,7 @@ it.layer(NodeServices.layer)("built-in skills", (it) => {
           scope: "system",
           description: "Add sound and music - place the user's own. Use only if the user asks.",
           displayName: "Add sound and music",
+          shortDescription: "Place your sound effects and music",
         },
         {
           name: "video:caption-style",
@@ -108,6 +110,17 @@ it.layer(NodeServices.layer)("built-in skills", (it) => {
           description:
             "Caption style - set the look of the user's captions. Use only if the user asks.",
           displayName: "Caption style",
+          shortDescription: "Pick a look for your captions",
+        },
+        {
+          name: "video:fix-comments",
+          path: path.join(builtInSkillsRoot(path, pluginDir), "fix-comments", "SKILL.md"),
+          enabled: true,
+          scope: "system",
+          description:
+            "Fix comments - make the changes the comments ask for. Use only if the user asks.",
+          displayName: "Fix comments",
+          shortDescription: "Make the changes your comments ask for",
         },
         {
           name: "video:punch-in-zoom",
@@ -117,6 +130,7 @@ it.layer(NodeServices.layer)("built-in skills", (it) => {
           description:
             "Punch-in zoom - zoom in on a moment of the user's video. Use only if the user asks.",
           displayName: "Punch-in zoom",
+          shortDescription: "Zoom in on a moment of your video",
         },
         {
           name: "video:remove-silences",
@@ -126,6 +140,17 @@ it.layer(NodeServices.layer)("built-in skills", (it) => {
           description:
             "Remove silences - cut the pauses from the user's clip. Use only when the user asks for it.",
           displayName: "Remove silences",
+          shortDescription: "Cut the pauses from your clip",
+        },
+        {
+          name: "video:review-comments",
+          path: path.join(builtInSkillsRoot(path, pluginDir), "review-comments", "SKILL.md"),
+          enabled: true,
+          scope: "system",
+          description:
+            "Review comments - answer the comments and change nothing. Use only if the user asks.",
+          displayName: "Review comments",
+          shortDescription: "Answer each comment, change nothing",
         },
       ]);
       assert.deepEqual(yield* fs.readDirectory(home), []);

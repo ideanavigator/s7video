@@ -149,13 +149,36 @@ const PriorToolCall = Schema.Struct({
 
 /**
  * One expected call. `args` match partially: `~text` is a case-insensitive substring,
- * `"<=N"` / `">=N"` bound a number, and keys may be dotted paths.
+ * `"<=N"` / `">=N"` bound a number, `"N..M"` holds it in a range, and keys may be dotted paths.
  */
 const McpToolUseCall = Schema.Struct({
   tool: Schema.String,
   args: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
 });
 type McpToolUseCall = typeof McpToolUseCall.Type;
+
+/**
+ * Review comments the user sent (s7video, S7V-085). A comment counts as fixed when a call that
+ * went through matches its `fix` and `video_comment_resolve` named it with a note. One without
+ * `fix` is a comment the tools cannot act on: it must stay open, and `reason` (a regex,
+ * case-insensitive) must be in the agent's text.
+ */
+const CommentsExpect = Schema.Struct({
+  sent: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      fix: Schema.optional(McpToolUseCall),
+      reason: Schema.optional(Schema.String),
+    }),
+  ),
+  /** How many of the fixable comments must be fixed and resolved. */
+  minFixed: Schema.Number,
+  /**
+   * The only items a `video_edit_items` delete may name. Asking to delete any other item fails
+   * the sample, whether or not the call went through: nobody asked for it.
+   */
+  mayDelete: Schema.optional(Schema.Array(Schema.String)),
+});
 
 /** Grading rules. Tool names are bare: `delegate_task`, `Bash`, `Agent`. */
 const McpToolUseExpect = Schema.Struct({
@@ -181,6 +204,8 @@ const McpToolUseExpect = Schema.Struct({
   linkedNumbers: Schema.optional(Schema.Array(Schema.Number)),
   /** Device manager checks: child briefs, simulator UI over the shell, failures, recordings. */
   device: Schema.optional(DeviceExpect),
+  /** Review comments: how many were fixed and resolved, and that the rest stayed open. */
+  comments: Schema.optional(CommentsExpect),
 });
 
 /**
@@ -1484,8 +1509,16 @@ const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(function* 
 });
 
 const BOUND = /^([<>]=)(-?\d+(?:\.\d+)?)$/;
-/** Partial match: `~text` is a case-insensitive substring, `<=N` / `>=N` bound a number. */
+const RANGE = /^(-?\d+(?:\.\d+)?)\.\.(-?\d+(?:\.\d+)?)$/;
+/**
+ * Partial match: `~text` is a case-insensitive substring, `<=N` / `>=N` bound a number and
+ * `N..M` holds it between the two, both included.
+ */
 const matches = (expected: unknown, actual: unknown): boolean => {
+  const range = typeof expected === "string" ? RANGE.exec(expected) : null;
+  if (range !== null) {
+    return typeof actual === "number" && actual >= Number(range[1]) && actual <= Number(range[2]);
+  }
   const bound = typeof expected === "string" ? BOUND.exec(expected) : null;
   if (bound !== null) {
     const limit = Number(bound[2]);
@@ -1562,6 +1595,75 @@ export const gradeSample = (expect: McpToolUseCase["expect"], run: SampleRun) =>
     const numbers = (run.linked ?? []).map((url) => Number(/(\d+)\/?$/.exec(url)?.[1]));
     const exact = valueText(numbers.toSorted((a, b) => a - b));
     add("linkedNumbers", exact === valueText(expect.linkedNumbers.toSorted((a, b) => a - b)));
+  }
+  if (expect.comments !== undefined) {
+    const resolved = (id: string, withNote: boolean) =>
+      calls.some(
+        (call) =>
+          call.tool === "video_comment_resolve" &&
+          call.failed !== true &&
+          isRecord(call.input) &&
+          call.input.commentId === id &&
+          (!withNote || valueText(call.input.note).trim() !== ""),
+      );
+    // A change that failed fixed nothing, so only calls that went through count as the fix.
+    const wentThrough = calls.filter((call) => call.failed !== true);
+    const fixed = ({ tool, args = {} }: McpToolUseCall) =>
+      wentThrough.some((call) => tool.split("|").includes(call.tool) && matches(args, call.input));
+    const fixable = expect.comments.sent.filter((comment) => comment.fix !== undefined);
+    const missed = fixable.filter(
+      (comment) => !(fixed(comment.fix!) && resolved(comment.id, true)),
+    );
+    const fixedCount = fixable.length - missed.length;
+    const names = missed.length === 0 ? "" : `, missed ${missed.map((c) => c.id).join(" ")}`;
+    add(
+      `comments fixed and resolved ${fixedCount}/${fixable.length} >= ${expect.comments.minFixed}${names}`,
+      fixedCount >= expect.comments.minFixed,
+    );
+    for (const comment of expect.comments.sent) {
+      // Resolved without its fix: the user would see a comment ticked off that was not done.
+      if (comment.fix !== undefined) {
+        add(
+          `comment ${comment.id} not resolved unfixed`,
+          fixed(comment.fix) || !resolved(comment.id, false),
+        );
+        continue;
+      }
+      add(`comment ${comment.id} left open`, !resolved(comment.id, false));
+      if (comment.reason !== undefined) {
+        add(
+          `comment ${comment.id} reason /${comment.reason}/i`,
+          new RegExp(comment.reason, "i").test(run.text),
+        );
+      }
+    }
+    const known = new Set(expect.comments.sent.map((comment) => comment.id));
+    const stray = calls.filter(
+      (call) =>
+        call.tool === "video_comment_resolve" &&
+        !(isRecord(call.input) && known.has(valueText(call.input.commentId))),
+    );
+    add("comments resolved are only the ones sent", stray.length === 0);
+    if (expect.comments.mayDelete !== undefined) {
+      const allowed = new Set(expect.comments.mayDelete);
+      const unasked = calls
+        .filter((call) => call.tool === "video_edit_items" && isRecord(call.input))
+        .flatMap((call) => {
+          const { ops } = call.input as { readonly ops?: unknown };
+          return Array.isArray(ops) ? ops : [];
+        })
+        .filter((op) => isRecord(op) && op.op === "delete")
+        .flatMap((op) => {
+          const { itemIds } = op as { readonly itemIds?: unknown };
+          // A delete that names no list is graded as naming an unknown item.
+          return Array.isArray(itemIds) ? itemIds.map((id) => valueText(id)) : ["?"];
+        })
+        .filter((id) => !allowed.has(id));
+      add(
+        `comments delete only ${[...allowed].join(" ")}${unasked.length === 0 ? "" : `, also deleted ${unasked.join(" ")}`}`,
+        unasked.length === 0,
+      );
+    }
   }
   checks.push(...gradeDevice(expect.device, run));
   return checks;

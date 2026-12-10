@@ -127,6 +127,22 @@ describe("deriveComposerSendState", () => {
     expect(state.expiredTerminalContextCount).toBe(1);
     expect(state.hasSendableContent).toBe(true);
   });
+
+  // s7video (S7V-084)
+  it("treats comment tags with nothing typed as a message to send", () => {
+    const tagsOnly = {
+      prompt:
+        "[0:05 first note](t3-context://v1/video-comment/video-comment_c1) [0:11 second note](t3-context://v1/video-comment/video-comment_c2) ",
+      imageCount: 0,
+      terminalContexts: [],
+    };
+    expect(deriveComposerSendState({ ...tagsOnly, extraContextCount: 2 })).toMatchObject({
+      trimmedPrompt: "",
+      hasSendableContent: true,
+    });
+    // The words of a tag are not typed words: without its record there is nothing to send.
+    expect(deriveComposerSendState(tagsOnly).hasSendableContent).toBe(false);
+  });
 });
 
 describe("buildExpiredTerminalContextToastCopy", () => {

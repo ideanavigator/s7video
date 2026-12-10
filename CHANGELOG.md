@@ -106,6 +106,20 @@ from; the per-ticket entries and how this file is compiled are in
   nothing else installed. It needs macOS 14 or later. (S7V-112)
 - Shared builds of s7video bring their own video engine for exports and burned-in captions, built
   from published sources, so nothing else needs installing. (S7V-016)
+- Comments are saved with the project and follow their moment through cuts, undo and Make main.
+  Adding or resolving one never makes a new version of your edit. (S7V-081)
+- s7video can render any single frame of your edit exactly as the export will show it, captions
+  included. Comments will send the agent this picture of what you saw. (S7V-082)
+- The agent can trim, move, split and delete clips, fix caption words, and change a clip's
+  volume. A caption you had fixed stays fixed when you cut the video later. (S7V-086)
+- Pause, press C, mark the frame and type what you want. Comments show as pins on the timeline
+  and in a Comments tab. (S7V-083)
+- Each comment appears as a tag in the chat box and goes to the agent with your next message, with
+  its moment, note and a picture of what you marked. (S7V-084)
+- Pick Fix comments in the / menu and the assistant makes each change, ticks the comment off with
+  a short note and shows the version that fixed it. Review comments only answers them. (S7V-085)
+- Review your cut in one pass: leave comments with marks on the video, send them to the assistant
+  to fix or review, and see which version fixed each one. (S7V-080)
 
 ### Changed
 

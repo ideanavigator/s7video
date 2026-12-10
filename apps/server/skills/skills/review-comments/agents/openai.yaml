@@ -1,0 +1,3 @@
+interface:
+  display_name: "Review comments"
+  short_description: "Answer each comment, change nothing"

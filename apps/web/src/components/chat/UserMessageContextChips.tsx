@@ -23,6 +23,7 @@ import {
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
 import ChatMarkdown from "../ChatMarkdown";
 import { EnvironmentContextChip } from "../EnvironmentContextChip";
+import { VideoCommentChip } from "../editor/VideoCommentChip";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { MessageCircleIcon, MousePointerClickIcon, PaintbrushIcon } from "lucide-react";
 import type { ComposerContextId, KnownComposerContextRecord } from "@t3tools/contracts";
@@ -500,6 +501,24 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
           >
             <UserMessagePreviewAnnotationDetails record={record} image={context.annotationImage} />
           </UserMessageContextPopover>
+        ) : (
+          <UnavailableUserMessageContextChip {...context} />
+        ),
+    },
+    // s7video (S7V-084)
+    {
+      kind: "video-comment",
+      canRender: (record) => record.kind === "video-comment",
+      render: (record, context) =>
+        record.kind === "video-comment" ? (
+          <VideoCommentChip
+            record={record}
+            sent={{
+              environmentId: context.environmentId,
+              copyMarkdown: context.copyMarkdown,
+              pictureUrl: context.annotationImage?.previewUrl ?? null,
+            }}
+          />
         ) : (
           <UnavailableUserMessageContextChip {...context} />
         ),

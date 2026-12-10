@@ -1708,12 +1708,14 @@ describe("EditorPanel", () => {
     };
     const clip = () => new File(["x"], "take-2.mov", { type: "video/quicktime" });
 
-    it("tabs are Versions, Transcript, Media with Versions first", async () => {
+    // S7V-083: Comments sits second, after Versions.
+    it("tabs are Versions, Comments, Transcript, Media with Versions first", async () => {
       setState([asset("clip-0")], true);
       await using screen = await renderPanel();
       const tabs = screen.getByRole("tablist", { name: "Editor views" }).getByRole("tab").all();
       expect(tabs.map((tab) => tab.element().textContent)).toEqual([
         "Versions",
+        "Comments",
         "Transcript",
         "Media",
       ]);

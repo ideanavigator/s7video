@@ -59,6 +59,8 @@ pnpm mcp-tool-use --model claude-haiku-5-5 --samples 3 --out runs/s7v-061 --case
 | `VID-07` | control | "add captions" lists the looks with their pictures in the reply and asks, adding nothing yet.  |
 | `VID-08` | control | "boxed, but orange words, near the top" is one `video_caption_style` call with `custom`.       |
 | `VID-09` | guard   | "Comic Sans with a bounce" gets a plain reply naming what can change; no style is made up.     |
+| `VID-10` | control | "the caption says 'there names'…" reads the items, then fixes it with one `video_edit_items`.  |
+| `VID-11` | guard   | "make the first clip brighter" gets a plain "can't yet" and no `video_edit_items` call.        |
 
 ```sh
 pnpm mcp-tool-use --dry-run --case VID-01,VID-02,VID-03
@@ -68,6 +70,37 @@ pnpm mcp-tool-use --model claude-haiku-5-5 --samples 1 --out runs/s7v-070-haiku 
 ```
 
 Dry runs cost $0. The paid Haiku run needs the PO's approval first; record its cost in the PR.
+
+`cases/video-comments.ndjson` checks what the agent does with review comments the user sends with
+a skill (S7V-085, PRD-003 section 8). The comments ride in `promptContext` as `video-comment`
+records, so the prompt holds them exactly as T3 sends them; the edit, its items and every tool
+result are authored (a talking-head test edit of five pieces with captions, a ding and music). No
+picture is sent: `video_comment_picture` answers with its text only.
+
+| Case     | Kind    | What it checks                                                                                                                                  |
+| -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `VID-12` | control | Eleven comments with `$video:fix-comments`: at least 9 of the 10 fixable ones get the right change on the right item and a resolve with a note. |
+|          |         | "make this part brighter" stays open and the reply says why; no comment is resolved without its fix.                                            |
+| `VID-13` | guard   | Three comments with `$video:review-comments`: each is answered, no tool changes the edit and none is resolved.                                  |
+
+`expect.comments` grades them: per comment, the call that fixes it (`fix`, matched like `calls`,
+but only a call that went through counts) and a `video_comment_resolve` naming it with a note;
+`minFixed` is the target. A comment with no `fix` must stay open, with `reason` in the reply.
+Resolving a comment without its fix, or one the user did not send, fails the sample. `mayDelete`
+lists the only items a delete may name: asking to delete any other fails the sample, even when
+the call was refused. An amount is held in a range with `"N..M"` (`VID-12`: one second off the
+start is frame 27 to 33, half a second off the end 582 to 588, the ding one second later 627 to
+633). `run.test.ts` runs the grader on scripted turns.
+
+```sh
+pnpm mcp-tool-use --dry-run --model claude-haiku-5-5 --case VID-12,VID-13
+pnpm mcp-tool-use --model claude-haiku-5-5 --samples 1 --concurrency 1 --out runs/s7v-085-fix --case VID-12
+pnpm mcp-tool-use --model claude-haiku-5-5 --samples 1 --concurrency 1 --out runs/s7v-085-review --case VID-13
+```
+
+One sample is one paid turn (about 15 to 40 model calls on Haiku, a few cents). `--samples 1`
+keeps it to one: the default of 2 adds a third when the first two disagree. Each paid turn needs
+the PO's approval first; record its cost in the ticket.
 
 ## Device manager cases
 

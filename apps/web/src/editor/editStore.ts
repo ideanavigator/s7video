@@ -542,6 +542,30 @@ export function publishPlayerFrame(projectKey: string, frame: number): void {
   for (const listener of frameListeners.get(projectKey) ?? []) listener(frame);
 }
 
+type PauseListener = () => number;
+const pauseListeners = new Map<string, Set<PauseListener>>();
+
+/**
+ * Pauses the project's player (S7V-083) and gives the edit frame it stopped on, or null when no
+ * player is mounted.
+ */
+export function requestPlayerPause(projectKey: string): number | null {
+  let frame: number | null = null;
+  for (const listener of pauseListeners.get(projectKey) ?? []) frame = listener();
+  return frame;
+}
+
+/** The player hears pause requests for its project while it is mounted. */
+export function subscribePlayerPause(projectKey: string, listener: PauseListener): () => void {
+  const listeners = pauseListeners.get(projectKey) ?? new Set();
+  pauseListeners.set(projectKey, listeners);
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) pauseListeners.delete(projectKey);
+  };
+}
+
 const seekListeners = new Map<string, Set<FrameListener>>();
 
 /** The project's player seeks to edit frame `frame` (a click in the transcript). */

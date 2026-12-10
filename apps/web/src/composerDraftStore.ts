@@ -3,6 +3,7 @@ import { composerFileAttachmentMimeType } from "./components/chat/composerAttach
 import { elementContextToPreviewAnnotation } from "./lib/elementContext";
 import {
   ElementContextDetails,
+  ComposerContextRecord,
   DEFAULT_MODEL,
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
@@ -87,6 +88,12 @@ import {
   threadContextReference,
   environmentContextReference,
 } from "./lib/composerContextRecords";
+import {
+  addExtraContexts,
+  extraContextReference,
+  normalizeExtraContexts,
+  setExtraContexts,
+} from "./lib/extraContexts";
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import { useShallow } from "zustand/react/shallow";
@@ -247,6 +254,8 @@ const PersistedComposerThreadDraftState = Schema.Struct({
   reviewComments: Schema.optionalKey(Schema.Array(ReviewCommentContextSchema)),
   threadContexts: Schema.optionalKey(Schema.Array(ThreadContextRecord)),
   environmentContexts: Schema.optionalKey(Schema.Array(EnvironmentContextRecord)),
+  // s7video (S7V-084): see `lib/extraContexts.ts`.
+  extraContexts: Schema.optionalKey(Schema.Array(ComposerContextRecord)),
   modelSelectionByProvider: Schema.optionalKey(Schema.Record(ProviderInstanceId, ModelSelection)),
   activeProvider: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
   modelSelectionExplicit: Schema.optionalKey(Schema.Boolean),
@@ -371,6 +380,8 @@ export interface ComposerThreadDraftState {
   reviewComments: ReviewCommentContext[];
   threadContexts: ThreadContextRecord[];
   environmentContexts: EnvironmentContextRecord[];
+  /** s7video (S7V-084): finished records of other kinds, carried as they are. */
+  extraContexts?: ComposerContextRecord[];
   modelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
   activeProvider: ProviderInstanceId | null;
   modelSelectionExplicit?: boolean;
@@ -393,7 +404,8 @@ export function composerDraftHasUserContent(
     draft.previewAnnotations.length > 0 ||
     draft.reviewComments.length > 0 ||
     draft.threadContexts.length > 0 ||
-    draft.environmentContexts.length > 0
+    draft.environmentContexts.length > 0 ||
+    (draft.extraContexts?.length ?? 0) > 0
   );
 }
 
@@ -618,6 +630,16 @@ interface ComposerDraftStoreState {
   setEnvironmentContexts: (
     threadRef: ComposerThreadTarget,
     records: ReadonlyArray<EnvironmentContextRecord>,
+  ) => void;
+  /** s7video (S7V-084): adds or replaces records of other kinds, each with its chip. */
+  addExtraContexts: (
+    threadRef: ComposerThreadTarget,
+    records: ReadonlyArray<ComposerContextRecord>,
+    options?: ComposerContextAddOptions,
+  ) => void;
+  setExtraContexts: (
+    threadRef: ComposerThreadTarget,
+    records: ReadonlyArray<ComposerContextRecord>,
   ) => void;
   clearPersistedAttachments: (threadRef: ComposerThreadTarget) => void;
   syncPersistedAttachments: (
@@ -878,6 +900,7 @@ function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
     draft.reviewComments.length === 0 &&
     draft.threadContexts.length === 0 &&
     draft.environmentContexts.length === 0 &&
+    (draft.extraContexts?.length ?? 0) === 0 &&
     Object.keys(draft.modelSelectionByProvider).length === 0 &&
     draft.activeProvider === null &&
     draft.runtimeMode === null &&
@@ -1846,6 +1869,7 @@ function normalizePersistedDraftsByThreadId(
     const previewAnnotations = Array.isArray(draftCandidate.previewAnnotations)
       ? draftCandidate.previewAnnotations.filter(isPreviewAnnotationPayload)
       : [];
+    const extraContexts = normalizeExtraContexts(draftCandidate.extraContexts);
     const legacyElements =
       "elementContexts" in draftValue && Array.isArray(draftValue.elementContexts)
         ? draftValue.elementContexts
@@ -1960,6 +1984,7 @@ function normalizePersistedDraftsByThreadId(
       reviewComments.length === 0 &&
       threadContexts.length === 0 &&
       environmentContexts.length === 0 &&
+      extraContexts.length === 0 &&
       !hasModelData &&
       !runtimeMode &&
       !interactionMode
@@ -1987,6 +2012,9 @@ function normalizePersistedDraftsByThreadId(
       ...(reviewComments.length > 0 ? { reviewComments } : {}),
       ...(threadContexts.length > 0 ? { threadContexts } : {}),
       ...(environmentContexts.length > 0 ? { environmentContexts } : {}),
+      ...(extraContexts.length > 0
+        ? { extraContexts: extraContexts as DeepMutable<ComposerContextRecord>[] }
+        : {}),
       ...(hasModelData
         ? {
             modelSelectionByProvider: compactModelSelectionByProvider(modelSelectionByProvider),
@@ -2011,7 +2039,8 @@ function persistedComposerDraftHasUserContent(draft: PersistedComposerThreadDraf
     (draft.previewAnnotations?.length ?? 0) > 0 ||
     (draft.reviewComments?.length ?? 0) > 0 ||
     (draft.threadContexts?.length ?? 0) > 0 ||
-    (draft.environmentContexts?.length ?? 0) > 0
+    (draft.environmentContexts?.length ?? 0) > 0 ||
+    (draft.extraContexts?.length ?? 0) > 0
   );
 }
 
@@ -2091,6 +2120,7 @@ export function partializeComposerDraftStoreState(
       draft.reviewComments.length === 0 &&
       draft.threadContexts.length === 0 &&
       draft.environmentContexts.length === 0 &&
+      (draft.extraContexts?.length ?? 0) === 0 &&
       !hasModelData &&
       draft.runtimeMode === null &&
       draft.interactionMode === null
@@ -2148,6 +2178,13 @@ export function partializeComposerDraftStoreState(
         : {}),
       ...(draft.environmentContexts.length > 0
         ? { environmentContexts: draft.environmentContexts.map((record) => ({ ...record })) }
+        : {}),
+      ...(draft.extraContexts !== undefined && draft.extraContexts.length > 0
+        ? {
+            extraContexts: draft.extraContexts.map(
+              (record) => ({ ...record }) as DeepMutable<ComposerContextRecord>,
+            ),
+          }
         : {}),
       ...(hasModelData
         ? {
@@ -2409,6 +2446,7 @@ function toHydratedThreadDraft(
       ...(persistedDraft.previewAnnotations ?? []).map(previewAnnotationContextReference),
       ...(persistedDraft.threadContexts ?? []).map(threadContextReference),
       ...(persistedDraft.environmentContexts ?? []).map(environmentContextReference),
+      ...(persistedDraft.extraContexts ?? []).map(extraContextReference),
       ...files.map(fileContextReference),
     ]),
     images: hydrateImagesFromPersisted(persistedDraft.attachments),
@@ -2425,6 +2463,9 @@ function toHydratedThreadDraft(
     reviewComments: persistedDraft.reviewComments?.map((comment) => ({ ...comment })) ?? [],
     threadContexts: persistedDraft.threadContexts?.map((record) => ({ ...record })) ?? [],
     environmentContexts: persistedDraft.environmentContexts?.map((record) => ({ ...record })) ?? [],
+    ...(persistedDraft.extraContexts !== undefined && persistedDraft.extraContexts.length > 0
+      ? { extraContexts: persistedDraft.extraContexts.map((record) => ({ ...record })) }
+      : {}),
     modelSelectionByProvider,
     activeProvider,
     ...(persistedDraft.modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
@@ -3941,6 +3982,42 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
         },
+        addExtraContexts: (threadRef, records, options) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef);
+          if (!threadKey || records.length === 0) return;
+          const held = new Set(
+            (get().draftsByThreadKey[threadKey]?.extraContexts ?? []).map((r) => r.contextId),
+          );
+          const fresh = records.filter((record) => !held.has(record.contextId));
+          const placedAtCaret =
+            fresh.length > 0 &&
+            options?.appendReference !== false &&
+            options?.insertAtCaret !== false &&
+            (contextInsertionHandlers.get(threadKey)?.(fresh.map(extraContextReference)) ?? false);
+          set((state) => ({
+            draftsByThreadKey: {
+              ...state.draftsByThreadKey,
+              [threadKey]: addExtraContexts(
+                state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft(),
+                records,
+                { appendReference: !placedAtCaret && options?.appendReference !== false },
+              ),
+            },
+          }));
+        },
+        setExtraContexts: (threadRef, records) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef);
+          if (!threadKey) return;
+          set((state) => {
+            const existing = state.draftsByThreadKey[threadKey];
+            if (existing === undefined && records.length === 0) return state;
+            const nextDraft = setExtraContexts(existing ?? createEmptyThreadDraft(), records);
+            const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
+            if (shouldRemoveDraft(nextDraft)) delete nextDraftsByThreadKey[threadKey];
+            else nextDraftsByThreadKey[threadKey] = nextDraft;
+            return { draftsByThreadKey: nextDraftsByThreadKey };
+          });
+        },
         removeReviewComment: (threadRef, commentId) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef);
           if (!threadKey || !commentId) return;
@@ -4038,6 +4115,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               reviewComments: [],
               threadContexts: [],
               environmentContexts: [],
+              extraContexts: [],
             };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {
@@ -4069,6 +4147,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 ...current.threadContexts.map(threadContextReference),
                 ...current.environmentContexts.map(environmentContextReference),
                 ...current.previewAnnotations.map(previewAnnotationContextReference),
+                ...(current.extraContexts ?? []).map(extraContextReference),
               ]),
               images: [],
               files: [],

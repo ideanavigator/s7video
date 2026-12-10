@@ -441,6 +441,61 @@ it("lets readers load and follow an edit but only operators change or undo it", 
   }
 });
 
+it("lets readers list and follow comments but only operators change them", () => {
+  for (const method of [
+    WS_METHODS.commentsList,
+    WS_METHODS.commentsSubscribe,
+    WS_METHODS.commentsStill,
+  ]) {
+    expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
+    expect(clientRpcRequiredScopes(method, undefined)).toEqual([]);
+  }
+  for (const method of [
+    WS_METHODS.commentsCreate,
+    WS_METHODS.commentsUpdate,
+    WS_METHODS.commentsRemove,
+    WS_METHODS.commentsResolve,
+    WS_METHODS.commentsReopen,
+    WS_METHODS.commentsDismiss,
+  ]) {
+    expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+    expect(clientRpcRequiredScopes(method, undefined)).toEqual([AuthOrchestrationOperateScope]);
+  }
+});
+
+it.effect("denies a new comment before the handler without operate permission", () =>
+  Effect.gen(function* () {
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof WS_METHODS.commentsCreate> =>
+          tag !== WS_METHODS.commentsCreate,
+      ),
+    );
+    let handled = false;
+    const client = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          group.toLayerHandler(WS_METHODS.commentsCreate, () =>
+            Effect.sync(() => {
+              handled = true;
+            }).pipe(Effect.andThen(Effect.never)),
+          ),
+          RpcAuthorization.layer([AuthOrchestrationReadScope]),
+        ),
+      ),
+    );
+    expect(
+      yield* client[WS_METHODS.commentsCreate]({
+        projectId: ProjectId.make("project"),
+        timelineFrame: 12,
+        baseRevision: 3,
+        note: "cut this look-away",
+      }).pipe(Effect.flip),
+    ).toMatchObject({ requiredPermission: AuthOrchestrationOperateScope });
+    expect(handled).toBe(false);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("denies edit undo before the handler without operate permission", () =>
   Effect.gen(function* () {
     const group = WsRpcGroup.omit(

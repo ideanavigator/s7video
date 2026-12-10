@@ -14,6 +14,8 @@ import type {
   EditTrack,
 } from "@t3tools/contracts";
 
+import { type Span, firstVideoTrack, pieceIn, placementsOf, toRate } from "./timelinePlacement.ts";
+
 /** What a caption item needs from a clip's transcript: its rate and its words in clip frames. */
 export interface CaptionTranscript {
   readonly fps: EditRational;
@@ -64,9 +66,171 @@ const CAPTION_TRACK_LABEL = "Captions";
 /** `metadata.s7.source` of a caption track rebuilt from the transcripts after every cut. */
 const TRANSCRIPT_CAPTION_SOURCE = "transcript";
 
-/** The first video track: the one the export renders (`plan_segments`). */
-const firstVideoTrack = (document: EditDocument) =>
-  document.tracks.find((track) => track.kind === "video");
+/** A word in clip frames at the edit's rate, `end` exclusive. */
+interface ClipWord {
+  readonly text: string;
+  readonly start: number;
+  readonly end: number;
+}
+
+/**
+ * A caption text fix (S7V-086), kept in the transcript caption track's `metadata.s7.fixes`: the
+ * words shown for one stretch of a clip's speech instead of the transcript's. It is tied to the
+ * clip's own frames (at the edit's rate), not to a caption item, because items are rebuilt after
+ * every cut; so the fix follows its speech through cuts, moves, undo and a fresh "add captions".
+ */
+export interface CaptionFix {
+  readonly media: string;
+  /** The speech the fix replaces, in clip frames; `to` is exclusive. */
+  readonly from: number;
+  readonly to: number;
+  /** The words shown instead, in clip frames inside `[from, to)`; none hides the speech's words. */
+  readonly words: ReadonlyArray<{
+    readonly text: string;
+    readonly start: number;
+    readonly duration: number;
+  }>;
+  /**
+   * True when the clip's edge cut the stretch's first (`cutStart`) or last (`cutEnd`) word as the
+   * fix was made: that word reaches past the stretch, however little of it showed, and goes whole.
+   */
+  readonly cutStart?: boolean;
+  readonly cutEnd?: boolean;
+}
+
+const isFrame = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0;
+
+function isCaptionFix(value: unknown): value is CaptionFix {
+  if (typeof value !== "object" || value === null) return false;
+  const fix = value as Record<string, unknown>;
+  return (
+    typeof fix["media"] === "string" &&
+    isFrame(fix["from"]) &&
+    isFrame(fix["to"]) &&
+    fix["to"] > fix["from"] &&
+    Array.isArray(fix["words"]) &&
+    fix["words"].every(
+      (word: Record<string, unknown> | null) =>
+        typeof word === "object" &&
+        word !== null &&
+        typeof word["text"] === "string" &&
+        isFrame(word["start"]) &&
+        isFrame(word["duration"]) &&
+        word["duration"] > 0,
+    )
+  );
+}
+
+/** The edit's caption text fixes, oldest first; anything malformed in the metadata is left out. */
+export function captionFixesOf(document: EditDocument): CaptionFix[] {
+  const s7 = transcriptCaptionTrackOf(document)?.metadata?.["s7"] as
+    | { readonly fixes?: unknown }
+    | undefined;
+  return Array.isArray(s7?.fixes) ? s7.fixes.filter(isCaptionFix) : [];
+}
+
+/**
+ * `words` with one fix applied. A word is replaced when at least half of it, or at least half of
+ * the fixed stretch, lies in the other (so a neighbour that only touches the stretch stays, and a
+ * new transcript's words there go), and when it holds the frame at an end of the stretch that the
+ * clip's edge had cut: such a word showed only its piece inside the stretch, of any length.
+ */
+function fixedWords(words: ReadonlyArray<ClipWord>, fix: CaptionFix): ClipWord[] {
+  const holds = (word: ClipWord, frame: number) => word.start <= frame && frame < word.end;
+  const kept = words.filter((word) => {
+    const overlap = Math.min(word.end, fix.to) - Math.max(word.start, fix.from);
+    if (overlap <= 0) return true;
+    if (fix.cutStart === true && holds(word, fix.from)) return false;
+    if (fix.cutEnd === true && holds(word, fix.to - 1)) return false;
+    return overlap * 2 < Math.min(word.end - word.start, fix.to - fix.from);
+  });
+  return [
+    ...kept,
+    ...fix.words.map((word) => ({
+      text: word.text.trim(),
+      start: word.start,
+      end: word.start + word.duration,
+    })),
+  ];
+}
+
+/**
+ * `fixes` plus `fix`. An older fix of the same clip lying wholly inside the new one is replaced,
+ * unless it holds back a word the clip's edge had cut that the new fix does not: a cut word
+ * reaches outside the stretch, so only a fix cut at that same frame stands for it.
+ */
+export function withCaptionFix(fixes: ReadonlyArray<CaptionFix>, fix: CaptionFix): CaptionFix[] {
+  const replaces = (old: CaptionFix) =>
+    old.media === fix.media &&
+    old.from >= fix.from &&
+    old.to <= fix.to &&
+    (old.cutStart !== true || (fix.cutStart === true && fix.from === old.from)) &&
+    (old.cutEnd !== true || (fix.cutEnd === true && fix.to === old.to));
+  return [...fixes.filter((old) => !replaces(old)), fix];
+}
+
+type CaptionWord = NonNullable<CaptionItemDraft["words"]>[number];
+
+/**
+ * A caption's words after its text changes to `text`, timing kept (S7V-086). The stretch between
+ * the first and last differing word is replaced: one for one when the count is the same, else the
+ * new words share its time evenly; words only added share a neighbour's time. Null when the same.
+ */
+export function retextCaptionWords(
+  words: ReadonlyArray<CaptionWord>,
+  text: string,
+): {
+  readonly words: CaptionWord[];
+  /** The changed stretch in the words' own frames (`to` exclusive), and the words now in it. */
+  readonly changed: { readonly from: number; readonly to: number; readonly words: CaptionWord[] };
+} | null {
+  const next = text.split(/\s+/u).filter((token) => token !== "");
+  // A slot can hold several words (below), so the same text is judged on the joined words.
+  const shown = words.flatMap((word) => word.text.split(/\s+/u)).filter((token) => token !== "");
+  if (shown.join(" ") === next.join(" ")) return null;
+  const same = (index: number, token: number) => words[index]!.text.trim() === next[token];
+  let head = 0;
+  while (head < words.length && head < next.length && same(head, head)) head++;
+  let tail = 0;
+  while (
+    tail < words.length - head &&
+    tail < next.length - head &&
+    same(words.length - 1 - tail, next.length - 1 - tail)
+  ) {
+    tail++;
+  }
+  if (head + tail === words.length && words.length === next.length) return null;
+  let [oldFrom, oldTo, newFrom, newTo] = [head, words.length - tail, head, next.length - tail];
+  if (oldFrom === oldTo) {
+    // Words only added: they share the time of a word beside them.
+    if (oldFrom > 0) [oldFrom, newFrom] = [oldFrom - 1, newFrom - 1];
+    else if (oldTo < words.length) [oldTo, newTo] = [oldTo + 1, newTo + 1];
+    else return null;
+  }
+  const old = words.slice(oldFrom, oldTo);
+  const tokens = next.slice(newFrom, newTo);
+  const from = Math.min(...old.map((word) => word.start));
+  const to = Math.max(...old.map((word) => word.start + word.duration));
+  let changed: CaptionWord[];
+  if (tokens.length === old.length) {
+    changed = old.map((word, index) => ({ ...word, text: tokens[index]! }));
+  } else {
+    const slots = Math.min(tokens.length, to - from);
+    const at = (slot: number) => from + Math.floor(((to - from) * slot) / slots);
+    changed = Array.from({ length: slots }, (_, slot) => ({
+      text: tokens
+        .filter((_token, index) => Math.floor((index * slots) / tokens.length) === slot)
+        .join(" "),
+      start: at(slot),
+      duration: at(slot + 1) - at(slot),
+    }));
+  }
+  return {
+    words: [...words.slice(0, oldFrom), ...changed, ...words.slice(oldTo)],
+    changed: { from, to, words: changed },
+  };
+}
 
 /**
  * The video track's items as runs, joining items that continue their source exactly (a split), in
@@ -92,16 +256,6 @@ export function captionRuns(document: EditDocument): CaptionRun[] {
   return runs;
 }
 
-/** `floor(frame * to / from + 1/2)`, exactly: the engine's `_to_rate`. */
-export function toRate(frame: number, from: EditRational, to: EditRational): number {
-  const a = BigInt(to.num) * BigInt(from.den);
-  const b = BigInt(to.den) * BigInt(from.num);
-  const twice = 2n * BigInt(frame) * a + b;
-  const divisor = 2n * b;
-  // Frames are never negative, so BigInt's truncating division is the floor.
-  return Number(twice / divisor);
-}
-
 /** The kept words on the timeline, one list per uncut run that has any, in timeline order. */
 export function mapCaptionWords(
   document: EditDocument,
@@ -113,8 +267,25 @@ export function mapCaptionWords(
 function captionGroups(
   document: EditDocument,
   transcripts: ReadonlyMap<string, CaptionTranscript>,
+  fixes: ReadonlyArray<CaptionFix> = [],
 ): CaptionGroup[] {
   const groups: CaptionGroup[] = [];
+  // Each clip's words in clip frames at the edit's rate, text fixes applied: once per clip.
+  const sources = new Map<string, ReadonlyArray<ClipWord>>();
+  const sourceOf = (media: string, transcript: CaptionTranscript) => {
+    let source = sources.get(media);
+    if (source === undefined) {
+      source = transcript.words.map((word) => ({
+        // Python's `str.strip()`; the export joins and splits words on whitespace either way.
+        text: word.text.trim(),
+        start: toRate(word.startFrame, transcript.fps, document.fps),
+        end: toRate(word.endFrame, transcript.fps, document.fps),
+      }));
+      for (const fix of fixes) if (fix.media === media) source = fixedWords(source, fix);
+      sources.set(media, source);
+    }
+    return source;
+  };
   for (const run of captionRuns(document)) {
     const transcript = transcripts.get(run.media);
     if (transcript === undefined) continue;
@@ -122,12 +293,12 @@ function captionGroups(
     const high = run.sourceIn + run.frames;
     const shift = run.start - low;
     const words: TimelineWord[] = [];
-    for (const word of transcript.words) {
-      // Python's `str.strip()`; the export joins and splits words on whitespace either way.
-      const text = word.text.trim();
-      const start = Math.max(toRate(word.startFrame, transcript.fps, document.fps), low);
-      const end = Math.min(toRate(word.endFrame, transcript.fps, document.fps), high);
-      if (text !== "" && end > start) words.push({ text, start: start + shift, end: end + shift });
+    for (const word of sourceOf(run.media, transcript)) {
+      const start = Math.max(word.start, low);
+      const end = Math.min(word.end, high);
+      if (word.text !== "" && end > start) {
+        words.push({ text: word.text, start: start + shift, end: end + shift });
+      }
     }
     words.sort((left, right) => left.start - right.start);
     if (words.length > 0) groups.push({ media: run.media, words });
@@ -140,7 +311,7 @@ export function captionItemsFor(
   document: EditDocument,
   transcripts: ReadonlyMap<string, CaptionTranscript>,
 ): CaptionItemDraft[] {
-  return captionGroups(document, transcripts).map(({ media, words }) => {
+  return captionGroups(document, transcripts, captionFixesOf(document)).map(({ media, words }) => {
     const start = words[0]!.start;
     const end = Math.max(...words.map((word) => word.end));
     return {
@@ -282,26 +453,6 @@ export function sameCaptions(
       JSON.stringify(item.words) === JSON.stringify(want.words)
     );
   });
-}
-
-type Span = readonly [start: number, end: number];
-
-/** `media`'s items on the first video track, as timeline start and source in. */
-const placementsOf = (document: EditDocument, media: string) =>
-  (firstVideoTrack(document)?.items ?? [])
-    .filter((item) => item.media === media)
-    .map((item) => ({
-      id: item.id,
-      start: item.start,
-      end: item.start + item.duration,
-      in: item.in,
-    }));
-
-/** Source frames `source` as timeline frames of `now`, or none where it doesn't show them. */
-function pieceIn(now: { start: number; end: number; in: number }, source: Span): Span | undefined {
-  const low = Math.max(source[0], now.in);
-  const high = Math.min(source[1], now.in + (now.end - now.start));
-  return high <= low ? undefined : [low - now.in + now.start, high - now.in + now.start];
 }
 
 /**

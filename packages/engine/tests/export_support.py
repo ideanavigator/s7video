@@ -8,11 +8,17 @@ Keep ranges are half-open source frames ``(in, out)`` at the edit's rate, played
 from __future__ import annotations
 
 import subprocess
+import tempfile
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
 from engine_support import FFMPEG, FFPROBE
+
+from s7engine import mix
+from s7engine.ffmpeg import tool_path
+from s7engine.jobs import JobContext
+from s7engine.methods import edit_frame, export
 
 
 def keep_ranges(source_frames: int, count: int, total: int, margin: int = 5) -> list[tuple[int, int]]:
@@ -141,3 +147,71 @@ def stream_info(path: Path) -> dict[str, Any]:
         text=True,
     ).stdout
     return json.loads(out)
+
+
+def reference_stills(
+    edit: dict[str, Any],
+    frames: list[int],
+    project: Path,
+    *,
+    max_side: int = edit_frame.MAX_SIDE,
+    transcripts: list[dict[str, Any]] | None = None,
+) -> dict[int, bytes]:
+    """Timeline frames of the export's own picture, never encoded: the whole edit through
+    ``export.render``'s filter graph, sound included (FFmpeg times an MPEG-TS file by the streams it
+    reads), decoded from each source's start as the export does, with the wanted frames turned into
+    ``edit.frame``'s RGB still. Raw rgb24, by frame.
+
+    Needs ``S7_FFMPEG`` and ``S7_FFPROBE`` (the ``tools`` fixture)."""
+    params: dict[str, Any] = {"edit": edit, "projectDir": str(project)}
+    if transcripts is not None:
+        params["transcripts"] = transcripts
+    job = JobContext.detached()
+    caps = export.capabilities(job)
+    plan = export.checked_plan(params)
+    export.probe_sources(plan, edit, str(project), job, caps)
+    inputs, assignment = export.assign_inputs(plan)
+    input_args = export.video_input_args(plan, inputs)
+    media = {entry["id"]: entry for entry in edit["media"]}
+    for item in plan.audio:
+        input_args += ["-t", export._seconds(mix.read_seconds(item, plan.rate)), "-i", export._media_path(media[item.media], str(project))]
+    wanted = sorted(set(frames))
+    assert wanted and 0 <= wanted[0] and wanted[-1] < plan.total_frames, (wanted, plan.total_frames)
+    width, height = edit_frame.still_size(plan.width, plan.height, max_side)
+    with tempfile.TemporaryDirectory(prefix="s7reference-") as workdir:
+        ass_file = export.write_captions(workdir, export.export_chunks(edit, plan, params), plan, edit)
+        graph = export.build_graph(plan, inputs, assignment, video=True, ass_file=ass_file)
+        # As runs: FFmpeg 9 refuses an expression of a few hundred terms.
+        runs: list[list[int]] = []
+        for frame in wanted:
+            if runs and frame == runs[-1][1] + 1:
+                runs[-1][1] = frame
+            else:
+                runs.append([frame, frame])
+        select = "+".join(f"between(n\\,{first}\\,{last})" for first, last in runs)
+        Path(workdir, "reference.txt").write_text(
+            f"{graph};\n[vout]select={select}[vpick];\n{edit_frame.still_chain(plan, max_side, source='vpick')};\n[amix]anullsink",
+            encoding="utf-8",
+        )
+        raw = subprocess.run(
+            [
+                tool_path("ffmpeg"), "-v", "error", "-nostdin", *input_args,
+                export.script_flag(caps), "reference.txt", "-map", "[still]", "-fps_mode", "passthrough",
+                # Without a frame limit FFmpeg 7.1 keeps decoding (and once asserted) after the last pick.
+                "-frames:v", str(len(wanted)), "-f", "rawvideo", "-",
+            ],
+            check=True,
+            capture_output=True,
+            cwd=workdir,
+        ).stdout
+    size = width * height * 3
+    assert len(raw) == size * len(wanted), (len(raw), size, len(wanted))
+    return {frame: raw[index * size : (index + 1) * size] for index, frame in enumerate(wanted)}
+
+
+def still_pixels(png: Path) -> bytes:
+    """A PNG's pixels as raw rgb24."""
+    assert FFMPEG is not None
+    return subprocess.run(
+        [FFMPEG, "-v", "error", "-i", str(png), "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], check=True, capture_output=True
+    ).stdout

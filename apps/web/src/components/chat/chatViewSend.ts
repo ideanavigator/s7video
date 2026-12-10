@@ -261,7 +261,7 @@ export function restoreComposerDraft(
   snapshot: ComposerSendSnapshot,
 ): ComposerImageAttachment[] {
   const store = useComposerDraftStore.getState();
-  const images = snapshot.images.map(cloneComposerImageForRetry);
+  const images = snapshot.restorableImages.map(cloneComposerImageForRetry);
   store.setPrompt(draftTarget, snapshot.messageText);
   store.addImages(draftTarget, images);
   store.addFiles(draftTarget, snapshot.files);
@@ -270,6 +270,7 @@ export function restoreComposerDraft(
   store.setReviewComments(draftTarget, snapshot.reviewComments);
   store.setThreadContexts(draftTarget, snapshot.threadContexts);
   store.setEnvironmentContexts(draftTarget, snapshot.environmentContexts);
+  store.setExtraContexts(draftTarget, snapshot.restorableExtraContexts);
   return images;
 }
 

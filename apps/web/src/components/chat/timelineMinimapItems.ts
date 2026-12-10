@@ -1,5 +1,8 @@
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
-import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import {
+  isAttachmentOnlyBootstrapPrompt,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
 import type { Nodes } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
@@ -27,7 +30,10 @@ export function deriveTimelineMinimapItems(
     items.push({
       id: row.id,
       rowIndex: index,
-      userText: isAttachmentOnlyBootstrapPrompt(row.message.text) ? "" : row.message.text,
+      // s7video (S7V-084): a tag reads as its words here, not as its link markup.
+      userText: isAttachmentOnlyBootstrapPrompt(row.message.text)
+        ? ""
+        : replaceComposerContextReferences(row.message.text, (reference) => reference.label),
       assistantText: resolveFinalAssistantTextForTurn(rows, index),
     });
   }

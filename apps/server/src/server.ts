@@ -52,6 +52,9 @@ import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRe
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
+import * as AgentComments from "./comments/AgentComments.ts";
+import * as SentComments from "./comments/SentComments.ts";
+import * as SentCommentsReactor from "./comments/SentCommentsReactor.ts";
 import * as EditDocumentService from "./edit/EditDocumentService.ts";
 import * as EditHistoryService from "./edit/EditHistoryService.ts";
 import * as EditProjectLayout from "./edit/EditProjectLayout.ts";
@@ -119,6 +122,7 @@ import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as EngineService from "./engine/EngineService.ts";
 import * as CaptionStillsService from "./export/CaptionStillsService.ts";
+import * as EditFrameService from "./export/EditFrameService.ts";
 import * as ExportService from "./export/ExportService.ts";
 import * as TranscriptService from "./transcript/TranscriptService.ts";
 import * as AudioTrackService from "./edit/AudioTrackService.ts";
@@ -477,6 +481,9 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(ProviderUsageAnalytics.layer),
   Layer.provide(layerCheckpointStore),
   Layer.provide(layerGitWorkflow),
+  // s7video (S7V-084): where a started turn reports its message. It must stay this very layer
+  // value, unwrapped: `SentCommentsReactor.layerWithStore` below reads the same queue only then.
+  Layer.provide(SentComments.layer),
   Layer.provide(
     RunFinalizationService.layerObserver.pipe(
       Layer.provide(ProjectionStoreV2.layer),
@@ -609,12 +616,21 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
 // imports and the project-media asset route share one library (S7V-025).
 const layerRuntimeDependencies = MediaLibraryService.layer.pipe(
   Layer.provideMerge(SilenceCutService.layer),
-  Layer.provideMerge(CaptionTrackService.layer),
+  // What the assistant's comment tools may do (S7V-085). It reads the comment store, which the
+  // reactor below merges in, so it sits above it.
+  Layer.provideMerge(Layer.mergeAll(CaptionTrackService.layer, AgentComments.layer)),
   // The agent's edit tools' services; none reads another, so one merge keeps `pipe` within 20.
   Layer.provideMerge(
-    Layer.mergeAll(AudioTrackService.layer, ClipPlacementService.layer, ZoomService.layer),
+    Layer.mergeAll(
+      AudioTrackService.layer,
+      ClipPlacementService.layer,
+      ZoomService.layer,
+      // The reactor marks a delivered message's comments as sent (S7V-084). It shares its queue
+      // with the orchestration above through the one `SentComments.layer` value.
+      SentCommentsReactor.layerWithStore,
+    ),
   ),
-  Layer.provideMerge(CaptionStillsService.layer),
+  Layer.provideMerge(Layer.mergeAll(CaptionStillsService.layer, EditFrameService.layer)),
   Layer.provideMerge(ExportService.layer.pipe(Layer.provideMerge(TranscriptService.layer))),
   Layer.provideMerge(layerEditDocument),
   Layer.provideMerge(layerRuntimeCoreDependencies),

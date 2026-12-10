@@ -4,6 +4,7 @@
 // Timing check for S7V-023 AC-4, run by hand on a Mac:
 //   S7VIDEO_VIDEO_TOOLS_TIMING=1 vp test run src/mcp/toolkits/video/videoEditRead.timing.test.ts
 // It reads a real 1,000-item edit through the real EditDocumentService and the MCP tool.
+import * as AgentComments from "../../../comments/AgentComments.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, type ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
@@ -76,6 +77,7 @@ describe.runIf(ENABLED)("video_edit_read timing", () => {
 
         const tools = McpHttpServer.layerVideoToolkit.pipe(
           Layer.provideMerge(McpServer.McpServer.layer),
+          Layer.provide(Layer.mock(AgentComments.AgentComments)({})),
           Layer.provide(
             Layer.mock(ThreadManagementService.ThreadManagementService)({
               getThreadShell: (id) =>

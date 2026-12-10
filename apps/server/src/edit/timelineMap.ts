@@ -6,12 +6,8 @@
  * word, that word's caption and the music's duck all land on the same frames.
  */
 import type { EditDocument, EditFrameRange, EditRational } from "@t3tools/contracts";
-import {
-  type CaptionTranscript,
-  captionRuns,
-  mapCaptionWords,
-  toRate,
-} from "@t3tools/shared/captionWords";
+import { type CaptionTranscript, captionRuns, mapCaptionWords } from "@t3tools/shared/captionWords";
+import { toRate } from "@t3tools/shared/timelinePlacement";
 
 /**
  * The timeline frame where frame `frame` of `media` (at the clip's `rate`) plays, or null when the

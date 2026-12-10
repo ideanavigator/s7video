@@ -6,6 +6,7 @@
  * frame 150 of a 30 fps testsrc2 clip, 640 px wide, scored with the golden harness against an
  * independent decode (SSIM ≥ 0.98, pHash ≤ 6); frame 149 must score lower.
  */
+import * as AgentComments from "../../../comments/AgentComments.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
@@ -146,6 +147,7 @@ describe.skipIf(!available)("video-frame-tool golden", () => {
         Layer.provideMerge(McpServer.McpServer.layer),
         Layer.provide(
           Layer.mergeAll(
+            Layer.mock(AgentComments.AgentComments)({}),
             Layer.mock(ThreadManagementService.ThreadManagementService)({
               getThreadShell: (id) =>
                 Effect.succeed({ ...McpToolAccessTestkit.liveThreadShell(id), projectId }),

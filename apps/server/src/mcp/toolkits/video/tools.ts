@@ -22,6 +22,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
+import * as AgentComments from "../../../comments/AgentComments.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as AudioTrackService from "../../../edit/AudioTrackService.ts";
 import * as CaptionTrackService from "../../../edit/CaptionTrackService.ts";
@@ -97,8 +98,24 @@ export const VideoFrameTool = Tool.make("video_frame", {
   .annotate(Tool.Title, "View frame")
   .annotateMerge(READS);
 
+// S7V-086: `items` is text, a track id or edit frames "0-300", as a union would cost more bytes on
+// every turn (AgentContextBudget). Without it the read is as small as before.
+const ItemLine = Schema.Struct({
+  id: Schema.String,
+  trackId: Schema.String,
+  start: Schema.Int,
+  duration: Schema.Int,
+  media: Schema.optional(Schema.String),
+  in: Schema.optional(Schema.Int),
+  text: Schema.optional(Schema.String),
+  gainDb: Schema.optional(Schema.Number),
+  muted: Schema.optional(Schema.Boolean),
+});
+
 const VideoEditReadTool = Tool.make("video_edit_read", {
-  description: "Read the video edit: revision, fps, length, tracks, media ids.",
+  description:
+    "Read the video edit: revision, fps, length, tracks, media ids. items: track id or frames 0-300 lists items.",
+  parameters: Schema.Struct({ items: Schema.optional(Schema.String) }),
   success: Schema.Struct({
     revision: Schema.Int,
     fps: EditRational,
@@ -118,6 +135,8 @@ const VideoEditReadTool = Tool.make("video_edit_read", {
     markers: Schema.Int,
     canUndo: Schema.Boolean,
     canRedo: Schema.Boolean,
+    items: Schema.optional(Schema.Array(ItemLine)),
+    note: Schema.optional(Schema.String),
   }),
   failure: OrchestratorMcpFailure,
   dependencies,
@@ -451,6 +470,89 @@ const VideoCaptionStyleTool = Tool.make("video_caption_style", {
   .annotate(Tool.Title, "Caption look")
   .annotateMerge(videoAnnotations(false));
 
+// S7V-086: user-triggered only. The timeline's own item edits, several in one checkpoint. The ops
+// are bare objects named in the description (the handler checks each with plain reasons): their
+// schemas would cost about 600 B more on every turn (AgentContextBudget).
+const VideoEditItemsTool = Tool.make("video_edit_items", {
+  description:
+    "Edit video items only if user asks; one undo. ops, each with op: trim{itemId,edge:start|end,frame} move{itemId,start,toTrackId?} split{itemId,atFrame} delete{itemIds,ripple} captionText{itemId,text} volume{itemId,gainDb?,muted?}",
+  parameters: Schema.Struct({
+    ops: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
+  }),
+  success: Schema.Struct({
+    revision: Schema.Int,
+    durationFrames: Schema.Int,
+    items: Schema.Array(ItemLine),
+    message: Schema.String,
+    cleanup: Cleanup,
+  }),
+  failure: OrchestratorMcpFailure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Edit items")
+  .annotateMerge(videoAnnotations(false));
+
+// S7V-085: the comments the user sent, with where they play now. Read-only. `all` is the only
+// input: a state list would cost about 60 B more on every turn (AgentContextBudget).
+const VideoCommentsTool = Tool.make("video_comments", {
+  description: "List video comments the user sent, at their current frames. all: fixed ones too.",
+  parameters: Schema.Struct({ all: Schema.optional(Schema.Boolean) }),
+  success: Schema.Struct({
+    fps: EditRational,
+    comments: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        state: Schema.Literals(["sent", "resolved"]),
+        time: Schema.optional(Schema.String),
+        frame: Schema.optional(Schema.Int),
+        itemId: Schema.optional(Schema.String),
+        cut: Schema.optional(Schema.String),
+        note: Schema.String,
+        marks: Schema.optional(Schema.String),
+        picture: Schema.Boolean,
+        resolved: Schema.optional(Schema.String),
+      }),
+    ),
+    message: Schema.optional(Schema.String),
+  }),
+  failure: OrchestratorMcpFailure,
+  dependencies: [...dependencies, AgentComments.AgentComments],
+})
+  .annotate(Tool.Title, "List comments")
+  .annotateMerge(READS);
+
+// S7V-085: the picture comes from the comment store by id, never from a path the agent gives.
+export const VideoCommentPictureTool = Tool.make("video_comment_picture", {
+  description: "View a video comment's frame as a PNG, with the user's marks.",
+  parameters: Schema.Struct({ commentId: Schema.String }),
+  success: Schema.Struct({
+    commentId: Schema.String,
+    marks: Schema.String,
+    screenshot: Schema.Struct({
+      mimeType: Schema.Literal("image/png"),
+      data: Schema.String,
+      width: Schema.Int,
+      height: Schema.Int,
+    }),
+  }),
+  failure: OrchestratorMcpFailure,
+  dependencies: [...dependencies, AgentComments.AgentComments],
+})
+  .annotate(Tool.Title, "View comment picture")
+  .annotateMerge(READS);
+
+// S7V-085: changes no edit and makes no version, but it is a change the user sees, so plan mode
+// refuses it. Only a comment the user sent can be resolved.
+const VideoCommentResolveTool = Tool.make("video_comment_resolve", {
+  description: "Mark a video comment fixed, only after you fixed it. note: what you changed.",
+  parameters: Schema.Struct({ commentId: Schema.String, note: Schema.String }),
+  success: Schema.Struct({ commentId: Schema.String, message: Schema.String }),
+  failure: OrchestratorMcpFailure,
+  dependencies: [...dependencies, AgentComments.AgentComments],
+})
+  .annotate(Tool.Title, "Resolve comment")
+  .annotateMerge(videoAnnotations(false));
+
 /** Tools that return JSON. A new tool goes here, with its handler in `handlers.ts`. */
 export const VideoStandardToolkit = Toolkit.make(
   VideoImportTool,
@@ -474,10 +576,14 @@ export const VideoStandardToolkit = Toolkit.make(
   VideoVersionRestoreTool,
   VideoZoomTool,
   VideoCaptionStyleTool,
+  VideoEditItemsTool,
+  VideoCommentsTool,
+  VideoCommentResolveTool,
 );
 
-/** `video_frame` returns image content, so it registers on its own (`registerVideoFrame`). */
+/** These return image content, so each registers on its own (`registerVideoImageTools`). */
 export const VideoFrameToolkit = Toolkit.make(VideoFrameTool);
+export const VideoCommentPictureToolkit = Toolkit.make(VideoCommentPictureTool);
 
 /** Every video tool. A video project's thread is offered these and nothing else (S7V-072). */
 export const VideoToolkit = Toolkit.make(
@@ -502,7 +608,11 @@ export const VideoToolkit = Toolkit.make(
   VideoVersionRestoreTool,
   VideoZoomTool,
   VideoCaptionStyleTool,
+  VideoEditItemsTool,
+  VideoCommentsTool,
+  VideoCommentResolveTool,
   VideoFrameTool,
+  VideoCommentPictureTool,
 );
 
 /**
@@ -510,7 +620,7 @@ export const VideoToolkit = Toolkit.make(
  * so a tool added to them shows up there with no other change.
  */
 export const VIDEO_PROJECT_TOOL_NAMES: ReadonlySet<string> = new Set(
-  [VideoToolkit, VideoStandardToolkit, VideoFrameToolkit].flatMap((toolkit) =>
-    Object.keys(toolkit.tools),
+  [VideoToolkit, VideoStandardToolkit, VideoFrameToolkit, VideoCommentPictureToolkit].flatMap(
+    (toolkit) => Object.keys(toolkit.tools),
   ),
 );

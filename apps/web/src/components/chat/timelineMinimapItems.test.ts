@@ -33,6 +33,34 @@ describe("deriveTimelineMinimapItems", () => {
       expect(resolveTimelineMinimapPreview(items[0]!)?.userText).toBeNull();
     },
   );
+
+  // s7video (S7V-084): a review message is mostly comment tags.
+  it("shows a tag as its words, not as link markup", () => {
+    const at = "2026-10-01T00:00:00Z";
+    const items = deriveTimelineMinimapItems([
+      {
+        kind: "message",
+        id: "review",
+        createdAt: at,
+        showAssistantMeta: false,
+        showAssistantTimestamp: false,
+        showAssistantCopyButton: false,
+        assistantCopyStreaming: false,
+        message: {
+          id: MessageId.make("review"),
+          role: "user",
+          text: "[0:11 cut this look-away](t3-context://v1/video-comment/video-comment_18f2) [0:03 make this caption bigger](t3-context://v1/video-comment/video-comment_2a) \nfix these",
+          runId: null,
+          streaming: false,
+          createdAt: at,
+          updatedAt: at,
+        },
+      },
+    ]);
+    expect(resolveTimelineMinimapPreview(items[0]!)?.userText).toBe(
+      "0:11 cut this look-away 0:03 make this caption bigger fix these",
+    );
+  });
 });
 
 describe("resolveTimelineMinimapPreview", () => {

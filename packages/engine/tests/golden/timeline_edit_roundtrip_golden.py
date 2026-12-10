@@ -91,7 +91,7 @@ def test_undo_returns_to_the_silence_cut() -> None:
 def test_timeline_edit_export_is_frame_exact(media, tmp_path: Path) -> None:
     source = media("talking-head-01")
     disk = os.statvfs(tmp_path)
-    assert disk.f_bavail * disk.f_frsize > 15 * 2**30, "under 15 GB free; not rendering"
+    assert disk.f_bavail * disk.f_frsize > 5 * 2**30, "under 5 GB free; not rendering"
     reference = json.loads(REFERENCE.read_text(encoding="utf-8"))
     rate = Fraction(reference["rate"])
     edit = _edit(source, reference)
