@@ -375,7 +375,7 @@ function CommentRow(
                         // The badge is 16 px tall; the button around it gives the press 28 px.
                         <button
                           type="button"
-                          className="-my-1.5 inline-flex h-7 cursor-pointer items-center rounded-sm underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                          className="-mt-1 -mb-2 inline-flex h-7 pb-1 cursor-pointer items-center rounded-sm underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                           tabIndex={tabIndex}
                           aria-label={`${badgeWords}. Show v${fixedIn} in Versions`}
                           onClick={() => props.onShowVersion?.(fixedIn)}
