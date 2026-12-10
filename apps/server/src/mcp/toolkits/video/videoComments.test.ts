@@ -115,6 +115,8 @@ interface Chat {
   /** What `edit.frame` answers; a string fails the render with that explanation. */
   frame: "drawn" | string;
   frameCalls: number;
+  /** The chat's stored messages and runs cannot be read. */
+  recordsFail: boolean;
 }
 
 const scopeOf = (chat: Chat): McpInvocationContext.McpThreadInvocationScope => ({
@@ -205,6 +207,7 @@ const withProject = <A, E>(body: (harness: Harness) => Effect.Effect<A, E>) =>
       providerTurns: [],
       frame: "drawn",
       frameCalls: 0,
+      recordsFail: false,
     };
     const scripted = Layer.mergeAll(
       Layer.mock(ThreadManagementService.ThreadManagementService)({
@@ -218,15 +221,22 @@ const withProject = <A, E>(body: (harness: Harness) => Effect.Effect<A, E>) =>
             providerInstanceId: chat.providerInstanceId,
           })),
         getProjectThreadRecords: (input) =>
-          Effect.sync(
-            () =>
-              ({
-                messages: chat.messages.filter((entry) => entry.threadId === input.threadId),
-                runs: chat.runs.filter((entry) => entry.threadId === input.threadId),
-                attempts: chat.attempts,
-                providerTurns: chat.providerTurns,
-              }) as never,
-          ),
+          chat.recordsFail
+            ? Effect.fail(
+                new ThreadManagementService.ThreadManagementProjectionLoadError({
+                  ...input,
+                  cause: new Error("the chat's records cannot be read"),
+                }),
+              )
+            : Effect.sync(
+                () =>
+                  ({
+                    messages: chat.messages.filter((entry) => entry.threadId === input.threadId),
+                    runs: chat.runs.filter((entry) => entry.threadId === input.threadId),
+                    attempts: chat.attempts,
+                    providerTurns: chat.providerTurns,
+                  }) as never,
+              ),
       }),
       Layer.mock(EditFrameService.EditFrameService)({
         render: (projectId, timelineFrame) =>
@@ -978,6 +988,228 @@ describe("video_comment_picture and a picture the user removed", () => {
         assert.isNotTrue((yield* pictureOf(removed)).isError);
       }),
     ),
+  );
+
+  // S7V-120 case A: with nothing to read, the removal can't be checked, so no picture is served.
+  it.effect("should refuse a removed picture when the chat's messages cannot be read", () =>
+    withProject((harness) =>
+      Effect.gen(function* () {
+        const removed = yield* harness.comment(120, "the user took the picture out");
+        const kept = yield* harness.comment(150, "sent with its picture");
+        const bare = yield* harness.comment(180, "no picture was saved", false);
+        const both = yield* harness.comment(210, "sent in both chats");
+        yield* harness.send([removed], { picturesRemoved: true });
+        yield* harness.send([kept, bare], { run: run(2) });
+        // The store's one mark names the other chat; only this chat's own message shows it.
+        harness.inOtherChat();
+        yield* harness.send([both]);
+        harness.inFirstChat();
+        yield* harness.send([both], { marked: false, run: run(3) });
+        const pictureOf = (view: CommentView) =>
+          harness.call("video_comment_picture", { commentId: view.comment.id });
+
+        harness.chat.recordsFail = true;
+        for (const view of [removed, kept, bare]) {
+          const refused = yield* pictureOf(view);
+          assert.isTrue(refused.isError, view.comment.note);
+          assert.include(textOf(refused), "can't check this comment's message now");
+          assert.include(textOf(refused), "Go on from its note");
+          assert.deepEqual(
+            refused.content.map((entry) => entry.type),
+            ["text"],
+          );
+        }
+        // Without its message, a comment marked for another chat can't be told from an unsent one.
+        for (const tool of ["video_comment_picture", "video_comment_resolve"]) {
+          const unsure = yield* harness.call(tool, { commentId: both.comment.id, note: "Done" });
+          assert.isTrue(unsure.isError, tool);
+          assert.include(textOf(unsure), "can't tell whether the user sent you this comment");
+          assert.notInclude(textOf(unsure), "has not sent");
+        }
+        assert.strictEqual(harness.chat.frameCalls, 0);
+        assert.strictEqual((yield* stateOf(harness, both.comment.id)).comment.state, "sent");
+        // Listing keeps its fallback: the store's sent mark names this chat.
+        assert.sameMembers(
+          listed(yield* harness.call("video_comments")).map(({ id }) => id),
+          [removed.comment.id, kept.comment.id, bare.comment.id],
+        );
+
+        // Once the messages can be read again, each comment's own message decides.
+        harness.chat.recordsFail = false;
+        assert.include(
+          textOf(yield* pictureOf(removed)),
+          "took this comment's picture out of their message",
+        );
+        assert.isNotTrue((yield* pictureOf(kept)).isError);
+        assert.isNotTrue((yield* pictureOf(bare)).isError);
+        assert.isNotTrue((yield* pictureOf(both)).isError);
+        assert.strictEqual(harness.chat.frameCalls, 1);
+      }),
+    ),
+  );
+
+  /**
+   * S7V-120 case B: the removal rides in a queued message; the creator dismisses and reopens the
+   * comment before the turn starts, so that message is older than the reopen, and the turn's sent
+   * mark lands after it. `markedIn` names another message for the mark; `whileOpen` runs between
+   * the reopen and the turn's start.
+   */
+  const queuedRemovalThenReopen = (
+    harness: Harness,
+    view: CommentView,
+    options: { readonly markedIn?: MessageId; readonly whileOpen?: Effect.Effect<void> } = {},
+  ) =>
+    Effect.gen(function* () {
+      const { projectId } = harness.chat;
+      const messageId = yield* harness.send([view], {
+        picturesRemoved: true,
+        marked: false,
+        run: run(2),
+        status: "queued",
+      });
+      yield* TestClock.adjust("1 minute");
+      yield* harness.comments.dismiss(projectId, view.comment.id);
+      yield* harness.comments.reopen(projectId, view.comment.id);
+      if (options.whileOpen !== undefined) yield* options.whileOpen;
+      yield* TestClock.adjust("1 minute");
+      // The queued turn starts, and the provider takes the message as it was queued.
+      const startedAt = yield* DateTime.now;
+      harness.chat.runs = harness.chat.runs.map((entry) =>
+        entry.id === run(2) ? { ...entry, status: "running", startedAt } : entry,
+      );
+      yield* harness.comments.markSent(projectId, [view.comment.id], {
+        threadId,
+        messageId: options.markedIn ?? messageId,
+      });
+    });
+
+  it.effect("should keep a removal through dismiss and reopen of a queued comment", () =>
+    withProject((harness) =>
+      Effect.gen(function* () {
+        const removed = yield* harness.comment(120, "the user took the picture out");
+        yield* queuedRemovalThenReopen(harness, removed);
+        const { comment } = yield* stateOf(harness, removed.comment.id);
+        assert.strictEqual(comment.state, "sent");
+        assert.isAbove(comment.sent!.at, comment.reopenedAt!);
+
+        // The mark is newer than the reopen, but its message is older: it doesn't count.
+        const refused = yield* harness.call("video_comment_picture", {
+          commentId: removed.comment.id,
+        });
+        assert.isTrue(refused.isError);
+        assert.include(textOf(refused), "has not sent this comment");
+        assert.deepEqual(
+          refused.content.map((entry) => entry.type),
+          ["text"],
+        );
+        assert.strictEqual(harness.chat.frameCalls, 0);
+        assert.deepEqual(listed(yield* harness.call("video_comments", { all: true })), []);
+
+        // A mark whose message the chat's records don't hold falls back on its own time; the
+        // removal still holds, read from the newest message that carried the comment.
+        const lost = yield* harness.comment(150, "its mark names a message not in the records");
+        yield* queuedRemovalThenReopen(harness, lost, {
+          markedIn: MessageId.make("message-not-in-the-records"),
+        });
+        const removedToo = yield* harness.call("video_comment_picture", {
+          commentId: lost.comment.id,
+        });
+        assert.isTrue(removedToo.isError);
+        assert.include(textOf(removedToo), "took this comment's picture out of their message");
+        assert.strictEqual(harness.chat.frameCalls, 0);
+      }),
+    ),
+  );
+
+  it.effect("should read the removed flag from the latest delivered record", () =>
+    withProject((harness) =>
+      Effect.gen(function* () {
+        const comment = yield* harness.comment(120, "sent three times");
+        const pictureOf = () =>
+          harness.call("video_comment_picture", { commentId: comment.comment.id });
+        // The newest message is older than the reopen and removed the picture: it still counts.
+        yield* queuedRemovalThenReopen(harness, comment, {
+          markedIn: MessageId.make("message-not-in-the-records"),
+        });
+        assert.include(
+          textOf(yield* pictureOf()),
+          "took this comment's picture out of their message",
+        );
+
+        // A later message of this chat that carried the picture decides next, then a later one
+        // that took it out again.
+        yield* TestClock.adjust("1 minute");
+        yield* harness.send([comment], { run: run(3), marked: false });
+        assert.isNotTrue((yield* pictureOf()).isError);
+        yield* TestClock.adjust("1 minute");
+        yield* harness.send([comment], { run: run(4), marked: false, picturesRemoved: true });
+        assert.include(
+          textOf(yield* pictureOf()),
+          "took this comment's picture out of their message",
+        );
+        assert.strictEqual(harness.chat.frameCalls, 0);
+      }),
+    ),
+  );
+
+  it.effect("should serve the picture again after a reopen and a send that keeps it", () =>
+    withProject((harness) =>
+      Effect.gen(function* () {
+        const { projectId } = harness.chat;
+        const comment = yield* harness.comment(120, "the user changed their mind");
+        yield* queuedRemovalThenReopen(harness, comment);
+        assert.isTrue(
+          (yield* harness.call("video_comment_picture", { commentId: comment.comment.id })).isError,
+        );
+
+        yield* TestClock.adjust("1 minute");
+        yield* harness.comments.dismiss(projectId, comment.comment.id);
+        yield* harness.comments.reopen(projectId, comment.comment.id);
+        yield* TestClock.adjust("1 minute");
+        yield* harness.send([comment], { run: run(3) });
+        const served = yield* harness.call("video_comment_picture", {
+          commentId: comment.comment.id,
+        });
+        assert.isNotTrue(served.isError);
+        assert.deepEqual(
+          served.content.map((entry) => entry.type),
+          ["text", "image"],
+        );
+      }),
+    ),
+  );
+
+  // S7V-120 review: the queued message carried the old note, so the new one is not the agent's.
+  it.effect(
+    "should not list a note changed after a reopen when an older queued message starts",
+    () =>
+      withProject((harness) =>
+        Effect.gen(function* () {
+          const { projectId } = harness.chat;
+          const comment = yield* harness.comment(120, "the note the message carried");
+          yield* queuedRemovalThenReopen(harness, comment, {
+            whileOpen: harness.comments
+              .update(projectId, comment.comment.id, { note: "a new private note" })
+              .pipe(Effect.asVoid, Effect.orDie),
+          });
+          assert.strictEqual((yield* stateOf(harness, comment.comment.id)).comment.state, "sent");
+
+          const all = yield* harness.call("video_comments", { all: true });
+          assert.deepEqual(listed(all), []);
+          assert.notInclude(textOf(all), "a new private note");
+          const resolved = yield* harness.call("video_comment_resolve", {
+            commentId: comment.comment.id,
+            note: "Done",
+          });
+          assert.isTrue(resolved.isError);
+          assert.include(textOf(resolved), "has not sent this comment");
+
+          // Sent again, with the new note: now it is the agent's.
+          yield* TestClock.adjust("1 minute");
+          yield* harness.send([comment], { run: run(3), marked: false });
+          assert.include(textOf(yield* harness.call("video_comments")), "a new private note");
+        }),
+      ),
   );
 });
 
