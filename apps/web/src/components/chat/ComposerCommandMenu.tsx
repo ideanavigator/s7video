@@ -186,6 +186,13 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
     props.triggerKind === "slash-command" && props.item.type === "skill" ? props.item.skill : null;
   const pullRequestPresentation =
     props.item.type === "pull-request" ? resolvePullRequestState(props.item.pullRequest) : null;
+  // s7video (S7V-085): a built-in skill with a friendly name reads as a menu entry, not a code
+  // name: its name is never cut, it has no "System" badge, and in a narrow chat column its
+  // description takes a line of its own (two at most). Other items are drawn as upstream does.
+  const friendlySkill =
+    props.item.type === "skill" &&
+    skillSourceKind === "system" &&
+    Boolean(props.item.skill.displayName?.trim());
 
   return (
     <CommandItem
@@ -228,8 +235,18 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           className={cn("size-4 shrink-0", pullRequestPresentation.toneClassName)}
         />
       ) : null}
-      <span className="flex min-w-0 flex-1 items-center gap-2">
-        <span className="min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium">
+      <span
+        className={cn(
+          "flex min-w-0 flex-1 gap-x-2",
+          friendlySkill ? "flex-wrap items-baseline gap-y-0.5" : "items-center",
+        )}
+      >
+        <span
+          className={cn(
+            "shrink-0 font-sans text-xs font-medium",
+            friendlySkill ? "whitespace-nowrap" : "min-w-0 max-w-[45%] truncate",
+          )}
+        >
           {isSlashSkill && !isSlashSkill.displayName?.trim() ? (
             <>
               <span className="text-secondary-label">/skill:</span>
@@ -239,10 +256,15 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
             props.item.label
           )}
         </span>
-        <span className="min-w-0 flex-1 truncate text-left text-secondary-label text-xs">
+        <span
+          className={cn(
+            "min-w-0 text-left text-secondary-label text-xs",
+            friendlySkill ? "line-clamp-2 max-w-full" : "flex-1 truncate",
+          )}
+        >
           {props.item.description}
         </span>
-        {skillSourceKind ? (
+        {skillSourceKind && !friendlySkill ? (
           <SkillSourceBadge
             kind={skillSourceKind}
             showSkillSuffix={props.triggerKind === "skill"}

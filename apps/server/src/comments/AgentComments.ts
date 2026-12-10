@@ -1,0 +1,415 @@
+// SPDX-FileCopyrightText: 2026 s7video contributors
+// SPDX-License-Identifier: MIT
+/**
+ * What the assistant may do with review comments (S7V-085): list the ones the creator sent, look
+ * at one's picture, and resolve one with the reply that fixed it. The video tools call these and
+ * nothing else, so the rule "comments reach the assistant only in a message the creator sent"
+ * lives here: a comment that was never sent in the calling chat is not listed, shown or resolved.
+ */
+import {
+  type CommentId,
+  type CommentRecord,
+  type CommentView,
+  CommentsError,
+  type EditRational,
+  type MessageId,
+  type ProjectId,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { describeCommentMarks, videoCommentTimecode } from "@t3tools/shared/videoCommentContext";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Base64 from "effect/encoding/Base64";
+import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
+
+import * as EditDocumentService from "../edit/EditDocumentService.ts";
+import * as EditFrameService from "../export/EditFrameService.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as CommentService from "./CommentService.ts";
+import { soundPngSize } from "./pngCheck.ts";
+import { taggedCommentsOf } from "./SentComments.ts";
+
+/** The resolving note is one line in the Comments tab. */
+const RESOLVE_NOTE_MAX = 200;
+/** How many comments one list call returns, oldest first. */
+const LIST_MAX = 100;
+
+/** The chat reply that calls: its project, and its thread and run when it has one. */
+export interface AgentCommentsCaller {
+  readonly projectId: ProjectId;
+  readonly reply?: { readonly threadId: ThreadId; readonly runId: RunId } | undefined;
+}
+
+export interface AgentCommentLine {
+  readonly id: string;
+  /** `sent` is waiting for a fix. */
+  readonly state: "sent" | "resolved";
+  /** "0:12.4" in the current edit; absent when the moment was cut. */
+  readonly time?: string;
+  readonly frame?: number;
+  /** The first-track item that plays the moment now. */
+  readonly itemId?: string;
+  readonly cut?: string;
+  readonly note: string;
+  readonly marks?: string;
+  /** A saved picture with the marks drawn on it exists. */
+  readonly picture: boolean;
+  readonly resolved?: string;
+}
+
+export interface AgentCommentPicture {
+  readonly commentId: string;
+  readonly marks: string;
+  readonly pngBase64: string;
+  readonly width: number;
+  readonly height: number;
+}
+
+export class AgentComments extends Context.Service<
+  AgentComments,
+  {
+    /** The comments the creator sent that wait for a fix; with `all`, the resolved ones too. */
+    readonly list: (
+      caller: AgentCommentsCaller,
+      options: { readonly all: boolean },
+    ) => Effect.Effect<
+      {
+        readonly fps: EditRational;
+        readonly comments: ReadonlyArray<AgentCommentLine>;
+        readonly message?: string;
+      },
+      CommentsError
+    >;
+    /**
+     * A sent comment's saved picture, or its frame drawn now (without the marks) when none was
+     * saved. One attempt: a frame that cannot be drawn fails with the reason.
+     */
+    readonly picture: (
+      caller: AgentCommentsCaller,
+      commentId: string,
+    ) => Effect.Effect<AgentCommentPicture, CommentsError>;
+    /** Resolves a comment the creator sent, recording the calling reply. */
+    readonly resolve: (
+      caller: AgentCommentsCaller,
+      commentId: string,
+      note: string,
+    ) => Effect.Effect<{ readonly commentId: string; readonly message: string }, CommentsError>;
+  }
+>()("t3/comments/AgentComments") {}
+
+/** A run that has not reached its provider yet: its message is still the creator's to change. */
+const NOT_STARTED: ReadonlySet<string> = new Set(["preparing", "queued", "starting"]);
+/**
+ * How a run ends when its start was refused: it was written `running` before the provider was
+ * asked, so `startedAt` alone does not show the provider took the message.
+ */
+const MAYBE_REFUSED: ReadonlySet<string> = new Set(["failed", "cancelled", "rolled_back"]);
+
+type Delivery = {
+  readonly threadId: ThreadId;
+  readonly messageId: MessageId;
+  readonly at: number;
+  /** The creator took the comment's picture out of that message before it went. */
+  readonly pictureRemoved: boolean;
+};
+
+const NEVER_SENT =
+  "The user has not sent this comment to you in this chat, so you cannot act on it. Work only on the comments in their message.";
+
+const marksOf = (comment: CommentRecord) =>
+  comment.annotation === undefined || comment.annotation.length === 0
+    ? undefined
+    : describeCommentMarks(comment.annotation).join("; ");
+
+/** "Fixed in v15 · cut the pause", or "Resolved · …" when the resolving reply made no version. */
+const resolvedLine = (view: CommentView): string | undefined => {
+  if (view.comment.state !== "resolved" || view.comment.resolution === undefined) return undefined;
+  const head = view.fixedInVersion === undefined ? "Resolved" : `Fixed in v${view.fixedInVersion}`;
+  return view.comment.resolution.note === "" ? head : `${head} · ${view.comment.resolution.note}`;
+};
+
+const make = Effect.gen(function* () {
+  const comments = yield* CommentService.CommentService;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const edits = yield* EditDocumentService.EditDocumentService;
+  const frames = yield* EditFrameService.EditFrameService;
+
+  const failure = (
+    caller: AgentCommentsCaller,
+    reason: CommentsError["reason"],
+    explanation: string,
+  ) => new CommentsError({ projectId: caller.projectId, reason, explanation });
+
+  /**
+   * The comments the calling chat's messages carried, by comment, newest message last. The
+   * store's `sent` mark is best-effort and names only the last chat a comment went to, so the
+   * messages the assistant was really given are read too: a user message the provider took, with
+   * the comment's tag still in its text. Another chat's messages are never read.
+   */
+  const deliveredHere = Effect.fn("AgentComments.deliveredHere")(function* (
+    caller: AgentCommentsCaller,
+  ) {
+    const found = new Map<string, Delivery>();
+    if (caller.reply === undefined) return found;
+    const { threadId } = caller.reply;
+    const records = yield* threads
+      .getProjectThreadRecords({ projectId: caller.projectId, threadId }, [
+        "messages",
+        "runs",
+        "attempts",
+        "providerTurns",
+      ])
+      .pipe(Effect.option);
+    if (records._tag === "None") return found;
+    const { messages, runs, attempts, providerTurns } = records.value;
+    const answered = new Set(
+      messages.flatMap((message) =>
+        message.role === "assistant" && message.runId !== null ? [message.runId] : [],
+      ),
+    );
+    const turned = new Set(providerTurns.map((turn) => turn.runAttemptId));
+    for (const attempt of attempts) if (turned.has(attempt.id)) answered.add(attempt.runId);
+    const started = new Set(
+      runs
+        .filter(
+          (run) =>
+            !NOT_STARTED.has(run.status) &&
+            run.startedAt !== null &&
+            (!MAYBE_REFUSED.has(run.status) || answered.has(run.id)),
+        )
+        .map((run) => run.id),
+    );
+    for (const message of messages) {
+      if (message.role !== "user" || message.runId === null || !started.has(message.runId)) {
+        continue;
+      }
+      const at = DateTime.toEpochMillis(message.createdAt);
+      const tagged = taggedCommentsOf({
+        text: message.text,
+        records: message.context?.records ?? [],
+      });
+      for (const { id, pictureRemoved } of tagged) {
+        if ((found.get(id)?.at ?? -1) <= at) {
+          found.set(id, { threadId, messageId: message.id, at, pictureRemoved });
+        }
+      }
+    }
+    return found;
+  });
+
+  /** The store's sent mark, when it names the calling chat and is not older than a reopen. */
+  const markedHere = (comment: CommentRecord, caller: AgentCommentsCaller) =>
+    comment.state !== "open" &&
+    comment.sent !== undefined &&
+    comment.sent.threadId === caller.reply?.threadId &&
+    comment.sent.at >= (comment.reopenedAt ?? Number.NEGATIVE_INFINITY);
+
+  /** The calling chat's message that gave the assistant this comment, if one did. */
+  const deliveryOf = (comment: CommentRecord, delivered: ReadonlyMap<string, Delivery>) => {
+    const delivery = delivered.get(comment.id);
+    // A reopened comment goes out again with the creator's next message, not before.
+    return delivery !== undefined && delivery.at > (comment.reopenedAt ?? -1)
+      ? delivery
+      : undefined;
+  };
+
+  /**
+   * Sent in the calling chat and waiting, resolved after it was sent there, or not this
+   * assistant's to see: a comment sent only in another chat is as good as never sent.
+   */
+  const stateFor = (
+    comment: CommentRecord,
+    caller: AgentCommentsCaller,
+    delivered: ReadonlyMap<string, Delivery>,
+  ) =>
+    comment.state === "dismissed" ||
+    !(markedHere(comment, caller) || deliveryOf(comment, delivered) !== undefined)
+      ? undefined
+      : comment.state === "resolved"
+        ? ("resolved" as const)
+        : ("sent" as const);
+
+  /** One comment the creator sent in the calling chat, with the message that carried it. */
+  const sentComment = Effect.fnUntraced(function* (caller: AgentCommentsCaller, commentId: string) {
+    const snapshot = yield* comments.list(caller.projectId);
+    const view = snapshot.comments.find((entry) => entry.comment.id === commentId);
+    if (view === undefined) {
+      return yield* failure(
+        caller,
+        "unknown-comment",
+        `There is no comment ${commentId} in this project. Use an id from the user's message or from video_comments.`,
+      );
+    }
+    const delivered =
+      view.comment.state === "dismissed"
+        ? new Map<string, Delivery>()
+        : yield* deliveredHere(caller);
+    const state = stateFor(view.comment, caller, delivered);
+    if (state === undefined) {
+      return yield* failure(
+        caller,
+        "wrong-state",
+        view.comment.state === "dismissed" ? "The user dismissed this comment." : NEVER_SENT,
+      );
+    }
+    return { view, state, delivery: deliveryOf(view.comment, delivered) };
+  });
+
+  const list: AgentComments["Service"]["list"] = Effect.fn("AgentComments.list")(
+    function* (caller, options) {
+      const snapshot = yield* comments.list(caller.projectId);
+      const edit = yield* edits
+        .read(caller.projectId)
+        .pipe(Effect.mapError((error) => failure(caller, "edit-unavailable", error.explanation)));
+      const { fps } = edit.document;
+      const delivered = snapshot.comments.some(
+        (view) => view.comment.state !== "dismissed" && !markedHere(view.comment, caller),
+      )
+        ? yield* deliveredHere(caller)
+        : new Map<string, Delivery>();
+      const lines = snapshot.comments.flatMap((view): ReadonlyArray<AgentCommentLine> => {
+        const state = stateFor(view.comment, caller, delivered);
+        if (state === undefined || (state === "resolved" && !options.all)) return [];
+        const { comment, place } = view;
+        const marks = marksOf(comment);
+        const resolved = resolvedLine(view);
+        return [
+          {
+            id: comment.id,
+            state,
+            ...("cut" in place
+              ? {
+                  cut:
+                    place.cutInVersion === undefined
+                      ? "This moment is no longer in the edit."
+                      : `This moment was cut in v${place.cutInVersion}.`,
+                }
+              : {
+                  time: videoCommentTimecode(place.timelineFrame, fps),
+                  frame: place.timelineFrame,
+                  itemId: place.itemId,
+                }),
+            note: comment.note,
+            ...(marks === undefined ? {} : { marks }),
+            picture: comment.stillPath !== undefined,
+            ...(resolved === undefined ? {} : { resolved }),
+          },
+        ];
+      });
+      const shown = lines.slice(0, LIST_MAX);
+      const message =
+        lines.length === 0
+          ? options.all
+            ? "The user has sent no comments."
+            : "No sent comment is waiting for a fix."
+          : lines.length > shown.length
+            ? `Showing the first ${shown.length} of ${lines.length} comments.`
+            : undefined;
+      return { fps, comments: shown, ...(message === undefined ? {} : { message }) };
+    },
+  );
+
+  const picture: AgentComments["Service"]["picture"] = Effect.fn("AgentComments.picture")(
+    function* (caller, commentId) {
+      const { view, delivery } = yield* sentComment(caller, commentId);
+      if (delivery?.pictureRemoved === true) {
+        return yield* failure(
+          caller,
+          "no-picture",
+          "The user took this comment's picture out of their message, so it is not shown. Go on from its note and marks.",
+        );
+      }
+      const marks = marksOf(view.comment);
+      const saved = yield* comments.still(caller.projectId, view.comment.id).pipe(
+        Effect.catchIf(
+          (error) => error.reason === "no-picture",
+          () => Effect.void,
+        ),
+      );
+      if (saved !== undefined) {
+        const bytes = Base64.decode(saved.pngBase64);
+        const size = Result.isSuccess(bytes) ? soundPngSize(bytes.success) : null;
+        // A damaged file is treated as no picture: a provider that cannot read it fails the reply.
+        if (size !== null) {
+          return {
+            commentId: view.comment.id,
+            marks: marks === undefined ? "none" : `drawn on the picture: ${marks}`,
+            pngBase64: saved.pngBase64,
+            ...size,
+          };
+        }
+      }
+      if ("cut" in view.place) {
+        return yield* failure(
+          caller,
+          "no-picture",
+          "This comment has no saved picture and its moment is no longer in the edit, so there is no frame to show. Go on from its note.",
+        );
+      }
+      // One attempt, no retry: far into an MPEG-TS or MPEG-PS clip a frame can take 25 s and fail.
+      const drawn = yield* frames
+        .render(caller.projectId, view.place.timelineFrame)
+        .pipe(
+          Effect.mapError((error) =>
+            failure(
+              caller,
+              "no-picture",
+              `This comment has no saved picture and its frame could not be drawn (${error._tag === "EngineError" ? error.message : error.explanation}). Do not try again; go on from its note.`,
+            ),
+          ),
+        );
+      return {
+        commentId: view.comment.id,
+        marks:
+          marks === undefined
+            ? "none"
+            : `not drawn on this picture (it is the frame as the edit shows it now): ${marks}`,
+        pngBase64: drawn.pngBase64,
+        width: drawn.width,
+        height: drawn.height,
+      };
+    },
+  );
+
+  const resolve: AgentComments["Service"]["resolve"] = Effect.fn("AgentComments.resolve")(
+    function* (caller, commentId, note) {
+      const trimmed = note.replace(/\s+/gu, " ").trim();
+      if (trimmed === "") {
+        return yield* failure(caller, "empty-note", "Say in the note what you changed.");
+      }
+      if (trimmed.length > RESOLVE_NOTE_MAX) {
+        return yield* failure(
+          caller,
+          "empty-note",
+          `Keep the note to one line, ${RESOLVE_NOTE_MAX} characters at most.`,
+        );
+      }
+      const { view, state, delivery } = yield* sentComment(caller, commentId);
+      if (state === "resolved") {
+        return yield* failure(caller, "wrong-state", "This comment is already resolved.");
+      }
+      const resolved = yield* comments.resolve(caller.projectId, view.comment.id as CommentId, {
+        by: "assistant",
+        note: trimmed,
+        reply: caller.reply,
+        ...(delivery === undefined || view.comment.state !== "open"
+          ? {}
+          : { deliveredIn: { threadId: delivery.threadId, messageId: delivery.messageId } }),
+      });
+      return {
+        commentId: resolved.comment.id,
+        message:
+          resolved.fixedInVersion === undefined
+            ? "Resolved. This reply has not changed the edit, so the user sees it as Resolved, not as fixed in a version. If nothing was fixed, tell them so they can reopen it."
+            : `Resolved: the user sees it as fixed in v${resolved.fixedInVersion}.`,
+      };
+    },
+  );
+
+  return AgentComments.of({ list, picture, resolve });
+});
+
+export const layer = Layer.effect(AgentComments, make);

@@ -24,8 +24,10 @@ import {
   commentStillPath,
   type EditSnapshot,
   type EditUnavailableError,
+  type EditVersion,
   type MessageId,
   type ProjectId,
+  type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
 import {
@@ -113,11 +115,23 @@ export class CommentService extends Context.Service<
       commentIds: ReadonlyArray<CommentId>,
       message: { readonly threadId: ThreadId; readonly messageId: MessageId },
     ) => Effect.Effect<ReadonlyArray<CommentView>, CommentsError>;
-    /** Resolves an open or sent comment; the assistant only one that was sent to it. */
+    /**
+     * Resolves an open or sent comment; the assistant only one that was sent to it. `reply` is
+     * the assistant's reply that did it. `deliveredIn` is a message that carried a comment the
+     * store still lists as open (the sent mark is best-effort): the comment is marked sent in it
+     * and then resolved.
+     */
     readonly resolve: (
       projectId: ProjectId,
       commentId: CommentId,
-      resolution: { readonly by: CommentAuthor; readonly note?: string | undefined },
+      resolution: {
+        readonly by: CommentAuthor;
+        readonly note?: string | undefined;
+        readonly reply?: { readonly threadId: ThreadId; readonly runId: RunId } | undefined;
+        readonly deliveredIn?:
+          | { readonly threadId: ThreadId; readonly messageId: MessageId }
+          | undefined;
+      },
     ) => Effect.Effect<CommentView, CommentsError>;
     /** A resolved or dismissed comment becomes open again. */
     readonly reopen: (
@@ -431,6 +445,30 @@ const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => new Map<string, number>()));
   });
 
+  /**
+   * "Fixed in vN": the newest version made by the reply that resolved the comment. It is looked
+   * up, not stored, because the reply may change the edit after it resolves, or not at all.
+   */
+  const fixVersions = Effect.fnUntraced(function* (
+    projectId: ProjectId,
+    comments: ReadonlyArray<CommentRecord>,
+  ) {
+    const found = new Map<string, number>();
+    const byReply = comments.filter((comment) => comment.resolution?.runId !== undefined);
+    if (byReply.length === 0) return found;
+    const versions = yield* edits
+      .versions(projectId)
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<EditVersion> => []));
+    for (const comment of byReply) {
+      const { threadId, runId } = comment.resolution!;
+      const made = versions
+        .filter((version) => version.threadId === threadId && version.runId === runId)
+        .map((version) => version.n);
+      if (made.length > 0) found.set(comment.id, Math.max(...made));
+    }
+    return found;
+  });
+
   const viewsOf = Effect.fnUntraced(function* (
     projectId: ProjectId,
     edit: EditSnapshot,
@@ -445,11 +483,13 @@ const make = Effect.gen(function* () {
       projectId,
       placed.filter((view) => "cut" in view.place).map((view) => view.comment),
     );
+    const fixedIn = yield* fixVersions(projectId, comments);
     return placed.map(({ comment, place }): CommentView => {
       const version = cutIn.get(comment.id);
       const shown: CommentPlace =
         "cut" in place && version !== undefined ? { cut: true, cutInVersion: version } : place;
-      return { comment, place: shown };
+      const fixed = fixedIn.get(comment.id);
+      return { comment, place: shown, ...(fixed === undefined ? {} : { fixedInVersion: fixed }) };
     });
   });
 
@@ -722,24 +762,27 @@ const make = Effect.gen(function* () {
   const resolve: CommentService["Service"]["resolve"] = Effect.fn("CommentService.resolve")(
     function* (projectId, commentId, resolution) {
       const at = yield* Clock.currentTimeMillis;
-      // The version is only a label ("Fixed in v15"), so it is read before taking the lock.
-      const edit = yield* readEdit(projectId);
       return yield* change(projectId, commentId, (comment) => {
         if (comment.state !== "open" && comment.state !== "sent") {
           return Effect.fail(wrongState(projectId, "This comment is already closed."));
         }
-        if (resolution.by === "assistant" && comment.state !== "sent") {
+        const delivered = comment.state === "sent" || resolution.deliveredIn !== undefined;
+        if (resolution.by === "assistant" && !delivered) {
           return Effect.fail(
             wrongState(projectId, "The assistant can only resolve a comment that was sent to it."),
           );
         }
         return Effect.succeed({
           ...comment,
+          // A delivered comment the store missed is marked sent now, in the message that had it.
+          ...(comment.state === "open" && resolution.deliveredIn !== undefined
+            ? { sent: { ...resolution.deliveredIn, at } }
+            : {}),
           state: "resolved" as const,
           resolution: {
             by: resolution.by,
             at,
-            ...(edit.version === undefined ? {} : { version: edit.version }),
+            ...resolution.reply,
             note: (resolution.note ?? "").trim(),
           },
         });
@@ -749,12 +792,13 @@ const make = Effect.gen(function* () {
 
   const reopen: CommentService["Service"]["reopen"] = Effect.fn("CommentService.reopen")(
     function* (projectId, commentId) {
+      const reopenedAt = yield* Clock.currentTimeMillis;
       return yield* change(projectId, commentId, (comment) => {
         if (comment.state !== "resolved" && comment.state !== "dismissed") {
           return Effect.fail(wrongState(projectId, "This comment is already open."));
         }
         const { resolution: _resolution, ...rest } = comment;
-        return Effect.succeed({ ...rest, state: "open" as const });
+        return Effect.succeed({ ...rest, state: "open" as const, reopenedAt });
       });
     },
   );

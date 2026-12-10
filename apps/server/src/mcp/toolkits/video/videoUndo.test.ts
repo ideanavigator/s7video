@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 s7video contributors
 // SPDX-License-Identifier: MIT
 // @effect-diagnostics nodeBuiltinImport:off -- Assertions read the project folder directly.
+import * as AgentComments from "../../../comments/AgentComments.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
@@ -198,6 +199,7 @@ const withProject = <A, E>(
       ),
     ).pipe(Layer.provideMerge(layerEditTest(baseDir)));
     const services = Layer.mergeAll(
+      Layer.mock(AgentComments.AgentComments)({}),
       Layer.mock(ThreadManagementService.ThreadManagementService)({
         getThreadShell: (id) =>
           Effect.sync(() => ({

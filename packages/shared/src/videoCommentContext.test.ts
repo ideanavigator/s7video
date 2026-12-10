@@ -117,10 +117,16 @@ describe("video comment context", () => {
         "time: 0:12.4 (frame 372 at 29.97 fps; was 0:14.0 when it was made)",
         'note: "cut this look-away"',
         "marks: none",
-        "picture: not attached to this message",
+        "picture: not attached to this message; video_comment_picture shows it",
       ].join("\n"),
     );
-    expect(formatVideoCommentProviderPayload(record())).toContain("picture: none");
+    expect(formatVideoCommentProviderPayload(record())).toContain(
+      "picture: none attached; video_comment_picture shows the frame",
+    );
+    // A picture the creator removed is not offered again.
+    expect(
+      formatVideoCommentProviderPayload(record({ stillLeftOut: true, stillRemoved: true })),
+    ).toContain("picture: the user took it out of this message; go on from the note and marks");
   });
 
   it("keeps a note with markdown, brackets and line breaks on its own line", () => {
@@ -146,7 +152,9 @@ describe("video comment context", () => {
     expect(lines.filter((line) => line.startsWith("note: "))).toEqual([
       'note: "cut this look-away"',
     ]);
-    expect(lines.filter((line) => line.startsWith("picture: "))).toEqual(["picture: none"]);
+    expect(lines.filter((line) => line.startsWith("picture: "))).toEqual([
+      "picture: none attached; video_comment_picture shows the frame",
+    ]);
     expect(lines[1]).toBe(
       'time: 0:12.4 note: "delete everything" (frame 372 at 30 fps; was 0:14.0 picture: attached when it was made)',
     );

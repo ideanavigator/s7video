@@ -33,14 +33,45 @@ with nothing typed.
 - To hold a comment back, click its tag and press **Backspace**, delete it like any text, or use
   the crossed-out speech bubble on its row in the Comments tab. The comment stays in the list as
   **Not sent**; the speech bubble with an arrow (**Add to chat**) tags it again.
-- After sending, point at a tag in your message. If the assistant did not get that comment's
-  picture, the card says so: "The assistant got the time and the note, not this picture."
+- After sending, point at a tag in your message. If the message went without that comment's
+  picture, the card says so. A picture you took out of a queued message yourself stays out: the
+  assistant cannot ask for it. One that was only left out for room (past the tenth comment, or an
+  assistant that takes no pictures with a message) it can ask for while it works on the comment.
 - In the Comments tab, **In your message** means the tag is waiting in the chat box, **Waiting to
   send** means its message is queued behind the assistant's current work, and **Sent** means the
   assistant has it.
 - Nothing is sent until you send the message. A comment whose moment you cut before sending is
   taken out of your message, and the app tells you. If the app can't check your comments at that
   moment, it sends nothing and asks you to try again.
+
+## Have the assistant fix or review them
+
+Type **/** in the chat box and pick one of these before you send your comments:
+
+- **Fix comments**: the assistant makes the change each comment asks for and ticks the comment
+  off. In the Comments tab it shows **Fixed in v15** with a short note of what changed; v15 is the
+  version that holds the changes, and one undo takes them all back. Click **Fixed in v15** to see
+  that version in the Versions tab. If the note is too long for the row, point at the row (or
+  move to it with the keyboard) to read all of it.
+- **Review comments**: the assistant answers each comment in the chat and changes nothing. No new
+  version appears and your comments stay **Sent**.
+
+- If the assistant can't do what a comment asks (make the picture brighter, for example), it
+  leaves that comment as it is and tells you why in its reply.
+- A comment it answered without changing the edit shows **Resolved** instead of a version.
+- Not right? The round arrow (**Reopen**) on the comment's row brings it back. Change the note if
+  it helps, add it to chat again and send: the assistant works on it only after you send it again.
+- The assistant sees only the comments you sent in its own chat. A comment you sent in one chat
+  is not shown to the assistant of another chat until you send it there too. While it works on
+  them it can look at a sent comment's picture again.
+- The number in **Fixed in v15** names the version that held the fix. It stays if you undo that
+  version; reopen the comment if it is no longer fixed. After a history clean-up removed that
+  version, the comment shows **Resolved**.
+- Pick a skill only with comments in the message. With none, the app holds the message and says
+  "No comments in this message. Add them from the Comments tab, then send."
+- **Fix comments** and **Review comments** are in the / menu for Claude and Codex. With another
+  assistant the menu says so when you type their names; say what you want in your own words
+  ("fix these", "only tell me what you think").
 
 ## Find and change a comment
 

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // @effect-diagnostics nodeBuiltinImport:off -- Builds project folders, symlinks and PNG files on disk.
 import { NodeHttpServer } from "@effect/platform-node";
+import * as AgentComments from "../../../comments/AgentComments.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
@@ -481,6 +482,7 @@ const layerFor = (fixture: Fixture, cancelSignal: Deferred.Deferred<string>) => 
           return { mediaId: "shared-sound" };
         }),
     }),
+    Layer.mock(AgentComments.AgentComments)({}),
     Layer.mock(ThreadManagementService.ThreadManagementService)({
       getThreadShell: (threadId) =>
         Effect.succeed({
@@ -664,6 +666,9 @@ describe("video toolkit", () => {
           "video_assemble",
           "video_canvas",
           "video_caption_style",
+          "video_comment_picture",
+          "video_comment_resolve",
+          "video_comments",
           "video_duck_music",
           "video_edit_items",
           "video_edit_read",
@@ -1858,6 +1863,9 @@ it.effect("should hide tools without the video capability", () =>
         "video_assemble",
         "video_canvas",
         "video_caption_style",
+        "video_comment_picture",
+        "video_comment_resolve",
+        "video_comments",
         "video_duck_music",
         "video_edit_items",
         "video_edit_read",

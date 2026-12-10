@@ -71,8 +71,10 @@ it.effect("lists the built-in skills in edit projects only (S7V-048)", () =>
       "video:add-captions",
       "video:add-sound-and-music",
       "video:caption-style",
+      "video:fix-comments",
       "video:punch-in-zoom",
       "video:remove-silences",
+      "video:review-comments",
     ]);
   }).pipe(
     Effect.ensuring(Effect.sync(() => vi.mocked(query).mockRestore())),

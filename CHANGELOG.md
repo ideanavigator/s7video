@@ -116,6 +116,8 @@ from; the per-ticket entries and how this file is compiled are in
   and in a Comments tab. (S7V-083)
 - Each comment appears as a tag in the chat box and goes to the agent with your next message, with
   its moment, note and a picture of what you marked. (S7V-084)
+- Pick Fix comments in the / menu and the assistant makes each change, ticks the comment off with
+  a short note and shows the version that fixed it. Review comments only answers them. (S7V-085)
 
 ### Changed
 

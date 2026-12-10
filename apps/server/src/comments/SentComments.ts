@@ -49,22 +49,26 @@ const isCommentId = Schema.is(CommentId);
 /**
  * The comments a message really carried: `video-comment` records its text still points at. A
  * record whose chip was deleted from a queued message is not read by the assistant, so it is not
- * sent either.
+ * sent either. `pictureRemoved`: the creator took that comment's picture out of the message.
  */
-export function commentIdsOf(
+export function taggedCommentsOf(
   message: Pick<DeliveredMessage, "text" | "records">,
-): ReadonlyArray<CommentId> {
+): ReadonlyArray<{ readonly id: CommentId; readonly pictureRemoved: boolean }> {
   const referenced = new Set<string>(
     collectComposerContextReferences(message.text).map((occurrence) => occurrence.contextId),
   );
-  const ids = new Set<CommentId>();
+  const tagged = new Map<CommentId, boolean>();
   for (const record of message.records) {
     if (record.kind !== "video-comment" || !("commentId" in record)) continue;
     if (!referenced.has(record.contextId) || !isCommentId(record.commentId)) continue;
-    ids.add(record.commentId);
+    if (!tagged.has(record.commentId)) tagged.set(record.commentId, record.stillRemoved === true);
   }
-  return [...ids];
+  return [...tagged].map(([id, pictureRemoved]) => ({ id, pictureRemoved }));
 }
+
+export const commentIdsOf = (
+  message: Pick<DeliveredMessage, "text" | "records">,
+): ReadonlyArray<CommentId> => taggedCommentsOf(message).map((tagged) => tagged.id);
 
 export const layer = Layer.effect(
   SentComments,

@@ -52,6 +52,7 @@ import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRe
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
+import * as AgentComments from "./comments/AgentComments.ts";
 import * as SentComments from "./comments/SentComments.ts";
 import * as SentCommentsReactor from "./comments/SentCommentsReactor.ts";
 import * as EditDocumentService from "./edit/EditDocumentService.ts";
@@ -615,7 +616,9 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
 // imports and the project-media asset route share one library (S7V-025).
 const layerRuntimeDependencies = MediaLibraryService.layer.pipe(
   Layer.provideMerge(SilenceCutService.layer),
-  Layer.provideMerge(CaptionTrackService.layer),
+  // What the assistant's comment tools may do (S7V-085). It reads the comment store, which the
+  // reactor below merges in, so it sits above it.
+  Layer.provideMerge(Layer.mergeAll(CaptionTrackService.layer, AgentComments.layer)),
   // The agent's edit tools' services; none reads another, so one merge keeps `pipe` within 20.
   Layer.provideMerge(
     Layer.mergeAll(

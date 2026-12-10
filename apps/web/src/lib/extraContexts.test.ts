@@ -87,10 +87,12 @@ describe("extraContexts", () => {
       marks: [],
       stillContextId: "image_comment-still-1",
       stillLeftOut: false,
+      stillRemoved: true,
     } as unknown as ComposerContextRecord;
     const draft = draftExtraContext(sent);
     expect(draft).not.toHaveProperty("stillContextId");
     expect(draft).not.toHaveProperty("stillLeftOut");
+    expect(draft).not.toHaveProperty("stillRemoved");
     expect(draft).toMatchObject({ commentId: "c1", note: "cut this" });
     expect(draftExtraContext(record("one"))).toEqual(record("one"));
   });
@@ -133,7 +135,8 @@ describe("extraContexts", () => {
       other,
     ]);
     expect(first).toBe(kept);
-    expect(second).toEqual({ ...comment("removed"), stillLeftOut: true });
+    // Marked as the creator's own removal, which the assistant's picture tool respects (S7V-085).
+    expect(second).toEqual({ ...comment("removed"), stillLeftOut: true, stillRemoved: true });
     expect(second).not.toHaveProperty("stillContextId");
     expect([third, fourth, fifth]).toEqual([text, picture, other]);
   });

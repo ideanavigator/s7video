@@ -1,9 +1,9 @@
 {
-  "builtInSkillListingBytes": 538,
+  "builtInSkillListingBytes": 751,
   "claudeSystemAppendBytes": 5137,
-  "claudeSystemAppendVideoBytes": 1669,
+  "claudeSystemAppendVideoBytes": 1790,
   "codexAdditionalContextBytes": 6870,
-  "codexAdditionalContextVideoBytes": 1661,
-  "mcpToolListJsonBytes": 52922,
-  "mcpToolListVideoJsonBytes": 5367
+  "codexAdditionalContextVideoBytes": 1782,
+  "mcpToolListJsonBytes": 53590,
+  "mcpToolListVideoJsonBytes": 6035
 }
