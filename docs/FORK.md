@@ -865,6 +865,10 @@ A dev home starts on the free replay provider, and the tests that could hang or 
   `pnpm test:browsers:install`); the web browser project also pre-bundles the 27 packages the
   dependency scanner misses, so a cold cache optimizes once. `apps/web/tsconfig.json` lists the
   helper, and the root `package.json` gains the script.
+- `.github/workflows/ci.yml` (`test_web`, `test_server`) and `.github/workflows/release.yml` (the
+  web and server test jobs): a step sets `PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright`, the
+  folder their existing steps install into and cache, which the helper honours. The upstream install,
+  cache and system-dependency steps are unchanged.
 - `docs/internals/testing.md` and `docs/internals/providers.md`: the wait limits, the browsers
   folder, the Replay default and Codex in a dev home.
 

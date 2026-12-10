@@ -9,11 +9,26 @@ import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-/** `$PLAYWRIGHT_BROWSERS_PATH` when set, or `~/Library/Caches/s7video-playwright`. */
-export function playwrightBrowsersPath(env: NodeJS.ProcessEnv = process.env): string {
+/**
+ * `$PLAYWRIGHT_BROWSERS_PATH` when set (CI sets it to the folder it caches), else
+ * `s7video-playwright` in the user cache folder Playwright itself uses on this platform:
+ * `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows, `$XDG_CACHE_HOME` or `~/.cache` elsewhere.
+ */
+export function playwrightBrowsersPath(
+  env: NodeJS.ProcessEnv = process.env,
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- Test-config tooling has no Effect runtime; tests pass the platform explicitly.
+  platform: NodeJS.Platform = process.platform,
+  home: string = NodeOS.homedir(),
+): string {
   const override = env.PLAYWRIGHT_BROWSERS_PATH?.trim();
   if (override) return override;
-  return NodePath.join(NodeOS.homedir(), "Library", "Caches", "s7video-playwright");
+  const cache =
+    platform === "darwin"
+      ? NodePath.join(home, "Library", "Caches")
+      : platform === "win32"
+        ? env.LOCALAPPDATA || NodePath.join(home, "AppData", "Local")
+        : env.XDG_CACHE_HOME || NodePath.join(home, ".cache");
+  return NodePath.join(cache, "s7video-playwright");
 }
 
 interface BrowsersJson {
