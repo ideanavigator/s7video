@@ -247,6 +247,8 @@ from; the per-ticket entries and how this file is compiled are in
   providers were removed. (S7V-111)
 - On a Mac without Apple's coding tools, chatting no longer opens a window asking to install
   them. (S7V-114)
+- A comment picture you take out of a message stays out, even if the chat can't be read or you
+  dismiss and reopen the comment before it goes. (S7V-120)
 
 ### Security
 

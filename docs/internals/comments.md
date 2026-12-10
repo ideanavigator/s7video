@@ -256,8 +256,12 @@ Three video tools (S7V-085) call `apps/server/src/comments/AgentComments.ts` and
   picture past the tenth comment, or for an assistant that takes no pictures with a message, can
   be fetched. When the newest message of the calling chat that carried the comment has
   `stillRemoved` on its record, the tool refuses and draws no frame in its place; sending the
-  comment again with its picture lifts that. `video_frame` can still show the bare frame of any
-  moment: only the saved picture with the marks is held back.
+  comment again with its picture lifts that. The flag is read from that message even when it is
+  older than a reopen: a comment dismissed and reopened while its message waits in the queue still
+  went without its picture (S7V-120). When the chat's messages can't be read, the tool refuses
+  every picture rather than guess; listing and resolving fall back on the store's mark.
+  `video_frame` can still show the bare frame of any moment: only the saved picture with the marks
+  is held back.
 - **The picture reaches the model as MCP image content**, through the same registration as
   `video_frame`. Claude Code and Codex are the MCP clients and pass it on themselves. Antigravity
   and ACP agents get the same tools; whether their model sees an image from a tool depends on the

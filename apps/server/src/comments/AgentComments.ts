@@ -23,6 +23,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 
 import * as EditDocumentService from "../edit/EditDocumentService.ts";
@@ -144,16 +145,16 @@ const make = Effect.gen(function* () {
   ) => new CommentsError({ projectId: caller.projectId, reason, explanation });
 
   /**
-   * The comments the calling chat's messages carried, by comment, newest message last. The
-   * store's `sent` mark is best-effort and names only the last chat a comment went to, so the
-   * messages the assistant was really given are read too: a user message the provider took, with
-   * the comment's tag still in its text. Another chat's messages are never read.
+   * The comments the calling chat's messages carried, newest message last; none when they can't
+   * be read. The store's `sent` mark is best-effort and names only the last chat a comment went
+   * to, so the user messages a provider took, with the comment's tag still in their text, count
+   * too. Another chat's messages are never read.
    */
   const deliveredHere = Effect.fn("AgentComments.deliveredHere")(function* (
     caller: AgentCommentsCaller,
   ) {
     const found = new Map<string, Delivery>();
-    if (caller.reply === undefined) return found;
+    if (caller.reply === undefined) return Option.some(found);
     const { threadId } = caller.reply;
     const records = yield* threads
       .getProjectThreadRecords({ projectId: caller.projectId, threadId }, [
@@ -163,7 +164,7 @@ const make = Effect.gen(function* () {
         "providerTurns",
       ])
       .pipe(Effect.option);
-    if (records._tag === "None") return found;
+    if (Option.isNone(records)) return Option.none();
     const { messages, runs, attempts, providerTurns } = records.value;
     const answered = new Set(
       messages.flatMap((message) =>
@@ -197,7 +198,7 @@ const make = Effect.gen(function* () {
         }
       }
     }
-    return found;
+    return Option.some(found);
   });
 
   /** The store's sent mark, when it names the calling chat and is not older than a reopen. */
@@ -232,7 +233,11 @@ const make = Effect.gen(function* () {
         ? ("resolved" as const)
         : ("sent" as const);
 
-  /** One comment the creator sent in the calling chat, with the message that carried it. */
+  /**
+   * One comment the creator sent in the calling chat, with the message that carried it since its
+   * last reopen, and the newest message of this chat that carried it at all (`latest`): absent
+   * when the chat's messages could not be read.
+   */
   const sentComment = Effect.fnUntraced(function* (caller: AgentCommentsCaller, commentId: string) {
     const snapshot = yield* comments.list(caller.projectId);
     const view = snapshot.comments.find((entry) => entry.comment.id === commentId);
@@ -243,10 +248,11 @@ const make = Effect.gen(function* () {
         `There is no comment ${commentId} in this project. Use an id from the user's message or from video_comments.`,
       );
     }
-    const delivered =
+    const read =
       view.comment.state === "dismissed"
-        ? new Map<string, Delivery>()
+        ? Option.some(new Map<string, Delivery>())
         : yield* deliveredHere(caller);
+    const delivered = Option.getOrElse(read, () => new Map<string, Delivery>());
     const state = stateFor(view.comment, caller, delivered);
     if (state === undefined) {
       return yield* failure(
@@ -255,7 +261,12 @@ const make = Effect.gen(function* () {
         view.comment.state === "dismissed" ? "The user dismissed this comment." : NEVER_SENT,
       );
     }
-    return { view, state, delivery: deliveryOf(view.comment, delivered) };
+    return {
+      view,
+      state,
+      delivery: deliveryOf(view.comment, delivered),
+      latest: Option.map(read, (all) => ({ delivery: all.get(view.comment.id) })),
+    };
   });
 
   const list: AgentComments["Service"]["list"] = Effect.fn("AgentComments.list")(
@@ -268,7 +279,8 @@ const make = Effect.gen(function* () {
       const delivered = snapshot.comments.some(
         (view) => view.comment.state !== "dismissed" && !markedHere(view.comment, caller),
       )
-        ? yield* deliveredHere(caller)
+        ? // Unreadable messages: listing falls back on the store's mark alone.
+          Option.getOrElse(yield* deliveredHere(caller), () => new Map<string, Delivery>())
         : new Map<string, Delivery>();
       const lines = snapshot.comments.flatMap((view): ReadonlyArray<AgentCommentLine> => {
         const state = stateFor(view.comment, caller, delivered);
@@ -314,8 +326,17 @@ const make = Effect.gen(function* () {
 
   const picture: AgentComments["Service"]["picture"] = Effect.fn("AgentComments.picture")(
     function* (caller, commentId) {
-      const { view, delivery } = yield* sentComment(caller, commentId);
-      if (delivery?.pictureRemoved === true) {
+      const { view, latest } = yield* sentComment(caller, commentId);
+      // Fail closed: a removal the tool cannot read is still a removal.
+      if (Option.isNone(latest)) {
+        return yield* failure(
+          caller,
+          "no-picture",
+          "The app can't check this comment's message now, so its picture is not shown. Go on from its note and marks.",
+        );
+      }
+      // Not through the reopen filter: a reopen does not undo what a message went without.
+      if (latest.value.delivery?.pictureRemoved === true) {
         return yield* failure(
           caller,
           "no-picture",
