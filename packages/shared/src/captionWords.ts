@@ -77,7 +77,7 @@ interface ClipWord {
  * `words` in time order with no two sharing a frame (S7V-119), so a transcript saved before the
  * engine kept its words apart reads as one saved after. A port of the engine's
  * `transcript_words.apart`: a word starting inside the one before it ends that one where it
- * starts; else it starts where that one ends; else (wholly inside it) the two become one word.
+ * starts; else (same start) it starts where that one ends; else (wholly inside it) they merge.
  */
 function apart(words: ReadonlyArray<ClipWord>): ClipWord[] {
   const out: ClipWord[] = [];

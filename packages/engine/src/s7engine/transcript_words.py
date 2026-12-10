@@ -21,8 +21,8 @@ def apart(spans: Sequence[tuple[int, int]]) -> list[tuple[int, int, list[int]]]:
     Returns `(start, end, indices of the input words)` in time order. A word with no frames is left
     out. Where a word starts inside the word before it:
     - it starts later than that word: the earlier word ends where it starts;
-    - else, when it ends later: it starts where the earlier word ends;
-    - else it lies wholly in the earlier word's frames, and the two become one word.
+    - else (it starts in the same frame) when it ends later: it starts where the earlier word ends;
+    - else it lies wholly in the earlier word's frames, and the two become one word ("a b").
     So a word keeps at least one frame, no end moves later, and a transcript without overlaps
     comes back unchanged.
     """
