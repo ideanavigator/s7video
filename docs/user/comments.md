@@ -59,7 +59,9 @@ Type **/** in the chat box and pick one of these before you send your comments:
   version appears and your comments stay **Sent**.
 
 - If the assistant can't do what a comment asks (make the picture brighter, for example), it
-  leaves that comment as it is and tells you why in its reply.
+  leaves that comment open and tells you why in its reply. Its row shows **Left open** with the
+  reason, such as "I can't make the picture brighter yet". It still counts as waiting. Sending it
+  again, reopening it or dismissing it clears the reason.
 - A comment it answered without changing the edit shows **Resolved** instead of a version.
 - Not right? The round arrow (**Reopen**) on the comment's row brings it back. Change the note if
   it helps, add it to chat again and send: the assistant works on it only after you send it again.
@@ -86,8 +88,13 @@ Type **/** in the chat box and pick one of these before you send your comments:
 - The box icon puts a comment aside (**Dismiss**), and the round arrow brings a fixed or dismissed
   comment back (**Reopen**).
 - The bin deletes a comment for good.
+- A comment whose moment was cut has no time, so its buttons name it by its note, for example
+  "Delete cut comment “drop this beat”".
 
-The number on the Comments tab counts the comments that are still waiting.
+The Comments tab says how many comments are still waiting, for example **Comments · 2 waiting**.
+A comment waits until it is fixed, resolved or dismissed, as long as its moment is still in the
+edit. A comment whose moment was cut is listed but not counted. With none waiting the tab says
+**Comments**.
 
 ## Good to know
 
@@ -96,7 +103,8 @@ The number on the Comments tab counts the comments that are still waiting.
 - A comment stays with its moment. Cut something before it and its dot moves along; undo, and it
   moves back.
 - If you cut the moment itself, the comment stays in the list as "This moment was cut in v16", with
-  no dot. Bring the moment back and the comment is back on the timeline.
+  no dot. Bring the moment back and the comment is back on the timeline. Dismiss a cut comment and
+  its row says **Dismissed**, still with the moment it lost.
 - Comments go on your main edit. While you preview an older version or a clip from Media, Comment
   is off and the dots are hidden; go back to the main edit first.
 - A comment needs a clip under it. On a gap between clips, Comment says so; move to a moment with a

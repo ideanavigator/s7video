@@ -3255,6 +3255,87 @@ describe("comment rows, names and keys (S7V-123)", () => {
     expect(document.querySelector("[data-testid=comment-bar]")).toBeNull();
   });
 
+  // A13: what can be checked without VoiceOver itself (the hand run is in the ticket's results).
+  it("should give the review flow's controls the names, roles and order a screen reader reads", async () => {
+    await page.viewport(1440, 900);
+    reset();
+    const rows = everyState();
+    setComments(Object.values(rows));
+    await using screen = await layout(threadA);
+    const nameOf = (element: Element) =>
+      (
+        element.getAttribute("aria-label") ??
+        (element instanceof HTMLTextAreaElement ? element.labels?.[0]?.textContent : null) ??
+        element.textContent ??
+        ""
+      ).trim();
+    const unnamed = (root: Element) =>
+      [...root.querySelectorAll("button, [role=button], textarea, input")].filter(
+        (element) => nameOf(element) === "" && element.getAttribute("aria-labelledby") === null,
+      );
+
+    // The pins: one named group, a named button for each comment that still plays.
+    const pins = document.querySelector("[role=group][aria-label='Comments on the timeline']")!;
+    expect(unnamed(pins)).toEqual([]);
+    expect([...pins.querySelectorAll("button")].map(nameOf)).toContain(
+      "Comment at 0:11: make this part brighter",
+    );
+
+    // Comment mode from C: the note has the keys, is named, and says which moment it is for.
+    await act(() => requestPlayerSeek(projectKey, 90));
+    await pressC();
+    await expect.element(note()).toHaveFocus();
+    const described = (note().element().getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .map((id) => document.getElementById(id)?.textContent);
+    expect(described).toEqual(["Comment at 0:03"]);
+    const bar = document.querySelector("[data-testid=comment-bar]")!;
+    expect(unnamed(bar)).toEqual([]);
+    const tools = bar.querySelector("[role=toolbar][aria-label=Marks]")!;
+    expect(
+      [...tools.querySelectorAll("button")].map((tool) => [
+        nameOf(tool),
+        tool.getAttribute("aria-pressed"),
+      ]),
+    ).toEqual([
+      [BOX, "true"],
+      [ARROW, "false"],
+      [PEN, "false"],
+      ["Undo last mark", null],
+      ["Clear marks", null],
+    ]);
+    // In page order: the tools, then the note, then Cancel and Save.
+    expect([...bar.querySelectorAll("button, textarea")].map(nameOf)).toEqual([
+      BOX,
+      ARROW,
+      PEN,
+      "Undo last mark",
+      "Clear marks",
+      "Cancel",
+      "Save comment",
+      "Comment",
+    ]);
+    await userEvent.keyboard("{Escape}");
+
+    // The Comments tab: a named list of rows, one Tab stop, every action named.
+    await screen.getByRole("tab", { name: "Comments, 5 waiting" }).click();
+    const list = document.querySelector("[role=list][aria-label=Comments]")!;
+    expect(list.querySelectorAll("[role=listitem]")).toHaveLength(10);
+    expect(unnamed(list)).toEqual([]);
+    expect(
+      [...list.querySelectorAll<HTMLElement>("[data-comment-main]")].filter(
+        (main) => main.tabIndex === 0,
+      ),
+    ).toHaveLength(1);
+    // Each row's main button says its moment, its note and its state.
+    expect(mainOf(rows.fixed)!.getAttribute("aria-label")).toBe(
+      "Go to comment at 0:01: trim the start. Fixed in v15. Trimmed 2 s off the start",
+    );
+    expect(mainOf(rows.dismissed)!.getAttribute("aria-label")).toBe(
+      "Go to comment at 0:15: drop the shaky shot. Dismissed",
+    );
+  });
+
   it("should draw the marks in their own token, not the theme's warning colour", async () => {
     await page.viewport(1440, 900);
     reset();

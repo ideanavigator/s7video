@@ -42,7 +42,8 @@ adds them.
   them with `className` (enforced by `shadcn/no-restyle`). See [Web UI](../internals/web-ui.md).
 - Every token is defined in both themes. Text on any panel meets WCAG 2.2 AA contrast in both.
 - Track and diff colours (video, text, sound effects, music; added and removed) are tokens too, so
-  timelines and edit diffs follow the theme.
+  timelines and edit diffs follow the theme. So is the colour of review comments' marks
+  (`comment.mark`), which their saved pictures keep.
 - Fonts referenced by a theme are bundled with their licence file, or are system fonts.
 - New environment variables use the `S7VIDEO_` prefix. Upstream `T3CODE_*` names (for example
   `T3CODE_DEV_SEED`) keep working until the ticket that renames each one. Telemetry variables are

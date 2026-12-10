@@ -95,9 +95,11 @@ Each version's placements are cached by its object id, which never changes: 100 
 - **`comments.still` reads it back** as base64, from the real path with `openMediaFile` (no link
   followed) and only if it is a PNG; otherwise `no-picture`. The path comes from the id, never
   from the stored text.
-- **One colour, the same in both themes, over a dark edge.** The marks are drawn in the theme's
-  `--warning` orange (the accent is darkened for white pages), so a saved picture does not depend
-  on the theme that made it. Orange alone is about 2:1 on white and less on yellow, so each mark is
+- **One colour, the same in both themes, over a dark edge.** The marks are drawn in their own
+  brand token, `comment.mark` in `themes/s7video-*.json` (`--comment-mark`, S7V-123), today the
+  same orange as `--warning` in both themes. A token of its own means a theme that changes
+  "warning" does not recolour marks, and a saved picture does not depend on the theme that made
+  it. Orange alone is about 2:1 on white and less on yellow, so each mark is
   first stroked wider in 60% black (`MARK_EDGE_COLOUR`, `markEdgeWidth`), on screen and in the
   picture alike. Shapes are stored as shares of the frame; one SVG path per mark draws it on
   screen and into the picture (`apps/web/src/editor/commentMarks.ts`). Golden
@@ -211,6 +213,10 @@ Each version's placements are cached by its object id, which never changes: 100 
 Three video tools (S7V-085) call `apps/server/src/comments/AgentComments.ts` and nothing else:
 `video_comments` (list), `video_comment_picture` (one comment's picture) and
 `video_comment_resolve`. The first two read and work in plan mode; resolve refuses plan mode.
+With `open: true` (S7V-123) resolve instead leaves the comment `sent` with a `leftOpen` record:
+the assistant's one-line reason and the reply that gave it. It passes the same checks as a
+resolve. The comment still counts as waiting. A reopen, a resolve, a dismiss, or a send in a
+message other than the one it was last sent in removes the record.
 
 - **Only what the creator sent, and only in the calling chat.** A comment that was never sent in
   the chat whose assistant calls, or was dismissed, is not listed, shown or resolved, and the
@@ -224,8 +230,8 @@ Three video tools (S7V-085) call `apps/server/src/comments/AgentComments.ts` and
   Resolving a comment the store still lists as `open` first marks it sent in that message. The
   chat's messages are read only when some comment is not already marked for it, or was reopened.
 - **A comment sent in two chats is both chats'.** That needs no second mark: `markSent` only
-  marks an `open` comment, so the mark names one chat and the other chat is found through its own
-  message. In the app this happens when a comment waits in chat A's queue while chat B sends it.
+  marks an `open` comment (or a `sent` one left open, sent again), so the mark names one chat and
+  the other chat is found through its own message. In the app this happens when a comment waits in chat A's queue while chat B sends it.
 - **"The provider took the message"** means its run is past `queued` and `starting` and has a
   start time. A run that ended `failed`, `cancelled` or `rolled_back` counts only with an
   assistant message or a provider turn of its own: a start the provider refused is written
@@ -292,6 +298,8 @@ tools and the one sentence in the video edit line, and the creator's own words d
 ## States
 
 `open` → `sent` (`markSent`, server-side only, when a turn starts) → `resolved`, or `dismissed`.
+A `sent` comment may carry `leftOpen` (above); the file's version stays 1, as the key is
+optional and an older app drops it when it reads the file.
 Only an open comment's note and drawing can change. The assistant can resolve only a comment the
 creator sent (above). Reopening makes it `open` again. It is not tagged again by itself: the creator uses Add to chat, and it goes out when that message is sent.
 
