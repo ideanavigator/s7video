@@ -236,8 +236,11 @@ Three video tools (S7V-085) call `apps/server/src/comments/AgentComments.ts` and
   message queued before the reopen is marked when its turn starts, after it, but it carried the
   comment as it was (S7V-120). So the assistant cannot tick off again what the creator just
   reopened, and a reopened comment the creator changed, then resolved by hand or left waiting
-  while that older message went, is not listed with its new note or shown with its new picture.
-  The Comments tab still shows that comment as sent.
+  while that older queued message started, is not listed with its new note or shown with its new
+  picture. The Comments tab still shows that comment as sent. One exception remains: Steer on
+  that queued message rewrites it under the same id with the time of the Steer
+  (`appendSteeringMessage`), so the message counts as newer than the reopen and the new note is
+  listed. Both gaps wait on the message's queue time reaching the comment code.
 - **A resolution names the reply, not a version.** It stores `{threadId, runId}`. "Fixed in vN" is
   looked up on every read (`CommentView.fixedInVersion`): the newest version that reply made. The
   edit's newest version would be wrong when the reply changed nothing, when the creator edited
