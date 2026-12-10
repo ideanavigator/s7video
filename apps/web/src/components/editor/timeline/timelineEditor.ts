@@ -87,6 +87,8 @@ export interface TimelineEditor {
   readonly onKeyDown: (event: KeyboardEvent) => boolean;
   readonly split: () => void;
   readonly deleteSelection: (ripple: boolean) => void;
+  /** Lets go of the chosen clips, as Escape does. */
+  readonly clearSelection: () => void;
   readonly undo: () => void;
   readonly redo: () => void;
   readonly destroy: () => void;
@@ -573,6 +575,7 @@ export function createTimelineEditor(host: TimelineEditorHost): TimelineEditor {
     },
     split,
     deleteSelection,
+    clearSelection: () => setSelection(EMPTY),
     undo: () => void step("undo"),
     redo: () => void step("redo"),
     destroy: () => {

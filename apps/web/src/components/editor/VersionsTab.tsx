@@ -14,7 +14,7 @@ import {
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { HistoryIcon } from "lucide-react";
-import { useId, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type FocusEvent, type ReactNode } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import {
@@ -41,6 +41,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "..
 import { Input } from "../ui/input";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 const authorWords = { assistant: "Assistant", you: "You", outside: "Outside the app" } as const;
 const spokenAuthor = {
@@ -74,6 +75,17 @@ function VersionRow(props: VersionsListProps & { readonly version: EditVersion }
   const previewing = props.previewing === version.n;
   const when = whenOf(version);
   const summary = version.changes.join("; ");
+  // The whole summary shows only when its line is cut: on hover, or while focus is in the row.
+  const summaryElement = useRef<HTMLDivElement | null>(null);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const summaryCut = () => {
+    const element = summaryElement.current;
+    return element !== null && element.scrollWidth > element.clientWidth;
+  };
+  const onRowBlur = (event: FocusEvent<HTMLDivElement>) => {
+    const next = event.relatedTarget;
+    if (!(next instanceof Node) || !event.currentTarget.contains(next)) setSummaryOpen(false);
+  };
   return (
     <div
       role="listitem"
@@ -90,6 +102,8 @@ function VersionRow(props: VersionsListProps & { readonly version: EditVersion }
       data-current={version.current}
       data-version={version.n}
       className="flex flex-col gap-1 rounded-md px-2 py-1.5 hover:bg-accent data-[current=true]:bg-muted/40"
+      onFocus={(event) => setSummaryOpen(event.target.matches(":focus-visible") && summaryCut())}
+      onBlur={onRowBlur}
     >
       <div className="flex min-w-0 items-center gap-1.5 text-sm">
         <span className="shrink-0 font-medium tabular-nums">v{version.n}</span>
@@ -110,12 +124,28 @@ function VersionRow(props: VersionsListProps & { readonly version: EditVersion }
           {authorWords[version.author]} · {when}
         </span>
       </div>
-      {/* Actions share the summary's line, so the tab shows four versions at 1440x900 (S7V-076). */}
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <div className="line-clamp-2 min-w-0 flex-1 basis-48 text-xs text-muted-foreground">
-          {summary}
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-1">
+      {/*
+        Actions share the summary's one line, so every row fits the tab room's whole 62 px rows
+        (S7V-076, S7V-122); a long summary is cut, and shows whole on hover or keyboard focus.
+      */}
+      <div className="flex items-center gap-2">
+        <Tooltip open={summaryOpen} onOpenChange={(open) => setSummaryOpen(open && summaryCut())}>
+          <TooltipTrigger
+            render={
+              <div
+                ref={summaryElement}
+                className="min-w-0 flex-1 truncate text-xs text-muted-foreground"
+                data-testid="version-summary"
+              >
+                {summary}
+              </div>
+            }
+          />
+          <TooltipPopup side="top" className="max-w-80">
+            {summary}
+          </TooltipPopup>
+        </Tooltip>
+        <div className="flex shrink-0 items-center gap-1">
           {!version.current && (
             <Button
               size="xs"

@@ -243,6 +243,8 @@ const assetsScroller = () =>
   )!;
 
 const PROXY_READY = { proxy: { status: "ready" } } as const;
+/** The chevron's choice (S7V-122): the timeline's tracks over more rows of a list. */
+const SHOW_TRACKS_KEY = "editor-timeline-tracks:v1";
 
 const exportJob = (overrides: Partial<EngineJob> = {}): EngineJob => ({
   id: EngineJobId.make("job-1"),
@@ -278,13 +280,18 @@ describe("EditorPanel", () => {
     await expect.element(button).toBeDisabled();
     await expect.element(button).toHaveAccessibleDescription(BROWSER_ADD_MEDIA_HINT);
     expect(screen.getByText("Drop a clip here", { exact: false }).query()).toBeNull();
-    // The player and the Media tab each say it once.
+    // The player and the Media tab each say it once; Media's "Add media" is in the tab bar
+    // (S7V-122), off, with the hint as its description.
     await screen.getByRole("tab", { name: "Media" }).click();
     const assets = page.elementLocator(document.getElementById("editor-tabpanel-media")!);
     expect(assets.getByText(BROWSER_ADD_MEDIA_HINT).elements()).toHaveLength(1);
+    const tabBar = screen.getByTestId("editor-tab-bar");
     await expect
-      .element(assets.getByRole("button", { name: "Add media" }))
+      .element(tabBar.getByRole("button", { name: "Add media" }))
       .toHaveAccessibleDescription(BROWSER_ADD_MEDIA_HINT);
+    await expect
+      .element(tabBar.getByRole("button", { name: "Add media" }))
+      .toHaveAttribute("aria-disabled", "true");
     expect(document.querySelector("video")).toBeNull();
   });
 
@@ -1836,6 +1843,15 @@ describe("EditorPanel", () => {
       const inside = (inner: DOMRect, outer: DOMRect) =>
         inner.top >= outer.top - 0.5 && inner.bottom <= outer.bottom + 0.5;
       const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+      /**
+       * The viewer chose the timeline's tracks with the chevron (S7V-122). The S7V-101 cases below
+       * pin the column with the tracks shown; six versions would otherwise fold the timeline,
+       * which the S7V-122 cases cover.
+       */
+      const withTracks = () => {
+        localStorage.setItem(SHOW_TRACKS_KEY, "true");
+        return { [Symbol.dispose]: () => localStorage.removeItem(SHOW_TRACKS_KEY) };
+      };
       const withCanvas = (canvas: { width: number; height: number }) => {
         const ready = state.edit as Extract<ProjectEditState, { _tag: "ready" }>;
         state.edit = {
@@ -1857,6 +1873,7 @@ describe("EditorPanel", () => {
         "gives the player its share at %ix%i with a %s canvas",
         async (w, h, _, canvas) => {
           await page.viewport(w, h);
+          using _tracks = withTracks();
           setState([asset("clip-0")], true);
           withCanvas(canvas);
           state.versions = versions;
@@ -1911,6 +1928,7 @@ describe("EditorPanel", () => {
         "fits whole notices and keeps the column inside at %ix%i, %s, %s",
         async (w, h, which, shape) => {
           await page.viewport(w, h);
+          using _tracks = withTracks();
           setState([asset("clip-0")], true);
           withCanvas(
             shape === "9:16" ? { width: 1080, height: 1920 } : { width: 1920, height: 1080 },
@@ -2071,8 +2089,12 @@ describe("EditorPanel", () => {
             }
             const hint = document.querySelector("[data-testid=editor-tabs-hint]");
             if (hint !== null) {
-              expect(hint.textContent).toBe(
-                "Close a notice above or make the window taller to see Versions.",
+              // With the arrow beside the tabs (S7V-122), the hint points at it instead.
+              const arrow = screen.getByRole("button", { name: "Show more rows" }).query();
+              expect(hint.textContent).toMatch(
+                arrow === null
+                  ? /^Close a notice above or make the window taller to see Versions\.$/u
+                  : /^Click the arrow( beside the tabs)? \(Show more rows\) to see Versions\.$/u,
               );
               expect(hint.scrollHeight).toBeLessThanOrEqual(hint.clientHeight + 1);
               expect(whole(hint)).toBe(true);
@@ -2087,6 +2109,83 @@ describe("EditorPanel", () => {
           }
         },
       );
+
+      // S7V-122: a folded timeline leaves the notices' rules alone. Six versions fold the
+      // timeline; the same notices wait behind the cue as with the tracks shown, and opening
+      // them still shows whole notices above the player's share.
+      it("keeps the notices' rules while a list folds the timeline", async () => {
+        await page.viewport(1440, 900);
+        setState([asset("clip-0")], true);
+        withCanvas({ width: 1080, height: 1920 });
+        const ready = state.edit as Extract<ProjectEditState, { _tag: "ready" }>;
+        state.edit = {
+          _tag: "ready",
+          snapshot: { ...ready.snapshot, cleanup: { versions: 64, bytes: 260_000_000 } },
+        };
+        state.versions = versions;
+        state.speech = {
+          profiles: {
+            default: { sizeBytes: 3_744_329_895, downloadedBytes: 0, ready: false },
+            light: { sizeBytes: 2_287_244_626, downloadedBytes: 0, ready: false },
+          },
+          recommended: "default",
+          consent: "unasked",
+          loadedProfile: null,
+        } as TranscribeModelsStatus;
+        const exportKey = latestExportStorageKey({
+          environmentId: EnvironmentId.make("env-1"),
+          projectId,
+        });
+        localStorage.setItem(
+          exportKey,
+          JSON.stringify({
+            path: "exports/reel.mp4",
+            durationFrames: 3660,
+            fps: FPS,
+            width: 1080,
+            height: 1920,
+          }),
+        );
+        /** Which notices show, which wait (inert), and what the cue says. */
+        const notices = () =>
+          JSON.stringify({
+            up: [...document.querySelectorAll<HTMLElement>("[data-notice]")].map((notice) =>
+              notice.offsetHeight > 0 ? notice.inert : null,
+            ),
+            cue:
+              document.querySelector("[data-testid=editor-notices-cue] button")?.textContent ??
+              null,
+          });
+        try {
+          let withTracksNotices: string;
+          {
+            using _tracks = withTracks();
+            await using screen = await layout();
+            await expect.element(screen.getByText(SPEECH_MODEL_PROMPT)).toBeInTheDocument();
+            await expect.element(screen.getByTestId("export-result")).toBeVisible();
+            withTracksNotices = notices();
+            expect(withTracksNotices).toContain("Show 2 more notices");
+          }
+          await using screen = await layout();
+          await expect.element(screen.getByText(SPEECH_MODEL_PROMPT)).toBeInTheDocument();
+          await expect.poll(() => box("[data-testid=editor-timeline]").height).toBe(56);
+          await expect.poll(notices).toBe(withTracksNotices);
+          await screen.getByRole("button", { name: /^Show \d more notices?$/u }).click();
+          await expect
+            .element(screen.getByRole("button", { name: /^Show fewer notices/u }))
+            .toBeVisible();
+          const editor = box("[data-testid=editor-panel]");
+          const picture = (
+            screen.container.querySelector("[data-canvas]") as HTMLElement
+          ).getBoundingClientRect();
+          expect(picture.height).toBeGreaterThanOrEqual(PLAYER_SHARE * editor.height - 0.5);
+          expect(box("[data-testid=editor-timeline]").bottom).toBeLessThanOrEqual(editor.bottom);
+        } finally {
+          state.versions = { _tag: "loading" };
+          state.speech = null;
+          localStorage.removeItem(exportKey);
+        }
+      });
 
       // S7V-101: opened is tied to the notices it opened; one arriving later doesn't open at once.
       it("closes the notices when their set changes, and the same set coming back stays closed", async () => {

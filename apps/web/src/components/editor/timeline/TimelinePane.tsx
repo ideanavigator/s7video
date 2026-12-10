@@ -57,7 +57,8 @@ const MIN_ABOVE_PX = 240;
 export const TIMELINE_SHORTEST_PX = TOOLBAR_PX + TIMELINE_RULER_HEIGHT_PX + BORDER_PX;
 const KEY_STEP_PX = 16;
 
-function storedHeight(): number {
+/** The height the viewer gave the timeline, from local storage. */
+export function storedTimelineHeight(): number {
   try {
     return getLocalStorageItem(HEIGHT_STORAGE_KEY, Schema.Finite) ?? DEFAULT_TIMELINE_HEIGHT_PX;
   } catch {
@@ -80,6 +81,10 @@ const maxHeightIn = (panelHeight: number, minAbove: number): number =>
 const clampHeight = (height: number, maxHeight: number): number =>
   Math.round(Math.min(maxHeight, Math.max(MIN_TIMELINE_HEIGHT_PX, height)));
 
+/** How tall the timeline's tracks show in a panel that keeps `minAbovePx` above them. */
+export const timelineTracksPx = (height: number, panelHeight: number, minAbovePx: number) =>
+  clampHeight(height, maxHeightIn(panelHeight, minAbovePx));
+
 export function TimelinePane(props: {
   readonly projectKey: string;
   readonly document: EditDocument | null;
@@ -95,8 +100,17 @@ export function TimelinePane(props: {
   readonly pins?: TimelineComments | undefined;
   /** A comment is being written (S7V-083): the timeline shows, and waits. */
   readonly frozen?: boolean | undefined;
+  /**
+   * A list in the tabs wants the room (S7V-122): only the toolbar and ruler show, and the
+   * divider waits. The stored height is kept for when the tracks come back.
+   */
+  readonly folded?: boolean | undefined;
+  /** Folded beside a picture that can't use the room, the timeline keeps this much of it. */
+  readonly foldedHeightPx?: number | undefined;
+  /** The viewer dragged the divider or used its arrow keys. */
+  readonly onHeightChange?: ((height: number) => void) | undefined;
 }) {
-  const [height, setHeight] = useState(storedHeight);
+  const [height, setHeight] = useState(storedTimelineHeight);
   const [drag, setDrag] = useState<{
     readonly startY: number;
     readonly startHeight: number;
@@ -114,10 +128,13 @@ export function TimelinePane(props: {
       ? Number.POSITIVE_INFINITY
       : maxHeightIn(panelHeight, props.minAbovePx ?? MIN_ABOVE_PX);
   const shown = clampHeight(height, maxHeight);
+  const folded = props.folded === true;
+  const foldedPx = props.foldedHeightPx ?? TIMELINE_SHORTEST_PX;
 
   const resize = (next: number) => {
     const clamped = clampHeight(next, maxHeight);
     setHeight(clamped);
+    props.onHeightChange?.(clamped);
     return clamped;
   };
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
@@ -150,9 +167,10 @@ export function TimelinePane(props: {
         aria-valuenow={shown}
         aria-valuemin={Math.min(MIN_TIMELINE_HEIGHT_PX, shown)}
         tabIndex={0}
-        inert={props.frozen}
+        inert={props.frozen === true || folded}
         data-dragging={drag !== null}
-        className="group relative -my-1 h-2 shrink-0 cursor-row-resize touch-none outline-none select-none"
+        data-folded={folded}
+        className="group relative -my-1 h-2 shrink-0 cursor-row-resize touch-none outline-none select-none data-[folded=true]:invisible"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerEnd}
@@ -171,7 +189,8 @@ export function TimelinePane(props: {
         inert={props.frozen}
         className="min-h-0 shrink-0 overflow-hidden rounded-md border data-[frozen=true]:opacity-60"
         data-frozen={props.frozen === true}
-        style={{ height: shown }}
+        data-folded={folded}
+        style={{ height: folded ? foldedPx : shown }}
       >
         {props.document === null ? (
           <TimelineSkeleton />
@@ -188,6 +207,7 @@ export function TimelinePane(props: {
             mediaById={props.mediaById}
             editing={props.editing}
             pins={props.pins}
+            foldedPx={folded ? foldedPx : undefined}
           />
         )}
       </section>

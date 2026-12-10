@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MIT
 /**
  * The Editor panel's Media tab (S7V-025; "Assets" until S7V-076): the project's clips and sounds with length, size and
- * thumbnail, import by drop or "Add media", and the missing/relink and preparing-preview states.
- * S7V-029 mounts it in the Editor panel; nothing here knows about the panel.
+ * thumbnail, import by drop, and the missing/relink and preparing-preview states. S7V-029 mounts it
+ * in the Editor panel; nothing here knows about the panel. "Add media" is the panel's, in its tab
+ * bar (S7V-122), so the list has the tab's whole room.
  */
 import { LegendList } from "@legendapp/list/react";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
@@ -14,8 +15,8 @@ import type {
   MediaLibrarySnapshot,
   ScopedProjectRef,
 } from "@t3tools/contracts";
-import { AudioLinesIcon, FilmIcon, PlusIcon, TriangleAlertIcon } from "lucide-react";
-import { useId, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { AudioLinesIcon, FilmIcon, TriangleAlertIcon } from "lucide-react";
+import { useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 
 import { useAssetUrlState } from "../../assets/assetUrls";
 import { requestConfirmDialog } from "../../confirmDialog";
@@ -39,7 +40,6 @@ export interface AssetsListProps {
   readonly renderThumbnail: (item: MediaAsset) => ReactNode;
   /** False in a browser without the desktop app: files can then be neither picked nor dropped. */
   readonly canAddFiles: boolean;
-  readonly onAddMedia: () => void;
   readonly onDropFiles: (files: ReadonlyArray<File>) => void;
   readonly onOpen: (item: MediaAsset) => void;
   readonly onRelink: (item: MediaAsset) => void;
@@ -155,7 +155,6 @@ function ImportingRow({ entry }: { readonly entry: MediaImporting }) {
 
 export function AssetsList(props: AssetsListProps) {
   const [dragging, setDragging] = useState(false);
-  const hintId = useId();
   const acceptsDrop = (event: DragEvent<HTMLDivElement>) =>
     props.canAddFiles && event.dataTransfer.types.includes("Files");
   const onDragOver = (event: DragEvent<HTMLDivElement>) => {
@@ -203,8 +202,7 @@ export function AssetsList(props: AssetsListProps) {
               <FilmIcon />
             </EmptyMedia>
             <EmptyTitle>No clips yet</EmptyTitle>
-            {/* In the browser this text is the hint Add media points at; the header line hides. */}
-            <EmptyDescription id={props.canAddFiles ? undefined : hintId}>
+            <EmptyDescription>
               {props.canAddFiles
                 ? "Drop clips here or Add media. Nothing is uploaded."
                 : BROWSER_ADD_MEDIA_HINT}
@@ -240,31 +238,14 @@ export function AssetsList(props: AssetsListProps) {
   })();
 
   return (
+    // No vertical padding: each 60 px row fills one of the tab room's 62 px rows (S7V-122).
     <div
-      className="flex h-full min-h-0 flex-col gap-2 p-2 data-[dragging=true]:bg-accent/50"
+      className="flex h-full min-h-0 flex-col gap-0.5 px-2 data-[dragging=true]:bg-accent/50"
       data-dragging={dragging}
       onDragOver={onDragOver}
       onDragLeave={() => setDragging(false)}
       onDrop={onDrop}
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-sm font-medium">Media</span>
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={!props.canAddFiles}
-          aria-describedby={props.canAddFiles ? undefined : hintId}
-          onClick={props.onAddMedia}
-        >
-          <PlusIcon aria-hidden />
-          Add media
-        </Button>
-      </div>
-      {props.canAddFiles || isEmpty ? null : (
-        <p id={hintId} className="text-xs text-muted-foreground">
-          {BROWSER_ADD_MEDIA_HINT}
-        </p>
-      )}
       {body}
     </div>
   );
@@ -425,7 +406,6 @@ export function AssetsTab(props: {
         state={state}
         canAddFiles={window.desktopBridge !== undefined}
         renderThumbnail={(item) => <AssetThumbnail projectRef={props.projectRef} item={item} />}
-        onAddMedia={() => void actions.addMedia()}
         onDropFiles={actions.addFiles}
         onOpen={(item) => props.onOpenMedia?.(item.id)}
         onRelink={(item) => void actions.relinkItem(item)}

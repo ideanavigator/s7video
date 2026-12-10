@@ -163,6 +163,9 @@ from; the per-ticket entries and how this file is compiled are in
   cold cache, browser tests use their own Playwright folder (`pnpm test:browsers:install`), a fresh
   dev home starts on Replay (dev), and `docs/internals/providers.md` says how to run Codex in a dev
   home. (S7V-125)
+- The Media tab lists your clips, with "Add media" as a plus button beside the tabs. Comments,
+  Versions and Media show several rows at once: the timeline folds to its ruler while one of them
+  is open, and an arrow beside the tabs brings the tracks back. (S7V-122)
 
 ### Removed
 
