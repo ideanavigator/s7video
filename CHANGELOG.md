@@ -172,6 +172,8 @@ from; the per-ticket entries and how this file is compiled are in
   waiting ("Comments · 2 waiting", or "Comments · 2" in a narrow Editor). After a click on the bar
   above the Editor, on the Editor's own tab or on the player's position slider, your keys still
   work in the Editor. (S7V-123)
+- A comment tag added to the chat box goes in the order of your video, wherever you add it from.
+  Tags stay lined up after you delete one, and with any prompt font, monospace too. (S7V-124)
 
 ### Removed
 

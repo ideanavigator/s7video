@@ -785,6 +785,26 @@ colour are s7video code. Upstream files changed, each with a small, additive edi
 - `apps/server/src/provider/agentContextBudget.json`: the measured sizes (+74 bytes each for the
   full and video tool lists).
 
+### Comment tags in order and lined up (S7V-124)
+
+A tag added to the chat box goes in the order of the video, and a deleted tag takes one of its
+spaces with it ([how](internals/comments.md#in-the-chat)). The placement is in
+`apps/web/src/editor/commentChips.ts` and `apps/web/src/lib/extraContexts.ts`, the spacing in
+`apps/web/src/editor/commentTagSpacing.ts`. Upstream files changed, each with a small, additive
+edit:
+
+- `apps/web/src/composerDraftStore.ts`: `placeReference` in `ComposerContextAddOptions`, passed
+  on to `addExtraContexts`.
+- `apps/web/src/components/ComposerPromptEditorTiptap.tsx`: `CommentTagSpacingExtension` in the
+  editor's extensions.
+- `apps/web/src/index.css`: a tag's line keeps `1ch` for the space after it, so it holds in any
+  prompt font.
+- `packages/shared/src/composerContextReferences.ts`: `composerContextReferencesAsWords`, which
+  also turns a broken or nested context link into its words. `composerContextReferences.test.ts`:
+  its tests.
+- `apps/web/src/components/chat/timelineMinimapItems.ts`: the minimap uses it.
+  `timelineMinimapItems.test.ts`: one test.
+
 ## Media data assets (S7V-035)
 
 The timeline's waveform peaks and filmstrip tiles are files the media service writes per clip. They
