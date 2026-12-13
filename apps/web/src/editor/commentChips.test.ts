@@ -125,7 +125,7 @@ describe("a comment as a record", () => {
 });
 
 describe("comment tags in the chat box", () => {
-  it("adds a tag for a new comment after what is typed, once", () => {
+  it("adds a tag for a new comment after what is typed, once, in the order of the video", () => {
     useComposerDraftStore.getState().setPrompt(threadRef, "fix these");
     expect(addCommentToChat(threadRef, projectId, view("c1", 372, { note: "cut this" }))).toBe(
       true,
@@ -135,7 +135,7 @@ describe("comment tags in the chat box", () => {
     );
     expect(addCommentToChat(threadRef, projectId, view("c2", 30, { note: "too loud" }))).toBe(true);
     expect(draft()?.prompt).toBe(
-      `fix these ${tagOf("c1", "0:12 cut this")} ${tagOf("c2", "0:01 too loud")} `,
+      `fix these ${tagOf("c2", "0:01 too loud")} ${tagOf("c1", "0:12 cut this")} `,
     );
     expect([...commentIdsInChat(draft()?.extraContexts)]).toEqual(["c1", "c2"]);
     expect(composerDraftHasUserContent(draft())).toBe(true);
@@ -155,7 +155,7 @@ describe("comment tags in the chat box", () => {
         (record) => !isVideoCommentRecord(record) || record.commentId !== "c1",
       ),
     );
-    expect(draft()?.prompt).toBe(`${tagOf("c2", "0:01 too loud")} `);
+    expect(draft()?.prompt).toBe(tagOf("c2", "0:01 too loud"));
     expect([...commentIdsInChat(draft()?.extraContexts)]).toEqual(["c2"]);
     addCommentToChat(threadRef, projectId, first);
     expect([...commentIdsInChat(draft()?.extraContexts)]).toEqual(["c2", "c1"]);
@@ -165,6 +165,66 @@ describe("comment tags in the chat box", () => {
     // Removing the last tag of an otherwise empty box leaves no draft behind.
     store.setExtraContexts(threadRef, []);
     expect(draft()).toBeNull();
+  });
+
+  // S7V-124 (A17)
+  it("should place a comment tag in timeline order among the others", () => {
+    const at = (id: string, frame: number) => view(id, frame, { note: `at ${id}` });
+    const labels: Record<string, string> = {};
+    const tag = (id: string) => tagOf(id, labels[id]!);
+    for (const [id, frame] of [
+      ["c02", 60],
+      ["c10", 300],
+    ] as const) {
+      addCommentToChat(threadRef, projectId, at(id, frame));
+      labels[id] = videoCommentRecord(projectId, at(id, frame))!.label;
+    }
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(threadRef, `${draft()!.prompt}fix`);
+    // Between two tags, before the first that plays later; the typed word stays last.
+    addCommentToChat(threadRef, projectId, at("c05", 150));
+    labels.c05 = videoCommentRecord(projectId, at("c05", 150))!.label;
+    expect(draft()?.prompt).toBe(`${tag("c02")} ${tag("c05")} ${tag("c10")} fix`);
+    // First, when it plays before them all.
+    addCommentToChat(threadRef, projectId, at("c01", 30));
+    labels.c01 = videoCommentRecord(projectId, at("c01", 30))!.label;
+    expect(draft()?.prompt).toBe(`${tag("c01")} ${tag("c02")} ${tag("c05")} ${tag("c10")} fix`);
+    // Last of the tags, still before the words, when it plays after them all.
+    addCommentToChat(threadRef, projectId, at("c20", 600));
+    labels.c20 = videoCommentRecord(projectId, at("c20", 600))!.label;
+    expect(draft()?.prompt).toBe(
+      `${tag("c01")} ${tag("c02")} ${tag("c05")} ${tag("c10")} ${tag("c20")} fix`,
+    );
+    // Words typed between tags stay where they are; a comment at the same moment goes after.
+    store.setPrompt(
+      threadRef,
+      `${tag("c01")} cut here ${tag("c02")} ${tag("c05")} ${tag("c10")} ${tag("c20")} fix`,
+    );
+    addCommentToChat(threadRef, projectId, at("c02b", 60));
+    labels.c02b = videoCommentRecord(projectId, at("c02b", 60))!.label;
+    expect(draft()?.prompt).toBe(
+      `${tag("c01")} cut here ${tag("c02")} ${tag("c02b")} ${tag("c05")} ${tag("c10")} ${tag("c20")} fix`,
+    );
+    // Added back after it was taken out: back in its place.
+    removeCommentFromChat(threadRef, "c05");
+    addCommentToChat(threadRef, projectId, at("c05", 150));
+    expect(draft()?.prompt).toBe(
+      `${tag("c01")} cut here ${tag("c02")} ${tag("c02b")} ${tag("c05")} ${tag("c10")} ${tag("c20")} fix`,
+    );
+  });
+
+  it("puts the first tag after the words, and ignores another project's tags for the order", () => {
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(threadRef, "look at");
+    const other = {
+      ...videoCommentRecord(projectId, view("x1", 900))!,
+      projectId: ProjectId.make("p2"),
+    };
+    store.addExtraContexts(threadRef, [other]);
+    addCommentToChat(threadRef, projectId, view("c1", 30, { note: "early" }));
+    expect(draft()?.prompt).toBe(
+      `look at ${tagOf("x1", other.label)} ${tagOf("c1", "0:01 early")} `,
+    );
   });
 
   it("survives a reload: the tags and their text come back as they were", () => {
@@ -360,6 +420,32 @@ describe("sending comments", () => {
     expect(providerText.match(/picture: not attached/g)).toHaveLength(2);
     expect(providerText).toContain('note: "note 7"');
     expect(providerText).toContain("time: 0:07.0 (frame 210 at 30 fps)");
+  });
+
+  // S7V-124 (AC-2)
+  it("should give pictures to the first ten tags in timeline order", async () => {
+    const views = Array.from({ length: 12 }, (_unused, index) =>
+      view(`c${index + 1}`, 30 * (index + 1), { note: `note ${index + 1}` }),
+    );
+    // Added out of order, as a creator reviewing back and forth would.
+    for (const index of [6, 11, 0, 9, 3, 7, 1, 10, 5, 2, 8, 4]) {
+      addCommentToChat(threadRef, projectId, views[index]!);
+    }
+    const held = draft()!;
+    const prepared = await checkedSend({
+      prompt: held.prompt,
+      records: held.extraContexts ?? [],
+      comments: views,
+      attachmentCount: 0,
+      pictures: true,
+      loadPicture: picture,
+    });
+    const sent = prepared.records.filter(isVideoCommentRecord);
+    expect(sent.map((record) => record.commentId)).toEqual(views.map((entry) => entry.comment.id));
+    expect(prepared.images.map((image) => image.name)).toEqual(
+      Array.from({ length: 10 }, (_unused, index) => `comment-c${index + 1}.jpg`),
+    );
+    expect(sent.slice(10).map((record) => record.stillLeftOut)).toEqual([true, true]);
   });
 
   it("drops a comment cut before the send and says so; a moved one goes with both times", async () => {

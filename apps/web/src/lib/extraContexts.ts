@@ -13,8 +13,11 @@ import {
 import * as Schema from "effect/Schema";
 
 import {
+  appendInlineContextReference,
+  collectInlineContextIds,
   type ComposerContextReference,
   ensureInlineContextReferences,
+  insertInlineContextReference,
   removeInlineContextReference,
 } from "./composerContextReferences";
 
@@ -54,26 +57,63 @@ function withCurrentLabels(prompt: string, records: ReadonlyArray<ComposerContex
 }
 
 /**
+ * Where a new record's reference goes in the prompt, as an index, given the records the draft
+ * holds; null puts it at the end (S7V-124).
+ */
+export type ExtraContextPlacement = (
+  prompt: string,
+  record: ComposerContextRecord,
+  held: ReadonlyArray<ComposerContextRecord>,
+) => number | null;
+
+function placeReferences(
+  prompt: string,
+  records: ReadonlyArray<ComposerContextRecord>,
+  held: ReadonlyArray<ComposerContextRecord>,
+  place: ExtraContextPlacement,
+): string {
+  const referenced = new Set(collectInlineContextIds(prompt));
+  let result = prompt;
+  for (const record of records) {
+    if (referenced.has(record.contextId)) continue;
+    referenced.add(record.contextId);
+    const at = place(result, record, held);
+    const reference = extraContextReference(record);
+    result =
+      at === null
+        ? appendInlineContextReference(result, reference)
+        : insertInlineContextReference(result, at, reference).prompt;
+  }
+  return result;
+}
+
+/**
  * Adds records the draft does not hold yet and replaces the ones it does, each with its
- * reference in the prompt. `appendReference: false` is for an editor that placed the references
- * itself.
+ * reference in the prompt: at the end, or where `placeReference` says. `appendReference: false`
+ * is for an editor that placed the references itself.
  */
 export function addExtraContexts<Draft extends DraftWithExtras>(
   draft: Draft,
   records: ReadonlyArray<ComposerContextRecord>,
-  options?: { readonly appendReference?: boolean | undefined },
+  options?: {
+    readonly appendReference?: boolean | undefined;
+    readonly placeReference?: ExtraContextPlacement | undefined;
+  },
 ): Draft {
   if (records.length === 0) return draft;
   const incoming = new Map(records.map((record) => [record.contextId, record]));
   const kept = (draft.extraContexts ?? []).filter((record) => !incoming.has(record.contextId));
   const extraContexts = [...kept, ...incoming.values()];
   const prompt = withCurrentLabels(draft.prompt, extraContexts);
+  const place = options?.placeReference;
   return {
     ...draft,
     prompt:
       options?.appendReference === false
         ? prompt
-        : ensureInlineContextReferences(prompt, [...incoming.values()].map(extraContextReference)),
+        : place === undefined
+          ? ensureInlineContextReferences(prompt, [...incoming.values()].map(extraContextReference))
+          : placeReferences(prompt, [...incoming.values()], extraContexts, place),
     extraContexts,
   };
 }
