@@ -116,6 +116,51 @@ const NOT_STARTED: ReadonlySet<string> = new Set(["preparing", "queued", "starti
  * asked, so `startedAt` alone does not show the provider took the message.
  */
 const MAYBE_REFUSED: ReadonlySet<string> = new Set(["failed", "cancelled", "rolled_back"]);
+/**
+ * A provider turn its run's end never settled. Claude announces the turn just before it queues
+ * the message, so a start that fails between the two leaves the turn `running` (S7V-124).
+ */
+const UNSETTLED_TURN: ReadonlySet<string> = new Set(["pending", "running"]);
+
+/**
+ * The runs of a chat whose message reached its provider. A run that ended failed, cancelled or
+ * rolled back counts only with an assistant message, or with a provider turn that settled.
+ */
+export function runsTheProviderTook(records: {
+  readonly messages: ReadonlyArray<{ readonly role: string; readonly runId: string | null }>;
+  readonly runs: ReadonlyArray<{
+    readonly id: string;
+    readonly status: string;
+    readonly startedAt: unknown;
+  }>;
+  readonly attempts: ReadonlyArray<{ readonly id: string; readonly runId: string }>;
+  readonly providerTurns: ReadonlyArray<{
+    readonly runAttemptId: string | null;
+    readonly status: string;
+  }>;
+}): ReadonlySet<string> {
+  const answered = new Set(
+    records.messages.flatMap((message) =>
+      message.role === "assistant" && message.runId !== null ? [message.runId] : [],
+    ),
+  );
+  const turned = new Set(
+    records.providerTurns.flatMap((turn) =>
+      turn.runAttemptId === null || UNSETTLED_TURN.has(turn.status) ? [] : [turn.runAttemptId],
+    ),
+  );
+  for (const attempt of records.attempts) if (turned.has(attempt.id)) answered.add(attempt.runId);
+  return new Set(
+    records.runs
+      .filter(
+        (run) =>
+          !NOT_STARTED.has(run.status) &&
+          run.startedAt !== null &&
+          (!MAYBE_REFUSED.has(run.status) || answered.has(run.id)),
+      )
+      .map((run) => run.id),
+  );
+}
 
 type Delivery = {
   readonly threadId: ThreadId;
@@ -186,24 +231,8 @@ const make = Effect.gen(function* () {
       ])
       .pipe(Effect.option);
     if (Option.isNone(records)) return Option.none();
-    const { messages, runs, attempts, providerTurns } = records.value;
-    const answered = new Set(
-      messages.flatMap((message) =>
-        message.role === "assistant" && message.runId !== null ? [message.runId] : [],
-      ),
-    );
-    const turned = new Set(providerTurns.map((turn) => turn.runAttemptId));
-    for (const attempt of attempts) if (turned.has(attempt.id)) answered.add(attempt.runId);
-    const started = new Set(
-      runs
-        .filter(
-          (run) =>
-            !NOT_STARTED.has(run.status) &&
-            run.startedAt !== null &&
-            (!MAYBE_REFUSED.has(run.status) || answered.has(run.id)),
-        )
-        .map((run) => run.id),
-    );
+    const { messages } = records.value;
+    const started = runsTheProviderTook(records.value);
     for (const message of messages) {
       if (message.role !== "user") continue;
       const at = DateTime.toEpochMillis(message.createdAt);
