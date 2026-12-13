@@ -75,5 +75,8 @@
     "add": "#1a7f37",
     "remove": "#cf222e"
   },
+  "comment": {
+    "mark": "#fe9a00"
+  },
   "radius": 8
 }
