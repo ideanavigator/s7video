@@ -108,15 +108,17 @@ describe("the Comments tab's list", () => {
   });
 
   it("should label the tab with the waiting count", () => {
-    expect(commentsTabLabel(0)).toEqual({ text: "Comments", name: "Comments" });
+    expect(commentsTabLabel(0)).toEqual({ text: "Comments", waiting: "", name: "Comments" });
     expect(commentsTabLabel(1)).toEqual({
-      text: "Comments · 1 waiting",
+      text: "Comments · 1",
+      waiting: " waiting",
       name: "Comments, 1 waiting",
     });
-    expect(commentsTabLabel(2).text).toBe("Comments · 2 waiting");
-    expect(commentsTabLabel(99).text).toBe("Comments · 99 waiting");
+    expect(commentsTabLabel(2).text).toBe("Comments · 2");
+    expect(commentsTabLabel(99).name).toBe("Comments, 99 waiting");
     expect(commentsTabLabel(120)).toEqual({
-      text: "Comments · 99+ waiting",
+      text: "Comments · 99+",
+      waiting: " waiting",
       name: "Comments, 99+ waiting",
     });
   });
