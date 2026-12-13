@@ -30,11 +30,13 @@ import re
 import shutil
 import tempfile
 import threading
+import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
-from ..ffmpeg import run_tool, run_tool_output
+from ..ffmpeg import QUICK_TOOL_TIMEOUT, ToolTimedOut, run_tool, run_tool_output
 from ..jobs import JobContext
 from ..rpc import INVALID_PARAMS, MEDIA_ERROR, OUTPUT_ERROR, Method, RpcError
 from ..zoom import Zoom, scale_at
@@ -46,11 +48,19 @@ DEFAULT_MAX_SIDE = 960
 MAX_SIDE = 1920
 #: Seconds decoded before the frame, so ``fps`` has the frame before it whatever the source's rate.
 SEEK_LEAD_SECONDS = 1
-#: A step in a stream's timestamps the seek does not trust. The export lets FFmpeg mend jumps in
-#: MPEG-TS and MPEG-PS files (over 10 s forward, or 0.1 s back), which ``-copyts`` turns off.
+#: Steps in a stream's decode times the seek does not trust. The export lets FFmpeg mend jumps in
+#: MPEG-TS and MPEG-PS files (over 10 s forward, or over 0.1 s back), which ``-copyts`` turns off;
+#: a smaller step back is left alone by both.
 JUMP_SECONDS = 5
-#: How far past the frame the packet scan reads.
+STEP_BACK_SECONDS = Fraction(1, 10)
+#: How far past the frame a scan must reach, and how much further a new scan reads, so the next
+#: pictures in the clip reuse it.
 SCAN_PAST_SECONDS = 1
+SCAN_AHEAD_SECONDS = 120
+#: Files whose scans are kept, newest used last.
+SCAN_CACHE_FILES = 16
+#: The whole picture's time limit (probe, scan and renders), under the server's 30 s call limit.
+FRAME_SECONDS = QUICK_TOOL_TIMEOUT
 
 
 @dataclass(frozen=True)
@@ -59,6 +69,20 @@ class Packet:
     pts: Fraction | None
     dts: Fraction | None
     key: bool
+
+
+@dataclass(frozen=True)
+class Scan:
+    """What ``seek_plan`` needs from one packet scan of a file, on the file's clock."""
+
+    #: The scan read the packets before this time (or up to a jump forward, or the end).
+    until: Fraction
+    first_video: Packet | None
+    keyframes: tuple[Packet, ...]
+    last_video_pts: Fraction | None
+    #: The decode time before the first step the seek does not trust, per stream.
+    video_jump: Fraction | None
+    audio_jump: Fraction | None
 
 
 @dataclass(frozen=True)
@@ -124,45 +148,67 @@ def export_origin(clock: export.FileClock, heard: bool) -> Fraction:
     return clock.video_start
 
 
-def seek_plan(clock: export.FileClock, heard: bool, packets: list[Packet], want: Fraction) -> SeekPlan | None:
-    """Where to seek for a frame ``want`` seconds after the export's origin, or None to read from
-    the start: a timestamp jump in a stream the export reads, no keyframe early enough, or a
-    picture whose timestamps stop short of the frame before the file's end (FFprobe's scan stops
-    at a jump forward without listing it)."""
-    audio = clock.audio_stream if heard and clock.audio_start is not None else None
-    origin = export_origin(clock, heard)
-    if audio is not None and abs(origin - clock.video_start) > JUMP_SECONDS:
-        return None
+def summarize(clock: export.FileClock, packets: list[Packet], until: Fraction) -> Scan:
+    """The packets of a scan reduced to what ``seek_plan`` reads."""
     last: dict[int, Fraction] = {}
-    keyframe: Packet | None = None
-    reached = False
+    jumps: dict[int, Fraction] = {}
+    first: Packet | None = None
+    keyframes: list[Packet] = []
+    last_pts: Fraction | None = None
     for packet in packets:
-        if packet.stream not in (clock.video_stream, audio):
-            continue
         if packet.dts is not None:
             before = last.get(packet.stream)
-            if before is not None and not 0 <= packet.dts - before <= JUMP_SECONDS:
-                return None
+            if before is not None and packet.stream not in jumps:
+                step = packet.dts - before
+                if step > JUMP_SECONDS or step < -STEP_BACK_SECONDS:
+                    jumps[packet.stream] = before
             last[packet.stream] = packet.dts
-        if packet.stream == clock.video_stream and packet.pts is not None:
-            reached = reached or packet.pts - origin >= want or (clock.end is not None and packet.pts >= clock.end - SEEK_LEAD_SECONDS)
-        if (
-            packet.stream == clock.video_stream
-            and packet.key
-            and packet.pts is not None
-            and packet.pts - origin <= want - SEEK_LEAD_SECONDS
-        ):
-            keyframe = packet
-    if keyframe is None or not reached:
+        if packet.stream != clock.video_stream:
+            continue
+        first = first or packet
+        if packet.pts is not None:
+            last_pts = packet.pts if last_pts is None else max(last_pts, packet.pts)
+            if packet.key:
+                keyframes.append(packet)
+    audio_jump = jumps.get(clock.audio_stream) if clock.audio_stream is not None else None
+    return Scan(until, first, tuple(keyframes), last_pts, jumps.get(clock.video_stream), audio_jump)
+
+
+def seek_plan(clock: export.FileClock, heard: bool, scan: Scan, want: Fraction) -> SeekPlan | None:
+    """Where to seek for a frame ``want`` seconds after the export's origin, or None to read from
+    the start, when the seek could count from another frame than the export does:
+
+    - the file does not start on a keyframe at the picture's start: the export counts from the
+      first frame it decodes, which is then later than the first packet;
+    - a step in the decode times of a stream the export reads, before the frame;
+    - no keyframe a second or more before the frame;
+    - a picture whose timestamps stop short of the frame before the file's end (the scan stops at
+      a jump forward without listing it).
+    """
+    origin = export_origin(clock, heard)
+    audio = heard and clock.audio_start is not None
+    if audio and abs(origin - clock.video_start) > JUMP_SECONDS:
+        return None
+    first = scan.first_video
+    if first is None or not first.key or first.pts != clock.video_start:
+        return None
+    at = origin + want
+    if any(jump is not None and jump <= at + SCAN_PAST_SECONDS for jump in (scan.video_jump, scan.audio_jump if audio else None)):
+        return None
+    last = scan.last_video_pts
+    if last is None or not (last >= at or (clock.end is not None and last >= clock.end - SEEK_LEAD_SECONDS)):
+        return None
+    keyframe = next((packet for packet in reversed(scan.keyframes) if packet.pts is not None and packet.pts <= at - SEEK_LEAD_SECONDS), None)
+    if keyframe is None:
         return None
     # An MPEG-TS seek lands on the keyframe after the seek point: go to this one's decode time,
     # rounded down to FFmpeg's microseconds.
-    at = (keyframe.dts if keyframe.dts is not None else keyframe.pts) or Fraction(0)
-    seek_from = Fraction(math.floor((at - clock.container_start) * 1_000_000), 1_000_000)
+    decode = (keyframe.dts if keyframe.dts is not None else keyframe.pts) or Fraction(0)
+    seek_from = Fraction(math.floor((decode - clock.container_start) * 1_000_000), 1_000_000)
     return SeekPlan(origin, max(Fraction(0), seek_from))
 
 
-def scan_packets(path: str, clock: export.FileClock, until: Fraction, job: JobContext) -> list[Packet]:
+def scan_packets(path: str, clock: export.FileClock, until: Fraction, job: JobContext, timeout: float = QUICK_TOOL_TIMEOUT) -> list[Packet]:
     """The packets of the streams the export reads, from the file's start until ``until`` on its
     clock, read without decoding."""
     output = run_tool(
@@ -170,6 +216,7 @@ def scan_packets(path: str, clock: export.FileClock, until: Fraction, job: JobCo
         ["-v", "error", "-read_intervals", f"%{export._seconds(until)}", "-show_entries", "packet=stream_index,pts,dts,flags",
          "-of", "compact=p=0", path],
         job,
+        timeout,
     )
     time_bases = {clock.video_stream: clock.video_time_base}
     if clock.audio_stream is not None and clock.audio_time_base is not None:
@@ -186,6 +233,32 @@ def scan_packets(path: str, clock: export.FileClock, until: Fraction, job: JobCo
         if time_base is not None:
             packets.append(Packet(int(stream), at(fields.get("pts"), time_base), at(fields.get("dts"), time_base), fields.get("flags", "").startswith("K")))
     return packets
+
+
+_SCANS: OrderedDict[tuple[str, int, int], Scan] = OrderedDict()
+_SCANS_LOCK = threading.Lock()
+
+
+def cached_scan(path: str, clock: export.FileClock, until: Fraction, job: JobContext, timeout: float) -> Scan:
+    """A scan reaching ``until``, kept per file (path, size and modification time) for the next
+    pictures in the clip. A new scan reads ``SCAN_AHEAD_SECONDS`` further."""
+    info = os.stat(path)
+    key = (path, info.st_size, info.st_mtime_ns)
+    with _SCANS_LOCK:
+        kept = _SCANS.get(key)
+        if kept is not None:
+            _SCANS.move_to_end(key)
+    ended = kept is not None and kept.last_video_pts is not None and clock.end is not None and kept.last_video_pts >= clock.end - SEEK_LEAD_SECONDS
+    if kept is not None and (kept.until >= until or ended):
+        return kept
+    reach = until + SCAN_AHEAD_SECONDS
+    scan = summarize(clock, scan_packets(path, clock, reach, job, timeout), reach)
+    with _SCANS_LOCK:
+        _SCANS[key] = scan
+        _SCANS.move_to_end(key)
+        while len(_SCANS) > SCAN_CACHE_FILES:
+            _SCANS.popitem(last=False)
+    return scan
 
 
 def origin_chain(plan: export.Plan, frame: int) -> str:
@@ -231,8 +304,9 @@ def _check_output(output: str) -> None:
         raise RpcError(OUTPUT_ERROR, "the output folder cannot be created") from None
 
 
-def _seek_for(plan: export.Plan, frame: int, job: JobContext) -> SeekPlan | None:
-    """The seek for a frame of a source without a steady origin, or None (S7V-117)."""
+def _seek_for(plan: export.Plan, frame: int, job: JobContext, timeout: float) -> SeekPlan | None:
+    """The seek for a frame of a source without a steady origin, or None (S7V-117): also when the
+    scan fails, since the read from the start may still draw it."""
     segment = export.segment_at(plan, frame)
     if segment is None or segment.media is None:
         return None
@@ -245,8 +319,13 @@ def _seek_for(plan: export.Plan, frame: int, job: JobContext) -> SeekPlan | None
     want = Fraction(grid) / plan.rate
     if want < SEEK_LEAD_SECONDS:
         return None
-    packets = scan_packets(source.path, source.clock, origin + want + SCAN_PAST_SECONDS, job)
-    return seek_plan(source.clock, heard, packets, want)
+    try:
+        scan = cached_scan(source.path, source.clock, origin + want + SCAN_PAST_SECONDS, job, timeout)
+    except (RpcError, OSError) as error:
+        if isinstance(error, RpcError) and error.code != MEDIA_ERROR:
+            raise
+        return None
+    return seek_plan(source.clock, heard, scan, want)
 
 
 _TIME_BASE = re.compile(rb"config in time_base: (\d+)/(\d+)")
@@ -273,6 +352,7 @@ def _draw(
     caps: export.Capabilities,
     job: JobContext,
     workdir: str,
+    timeout: float,
 ) -> bool:
     """Writes the still to ``partial``; with ``seek``, False when its first decoded frame came too late."""
     only, inputs, assignment = frame_plan(plan, frame, seek)
@@ -307,6 +387,7 @@ def _draw(
             partial,
         ],
         job,
+        timeout,
         cwd=workdir,
     )
     return seek is None or first_frame_in_time(stderr, seek, only.segments[0].source_in, plan.rate)
@@ -316,6 +397,14 @@ def _frame(params: dict[str, Any], job: JobContext) -> dict[str, Any]:
     edit = params["edit"]
     frame = params["timelineFrame"]
     output = params["outputPath"]
+    deadline = time.monotonic() + FRAME_SECONDS
+
+    def remaining() -> float:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise ToolTimedOut("ffmpeg")
+        return left
+
     plan = export.checked_plan(params)
     segment = export.segment_at(plan, frame)
     if segment is None:
@@ -329,7 +418,7 @@ def _frame(params: dict[str, Any], job: JobContext) -> dict[str, Any]:
     under = export.Plan(plan.rate, plan.width, plan.height, plan.total_frames, [segment])
     export.probe_sources(under, edit, params["projectDir"], job, caps)
     plan.sources = under.sources
-    seek = _seek_for(plan, frame, job)
+    seek = _seek_for(plan, frame, job, remaining())
     max_side = params.get("maxSide", DEFAULT_MAX_SIDE)
 
     partial = f"{output}.{os.getpid()}.{threading.get_ident()}.part"
@@ -340,7 +429,10 @@ def _frame(params: dict[str, Any], job: JobContext) -> dict[str, Any]:
         drawn = False
         if seek is not None:
             try:
-                drawn = _draw(plan, frame, seek, ass_file, max_side, partial, caps, job, workdir)
+                drawn = _draw(plan, frame, seek, ass_file, max_side, partial, caps, job, workdir, remaining())
+            except ToolTimedOut:
+                # The read from the start can only be slower.
+                raise
             except RpcError as error:
                 if error.code != MEDIA_ERROR:
                     raise
@@ -348,7 +440,7 @@ def _frame(params: dict[str, Any], job: JobContext) -> dict[str, Any]:
             # A picture from the seek must not stand in for one the read from the start can't draw.
             if os.path.exists(partial):
                 os.remove(partial)
-            _draw(plan, frame, None, ass_file, max_side, partial, caps, job, workdir)
+            _draw(plan, frame, None, ass_file, max_side, partial, caps, job, workdir, remaining())
         if not os.path.exists(partial) or os.path.getsize(partial) == 0:
             job.discard_outputs()
             raise RpcError(MEDIA_ERROR, "the video ends before this frame")

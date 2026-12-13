@@ -13,6 +13,7 @@ against the H.264 export.
 
 from __future__ import annotations
 
+import os
 import subprocess
 from dataclasses import replace
 from fractions import Fraction
@@ -38,12 +39,23 @@ MPEG4_AAC = ["-c:v", "mpeg4", "-q:v", "5", "-g", "24", "-c:a", "aac"]
 MPEG2_MP2 = ["-c:v", "mpeg2video", "-q:v", "5", "-g", "15", "-bf", "2", "-c:a", "mp2"]
 
 
-def moving_clip(path: Path, fps: str, seconds: float, *, offset: str | None = None, codecs: list[str] = MPEG4_AAC) -> Path:
+def x264_ffmpeg() -> str | None:
+    """An FFmpeg that can make H.264 clips: the one under test, or the developer's (the bundled one
+    has no libx264). Only the clip is made with it."""
+    for tool in (FFMPEG, "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"):
+        if tool and Path(tool).exists() and b"libx264" in subprocess.run([tool, "-hide_banner", "-encoders"], capture_output=True).stdout:
+            return tool
+    return None
+
+
+def moving_clip(
+    path: Path, fps: str, seconds: float, *, offset: str | None = None, codecs: list[str] = MPEG4_AAC, tool: str | None = None
+) -> Path:
     """``testsrc2`` (every frame differs) with sound; ``offset`` starts the picture that much later."""
     assert FFMPEG is not None
     video = ["-f", "lavfi", "-i", f"testsrc2=s=320x240:r={fps}:d={seconds}"]
     subprocess.run(
-        [FFMPEG, "-v", "error", "-y", *(["-itsoffset", offset] if offset else []), *video, "-f", "lavfi", "-i",
+        [tool or FFMPEG, "-v", "error", "-y", *(["-itsoffset", offset] if offset else []), *video, "-f", "lavfi", "-i",
          f"sine=r=48000:d={seconds}", *codecs, str(path)],
         check=True,
     )
@@ -371,6 +383,13 @@ def test_a_transport_stream_is_seeked_on_its_own_timestamps(tmp_path: Path, tool
     for args in tool_runs.renders:
         seek = float(args[args.index("-ss") + 1])
         assert "-copyts" in args and "-t" not in args and 57 < seek < 60, args
+    # One scan serves the clip's next pictures, until the file changes.
+    assert len(tool_runs.scans) == 1
+    render(edit, 20, tmp_path)
+    assert len(tool_runs.scans) == 1
+    os.utime(source, ns=(source.stat().st_atime_ns, source.stat().st_mtime_ns + 1_000_000))
+    render(edit, 20, tmp_path)
+    assert len(tool_runs.scans) == 2
 
 
 def clock(audio_start: Fraction | None = Fraction(14, 10)) -> export.FileClock:
@@ -385,41 +404,53 @@ def video_packets(seconds: int, gop: int = 12, rate: Fraction = Fraction(24000, 
     ]
 
 
+def plan_seek(clock: export.FileClock, heard: bool, packets: list[edit_frame.Packet], want: Fraction) -> edit_frame.SeekPlan | None:
+    return edit_frame.seek_plan(clock, heard, edit_frame.summarize(clock, packets, Fraction(10**6)), want)
+
+
 def test_the_seek_goes_to_the_keyframe_a_second_before_the_frame() -> None:
     packets = video_packets(20)
     # Heard: the origin is the sound's start, 1.4 s; 10 s after it is 11.4 s on the file's clock.
-    plan = edit_frame.seek_plan(clock(), True, packets, Fraction(10))
+    plan = plan_seek(clock(), True, packets, Fraction(10))
     assert plan is not None and plan.origin == Fraction(14, 10)
     keyframes = [packet for packet in packets if packet.key and packet.pts is not None and packet.pts <= Fraction(104, 10)]
     at = keyframes[-1]
     assert at.dts is not None and plan.seek_from == Fraction(int((at.dts - Fraction(14, 10)) * 1_000_000), 1_000_000)
     # Muted: the picture's own start is the origin, so the same 10 s is later on the file's clock.
-    muted = edit_frame.seek_plan(clock(), False, packets, Fraction(10))
+    muted = plan_seek(clock(), False, packets, Fraction(10))
     assert muted is not None and muted.origin == Fraction(213, 100) and muted.seek_from > plan.seek_from
     # Inside the first second there is no keyframe early enough: read from the start.
-    assert edit_frame.seek_plan(clock(), True, packets, Fraction(1, 2)) is None
+    assert plan_seek(clock(), True, packets, Fraction(1, 2)) is None
+    # A file that does not start on a keyframe at the picture's start (cut mid-GOP): the export
+    # counts from the first frame it decodes, later than the first packet.
+    assert plan_seek(clock(), True, packets[5:], Fraction(10)) is None
+    assert plan_seek(clock(), True, packets[12:], Fraction(10)) is None
     # A file with no keyframe flags at all is read from the start.
-    assert edit_frame.seek_plan(clock(), True, [replace(packet, key=False) for packet in packets], Fraction(10)) is None
+    assert plan_seek(clock(), True, [replace(packet, key=False) for packet in packets], Fraction(10)) is None
 
 
 def test_a_timestamp_jump_reads_from_the_start() -> None:
     packets = video_packets(20)
     forward = packets[:200] + [replace(packet, pts=packet.pts + 60, dts=packet.dts + 60) for packet in packets[200:] if packet.pts and packet.dts]
     back = packets[:200] + [replace(packet, pts=packet.pts - 3, dts=packet.dts - 3) for packet in packets[200:] if packet.pts and packet.dts]
-    assert edit_frame.seek_plan(clock(), True, packets, Fraction(15)) is not None
-    assert edit_frame.seek_plan(clock(), True, forward, Fraction(15)) is None
-    assert edit_frame.seek_plan(clock(), True, back, Fraction(15)) is None
+    assert plan_seek(clock(), True, packets, Fraction(15)) is not None
+    assert plan_seek(clock(), True, forward, Fraction(15)) is None
+    assert plan_seek(clock(), True, back, Fraction(15)) is None
     # FFprobe's scan ends at a jump forward: the picture's timestamps stop short of the frame.
-    assert edit_frame.seek_plan(clock(), True, packets[:200], Fraction(15)) is None
+    assert plan_seek(clock(), True, packets[:200], Fraction(15)) is None
     # A frame in the file's last second: the scan ends at the file's end, which is no jump.
     ending = replace(clock(), end=(packets[199].pts or 0) + Fraction(1, 24))
-    assert edit_frame.seek_plan(ending, True, packets[:200], Fraction(91, 10)) is not None
-    assert edit_frame.seek_plan(ending, True, packets[:150], Fraction(91, 10)) is None
+    assert plan_seek(ending, True, packets[:200], Fraction(91, 10)) is not None
+    assert plan_seek(ending, True, packets[:150], Fraction(91, 10)) is None
+    # FFmpeg leaves a step back of 0.1 s or less alone, in the export as with `-copyts`.
+    small = packets + [edit_frame.Packet(1, Fraction(14, 10) + index / 50 - (Fraction(21, 1000) if index >= 300 else 0), None, True) for index in range(500)]
+    small = [replace(packet, dts=packet.pts) if packet.stream == 1 else packet for packet in small]
+    assert plan_seek(clock(), True, small, Fraction(15)) is not None
     # A jump in the sound counts only when the export reads the sound.
     sound = [edit_frame.Packet(1, Fraction(14, 10) + index / 50, Fraction(14, 10) + index / 50, True) for index in range(500)]
     sound[300:] = [replace(packet, dts=(packet.dts or 0) + 30) for packet in sound[300:]]
-    assert edit_frame.seek_plan(clock(), True, packets + sound, Fraction(15)) is None
-    assert edit_frame.seek_plan(clock(), False, packets + sound, Fraction(15)) is not None
+    assert plan_seek(clock(), True, packets + sound, Fraction(15)) is None
+    assert plan_seek(clock(), False, packets + sound, Fraction(15)) is not None
     # Picture and sound starting far apart.
     assert edit_frame.seek_plan(clock(Fraction(-20)), True, packets, Fraction(15)) is None
 
@@ -467,7 +498,7 @@ def test_a_timestamp_jump_is_read_from_the_start(tmp_path: Path, tool_runs: Tool
     edit = make_edit(source=source, ranges=[(240, 260)], fps=Fraction(30), duration_frames=10_000, width=W, height=H)
     tool_runs.clear()
     assert_frames_match(edit, [0, 7, 19], tmp_path)
-    assert len(tool_runs.scans) == 3 and tool_runs.renders and not any("-copyts" in args for args in tool_runs.renders)
+    assert len(tool_runs.scans) == 1 and tool_runs.renders and not any("-copyts" in args for args in tool_runs.renders)
 
 
 def test_the_last_frames_of_a_transport_stream_are_seeked_too(tmp_path: Path, tool_runs: ToolRuns) -> None:
@@ -495,6 +526,92 @@ def test_a_first_frame_after_the_wanted_one_is_drawn_again_from_the_start(
     tool_runs.clear()
     assert_frames_match(edit, [4], tmp_path)
     assert ["-copyts" in args for args in tool_runs.renders] == [True, False]
+
+
+def cut(source: Path, out: Path, share: float) -> Path:
+    """The bytes of ``source`` from ``share`` of the way in, on a 188-byte packet: a capture that
+    starts mid-GOP."""
+    data = source.read_bytes()
+    out.write_bytes(data[int(len(data) * share) // 188 * 188 :])
+    return out
+
+
+@pytest.mark.parametrize(
+    "codecs",
+    [MPEG2_MP2, ["-c:v", "libx264", "-preset", "veryfast", "-g", "48", "-bf", "2", "-c:a", "aac"]],
+    ids=["mpeg2", "h264"],
+)
+def test_a_file_that_starts_mid_gop_is_read_from_the_start(tmp_path: Path, tool_runs: ToolRuns, codecs: list[str]) -> None:
+    tool = x264_ffmpeg() if "libx264" in codecs else FFMPEG
+    if tool is None:
+        pytest.skip("no ffmpeg here can make an H.264 clip")
+    whole = moving_clip(tmp_path / "whole.ts", "24000/1001", 20, offset="0.71", codecs=codecs, tool=tool)
+    source = cut(whole, tmp_path / "capture.ts", 0.33)
+    clock = export._probe_source(str(source), JobContext.detached()).clock
+    assert clock is not None
+    for muted in (False, True):
+        edit = make_edit(source=source, ranges=[(120, 150)], fps=Fraction(30), duration_frames=10_000, width=W, height=H)
+        for item in edit["tracks"][0]["items"]:
+            item["muted"] = muted
+        tool_runs.clear()
+        assert_frames_match(edit, list(range(0, 30, 3)), tmp_path)
+        assert tool_runs.renders and not any("-copyts" in args for args in tool_runs.renders)
+
+
+def test_a_small_step_back_in_the_sound_keeps_the_seek(tmp_path: Path, tool_runs: ToolRuns) -> None:
+    # Two recordings joined, the second's sound starting 26 ms before the first's ends: FFmpeg
+    # mends only steps back over 0.1 s, so the export and the seek agree.
+    first = moving_clip(tmp_path / "a.ts", "25", 6, offset="0.71", codecs=MPEG2_MP2)
+    second = moving_clip(tmp_path / "b.ts", "25", 6, offset="0.76", codecs=[*MPEG2_MP2, "-output_ts_offset", "5.95"])
+    source = tmp_path / "joined.ts"
+    source.write_bytes(first.read_bytes() + second.read_bytes())
+    edit = make_edit(source=source, ranges=[(150, 170), (240, 260)], fps=Fraction(30), duration_frames=10_000, width=W, height=H)
+    tool_runs.clear()
+    assert_frames_match(edit, list(range(0, 40, 3)), tmp_path)
+    assert tool_runs.renders and all("-copyts" in args for args in tool_runs.renders)
+
+
+def test_a_failing_scan_reads_from_the_start(tmp_path: Path, tool_runs: ToolRuns, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = ts_clip(tmp_path / "cam.ts", "25", 12)
+    edit = make_edit(source=source, ranges=[(150, 170)], fps=Fraction(30), duration_frames=10_000, width=W, height=H)
+
+    def fails(*_: Any, **__: Any) -> list[edit_frame.Packet]:
+        raise rpc.RpcError(rpc.MEDIA_ERROR, "ffprobe could not read the media")
+
+    monkeypatch.setattr(edit_frame, "scan_packets", fails)
+    tool_runs.clear()
+    assert_frames_match(edit, [4], tmp_path)
+    assert ["-copyts" in args for args in tool_runs.renders] == [False]
+
+
+def test_a_seeked_run_that_times_out_is_not_run_again(tmp_path: Path, tool_runs: ToolRuns, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = ts_clip(tmp_path / "cam.ts", "25", 12)
+    edit = make_edit(source=source, ranges=[(150, 170)], fps=Fraction(30), duration_frames=10_000, width=W, height=H)
+    limits: list[float] = []
+    run = edit_frame.run_tool_output
+
+    def slow(tool: str, args: list[str], job: JobContext, timeout: float = ffmpeg.QUICK_TOOL_TIMEOUT, cwd: str | None = None) -> Any:
+        limits.append(timeout)
+        if "-copyts" in args:
+            raise ffmpeg.ToolTimedOut(tool)
+        return run(tool, args, job, timeout, cwd)
+
+    monkeypatch.setattr(edit_frame, "run_tool_output", slow)
+    with pytest.raises(rpc.RpcError) as raised:
+        render(edit, 4, tmp_path)
+    assert (raised.value.code, raised.value.message) == (rpc.MEDIA_ERROR, "ffmpeg took too long")
+    # One render, inside the picture's own limit; the read from the start was not tried after it.
+    assert len(limits) == 1 and 0 < limits[0] <= edit_frame.FRAME_SECONDS
+    assert list(tmp_path.glob("*.png*")) == []
+
+
+def test_the_whole_picture_keeps_to_one_time_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = ts_clip(tmp_path / "cam.ts", "25", 12)
+    edit = make_edit(source=source, ranges=[(150, 170)], fps=Fraction(30), duration_frames=10_000, width=W, height=H)
+    monkeypatch.setattr(edit_frame, "FRAME_SECONDS", 0)
+    with pytest.raises(rpc.RpcError) as raised:
+        render(edit, 4, tmp_path)
+    assert raised.value.message == "ffmpeg took too long"
 
 
 def test_mp4_and_matroska_keep_the_seek(clip_30: Path, tmp_path: Path) -> None:

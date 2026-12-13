@@ -66,29 +66,52 @@ So (S7V-117) `edit.frame` keeps the file's own timestamps and puts the export's 
 - **The origin comes from FFprobe**: the start of the first video stream, or of the first audio
   stream when that is earlier and the export reads the sound (`export_origin`; the same rule as
   `origin_chain`, which keeps reading the sound when the export does).
-- **One packet scan** of the file up to a second past the frame (FFprobe, no decoding) lists the
-  video keyframes. The seek goes to the decode time of the last keyframe at least a second before
-  the frame. A fixed head start is not enough: with a keyframe every 6.25 s, a 1 s head start
-  drew the wrong frame for 120 of 120 frames.
+- **One packet scan** of the file from its start (FFprobe, no decoding) lists the video
+  keyframes. The seek goes to the decode time of the last keyframe at least a second before the
+  frame. A fixed head start is not enough: with a keyframe every 6.25 s, a 1 s head start drew
+  the wrong frame for 120 of 120 frames.
+- **The file must start on a keyframe at the picture's start** (its first video packet is a
+  keyframe whose time is the stream's start). The export counts frames from the first one the
+  decoder puts out; in a capture cut mid-GOP that is the first keyframe, seconds after the first
+  packet, and the seek would count 43 frames off with nothing to show for it.
 - **`showinfo` reports the first decoded frame.** It must come an edit frame or more before the
   frame wanted, or the picture is drawn again from the start.
-- **Timestamp jumps.** The export lets FFmpeg mend a jump in these files' timestamps (over 10 s
-  forward, or back), and `-copyts` turns that off. The scan looks for one in the streams the
-  export reads: a step back, a step forward of more than 5 s, picture and sound starting more than
-  5 s apart, or a picture whose timestamps stop short of the frame before the file's end (the
-  scan stops at a jump forward without listing it). A 33-bit timestamp wrap is no jump: FFmpeg
-  and FFprobe both unwrap it.
+- **Timestamp jumps.** The export lets FFmpeg mend a jump in these files' decode times (over
+  10 s forward, or over 0.1 s back), and `-copyts` turns that off. The scan looks for one before
+  the frame in the streams the export reads: a step back of more than 0.1 s, a step forward of
+  more than 5 s, picture and sound starting more than 5 s apart, or a picture whose timestamps
+  stop short of the frame before the file's end (the scan stops at a jump forward without listing
+  it). A smaller step back is left alone by both: three 20-minute clips joined have a 21 ms step
+  back in the sound at each join, and are seeked exactly. A 33-bit timestamp wrap is no jump:
+  FFmpeg and FFprobe both unwrap it.
+- **One time limit for the whole picture.** Probe, scan and renders share `run_tool`'s 25 s,
+  under the server's 30 s call limit. A scan that fails or runs out of time means no seek (the
+  read from the start may still draw the picture); a seeked render that runs out of time is not
+  followed by the read from the start, which could only be slower.
 
 **The fallback is the export's own way**: no seek, plain `fps`, `trim` counted from the first
 video frame, `-t` to stop a second after the frame, and the sound read when the export reads it.
-It is used when the scan finds a jump, when no keyframe is a second or more before the frame (the
-first second or so), or when the first decoded frame comes too late. It costs the decoding of
+It is used when the file does not start on a keyframe, the scan finds a jump or fails, no
+keyframe is a second or more before the frame (the first second or so), or the first decoded
+frame comes too late. It costs the decoding of
 everything before the frame: about 0.03 s per second of 1080p H.264 on an M4 Max, so far into a
 long clip it still runs into `run_tool`'s 25 s limit ("ffmpeg took too long", no picture).
 
-**Cost of the seek:** 1.5 to 1.6 s per picture 19:50 into a 20-minute 1080p H.264 `.ts` (8 Mb/s)
-on both FFmpegs, against about 20 s from the start. Most of it is the scan (1.2 to 1.4 s at 20
-minutes), which grows with how far in the frame is, but some 30 times slower than decoding.
+**Cost of the seek.** Most of a first picture is the scan, which reads every byte before the
+frame (some 20 times faster than decoding it). 1080p H.264 `.ts` at 8 Mb/s on an M4 Max:
+
+| Frame             | First picture in the clip                                                          | Next pictures (scan kept)      | From the start        |
+| ----------------- | ---------------------------------------------------------------------------------- | ------------------------------ | --------------------- |
+| 19:50 into 20 min | 1.5 to 1.6 s (both FFmpegs)                                                        | 0.2 to 0.3 s                   | about 20 s            |
+| 59:50 into 60 min | 4.1 to 4.2 s (9.0.2), 4.4 to 4.5 s (7.1.1) quiet; 6.9 to 7.2 s on 7.1.1 under load | 0.19 s (9.0.2), 0.26 s (7.1.1) | over 25 s: no picture |
+
+A clip at camcorder rates (24 Mb/s) an hour in would take about three times as long for its
+first picture, and could pass the 25 s limit (then the picture fails as before).
+
+**The scan is kept** in the engine per file (path, size and modification time; the newest 16
+files), and a new scan reads two minutes past the frame, so the next comments on the same clip
+skip it. A comment further on than that scans again. The engine's memory is the only store: a
+restart scans again, and nothing is written to the project.
 
 **Not taken:** a seekable MP4 copy made on import costs 97% of the clip's size on disk, and its
 own time origin gave the wrong frame for up to 70 of 120 frames until patched. A longer time
@@ -99,8 +122,9 @@ limit would hold the one render slot for 20 to 36 s and still miss a few-seconds
 The unit tests compare every frame of three rate pairs with the export graph's frames, bit for
 bit, through the exact tie (23.976 in 30: source frame 400 is at 500.5) and the near one above,
 and do the same for MPEG-TS and MPEG-PS clips whose sound starts before the picture, heard and
-muted, a minute in, in the last frames, with a long keyframe gap, a timestamp wrap and a jump, and
-when the first decoded frame comes too late. The reference
+muted, a minute in, in the last frames, with a long keyframe gap, a timestamp wrap, a jump, a
+small step back in the sound, an H.264 and an MPEG-2 file cut mid-GOP, and when the first decoded
+frame comes too late, the scan fails or a seeked render runs out of time. The reference
 (`reference_stills`) is the export's render graph with its sound, so it has the export's time
 origin. One flat colour pins the still's RGB (Rec.709, TV range) on its own.
 Golden `edit-frame-parity` does it on real footage at 9:16, 1:1 and 16:9, on a gap, zooms, an
