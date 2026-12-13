@@ -117,14 +117,10 @@ const NOT_STARTED: ReadonlySet<string> = new Set(["preparing", "queued", "starti
  */
 const MAYBE_REFUSED: ReadonlySet<string> = new Set(["failed", "cancelled", "rolled_back"]);
 /**
- * A provider turn its run's end never settled. Claude announces the turn just before it queues
- * the message, so a start that fails between the two leaves the turn `running` (S7V-124).
- */
-const UNSETTLED_TURN: ReadonlySet<string> = new Set(["pending", "running"]);
-
-/**
- * The runs of a chat whose message reached its provider. A run that ended failed, cancelled or
- * rolled back counts only with an assistant message, or with a provider turn that settled.
+ * The runs of a chat whose message reached its provider. A failed, cancelled or rolled-back run
+ * counts only with an assistant message, or a provider turn settled by the run's end (S7V-124):
+ * Claude announces its turn before it queues the message, and a turn a failed start left running
+ * is later settled `interrupted` by the next start in the chat, which proves nothing.
  */
 export function runsTheProviderTook(records: {
   readonly messages: ReadonlyArray<{ readonly role: string; readonly runId: string | null }>;
@@ -132,11 +128,12 @@ export function runsTheProviderTook(records: {
     readonly id: string;
     readonly status: string;
     readonly startedAt: unknown;
+    readonly completedAt: DateTime.Utc | null;
   }>;
   readonly attempts: ReadonlyArray<{ readonly id: string; readonly runId: string }>;
   readonly providerTurns: ReadonlyArray<{
     readonly runAttemptId: string | null;
-    readonly status: string;
+    readonly completedAt: DateTime.Utc | null;
   }>;
 }): ReadonlySet<string> {
   const answered = new Set(
@@ -144,12 +141,18 @@ export function runsTheProviderTook(records: {
       message.role === "assistant" && message.runId !== null ? [message.runId] : [],
     ),
   );
-  const turned = new Set(
-    records.providerTurns.flatMap((turn) =>
-      turn.runAttemptId === null || UNSETTLED_TURN.has(turn.status) ? [] : [turn.runAttemptId],
-    ),
-  );
-  for (const attempt of records.attempts) if (turned.has(attempt.id)) answered.add(attempt.runId);
+  const runOf = new Map(records.attempts.map((attempt) => [attempt.id, attempt.runId]));
+  const endOf = new Map(records.runs.map((run) => [run.id, run.completedAt]));
+  for (const turn of records.providerTurns) {
+    const runId = turn.runAttemptId === null ? undefined : runOf.get(turn.runAttemptId);
+    if (runId === undefined || turn.completedAt === null) continue;
+    const runEnd = endOf.get(runId) ?? null;
+    if (
+      runEnd === null ||
+      DateTime.toEpochMillis(turn.completedAt) <= DateTime.toEpochMillis(runEnd)
+    )
+      answered.add(runId);
+  }
   return new Set(
     records.runs
       .filter(

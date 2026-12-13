@@ -78,7 +78,7 @@ const scenario = (
   name: string,
   options: {
     readonly failStart?: boolean;
-    /** Claude's order (S7V-124): the turn is announced, then queuing the message fails. */
+    /** Claude's order (S7V-124): the first turn is announced, then queuing its message fails. */
     readonly failAfterTurn?: boolean;
   } = {},
 ) =>
@@ -168,7 +168,7 @@ const scenario = (
                     completedAt: null,
                   },
                 });
-                if (options.failAfterTurn === true) {
+                if (options.failAfterTurn === true && started.length === 1) {
                   yield* Deferred.await(announced);
                   return yield* new ProviderAdapter.ProviderAdapterTurnStartError({
                     driver,
@@ -237,7 +237,10 @@ const createThread = (cwd: string) =>
 
 const send = (
   id: string,
-  message: ReturnType<typeof withComment>,
+  message: {
+    readonly text: string;
+    readonly context?: ReturnType<typeof withComment>["context"];
+  },
   dispatchMode:
     | { readonly type: "start_immediately" }
     | { readonly type: "queue_after_active" }
@@ -409,7 +412,8 @@ it.effect("reports nothing for a turn the provider refused to start", () =>
   ),
 );
 
-// S7V-124 (C7): the narrow Claude case the same-chat fallback used to count as delivered.
+// S7V-124 (C7): the narrow Claude case the same-chat fallback used to count as delivered, and
+// the creator's next send, whose start settles the abandoned turn `interrupted`.
 it.effect("counts no delivery for a start that failed after its turn was announced", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -450,6 +454,19 @@ it.effect("counts no delivery for a start that failed after its turn was announc
         const turn = projection.providerTurns.find((entry) => entry.runAttemptId === attempt.id);
         assert.strictEqual(turn?.status, "running");
         assert.isFalse(runsTheProviderTook(projection).has(run.id));
+
+        // A minute later the creator sends again; that start settles the turn the failure left.
+        yield* TestClock.adjust("1 minute");
+        yield* send("again", { text: "try again" }, { type: "start_immediately" });
+        yield* worker.drain();
+        assert.lengthOf(started, 2);
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        const repaired = after.providerTurns.find((entry) => entry.id === turn!.id);
+        assert.strictEqual(repaired?.status, "interrupted");
+        const took = runsTheProviderTook(after);
+        assert.isFalse(took.has(run.id));
+        assert.isTrue(took.has(started[1]!.runId));
+        assert.deepEqual(yield* reported, []);
       }).pipe(Effect.provide(layer));
     }),
   ),

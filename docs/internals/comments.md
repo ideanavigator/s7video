@@ -243,12 +243,16 @@ message other than the one it was last sent in removes the record.
   the other chat is found through its own message. In the app this happens when a comment waits in chat A's queue while chat B sends it.
 - **"The provider took the message"** means its run is past `queued` and `starting` and has a
   start time. A run that ended `failed`, `cancelled` or `rolled_back` counts only with an
-  assistant message or a provider turn of its own that settled: a start the provider refused is
-  written `running` first and ends `failed` with its start time kept, and a refused start
-  delivered nothing (S7V-084's rule). Claude announces its turn just before it queues the
-  message, and a start that fails between the two ends the run with that turn still `running`,
-  so a turn left `pending` or `running` does not count (`runsTheProviderTook`, S7V-124). A turn a
-  server stop left `running` does not count either; the store's sent mark still does.
+  assistant message or a provider turn of its own that had settled by the time the run ended
+  (its `completedAt` is not later than the run's): a start the provider refused is written
+  `running` first and ends `failed` with its start time kept, and a refused start delivered
+  nothing (S7V-084's rule). Claude announces its turn just before it queues the message, so a
+  start that fails between the two ends the run with that turn still `running`. The next start in
+  that chat then settles the turn `interrupted` (`ProviderTurnStartService`), but later than the
+  run's end, so it still does not count (`runsTheProviderTook`, S7V-124). A provider failure that
+  settles the turn as the run ends, a failed event ingestion and restart recovery all write the
+  turn's end no later than the run's, so those runs count. A turn that settles only after its run
+  ended reads as not delivered; the store's sent mark still covers the comment.
 - **A reopened comment must be sent again.** Reopening stamps `reopenedAt`; a message from before
   it no longer counts, and neither does a sent mark older than it or made by such a message. A
   message queued before the reopen is marked when its turn starts, after it, but it carried the
