@@ -805,6 +805,13 @@ edit:
 - `apps/web/src/components/chat/timelineMinimapItems.ts`: the minimap uses it.
   `timelineMinimapItems.test.ts`: one test.
 
+### Comment fix eval, stricter (S7V-126)
+
+- `evals/mcp-tool-use/run.ts`: `expect.comments` gains `mayEdit`, the net-effect fix check and the
+  `open` flag; a `<tool>:open` mock answers calls with `open: true`; `runSample` is exported for
+  `run.test.ts`, which replays a turn with a scripted model.
+- `evals/mcp-tool-use/run.test.ts` and `README.md`: the tests and the rules.
+
 ## Media data assets (S7V-035)
 
 The timeline's waveform peaks and filmstrip tiles are files the media service writes per clip. They

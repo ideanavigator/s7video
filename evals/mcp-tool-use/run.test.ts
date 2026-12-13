@@ -3891,7 +3891,7 @@ it.effect("replays a VID-12 turn through the runner and grades it as the paid ru
       Effect.provide(unasked.layer),
     );
     assert.include(failed(testCase.expect, early), UNASKED_V3);
-  }),
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it("VID-13 passes a review that only answers, and fails one that edits or resolves", () => {
