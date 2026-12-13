@@ -231,6 +231,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --animate-stash-pulse-count: stash-pulse-count 1400ms step-start;
   --color-warning-foreground: var(--warning-foreground);
   --color-warning: var(--warning);
+  /* s7video (S7V-123): review comments' marks; set from the brand theme files. */
+  --color-comment-mark: var(--comment-mark);
   --color-warning-surface: var(--warning-surface);
   --color-error-foreground: var(--error-foreground);
   --color-tool-error-icon: var(--tool-error-icon);

@@ -849,6 +849,112 @@ describe("video_comment_resolve", () => {
   );
 });
 
+// S7V-123: `open: true` keeps a sent comment waiting and records why the assistant left it.
+describe("video_comment_resolve with open", () => {
+  it.effect(
+    "should leave a sent comment open with a reason, in a fix turn that fixes the rest",
+    () =>
+      withProject((harness) =>
+        Effect.gen(function* () {
+          const fixable = yield* harness.comment(250, "this part can go");
+          const brighter = yield* harness.comment(60, "make this brighter");
+          yield* harness.send([fixable, brighter]);
+
+          // The fix-comments turn, scripted: one cut and its resolve, one comment left open.
+          yield* harness.cutTo(200);
+          const fixed = yield* harness.call("video_comment_resolve", {
+            commentId: fixable.comment.id,
+            note: "Cut that part",
+          });
+          assert.include(textOf(fixed), "fixed in v2");
+          const left = yield* harness.call("video_comment_resolve", {
+            commentId: brighter.comment.id,
+            note: " I can't make the\npicture brighter yet ",
+            open: true,
+          });
+          assert.isNotTrue(left.isError);
+          assert.include(textOf(left), "Left open");
+          assert.include(textOf(left), "Still say why in your reply");
+
+          const view = yield* stateOf(harness, brighter.comment.id);
+          assert.strictEqual(view.comment.state, "sent");
+          assert.deepInclude(view.comment.leftOpen, {
+            threadId,
+            runId: run(1),
+            note: "I can't make the picture brighter yet",
+          });
+          assert.notProperty(view.comment, "resolution");
+          // Still waiting for the assistant: listed as sent, and no version was made for it.
+          assert.deepEqual(
+            listed(yield* harness.call("video_comments", {})).map((line) => [line.id, line.state]),
+            [[brighter.comment.id, "sent"]],
+          );
+          assert.strictEqual((yield* harness.edits.read(harness.chat.projectId)).version, 2);
+
+          // A later reply that can do it resolves it, and the reason goes.
+          harness.chat.activeRunId = run(2);
+          yield* harness.call("video_comment_resolve", {
+            commentId: brighter.comment.id,
+            note: "Brightened it",
+          });
+          const resolved = yield* stateOf(harness, brighter.comment.id);
+          assert.strictEqual(resolved.comment.state, "resolved");
+          assert.notProperty(resolved.comment, "leftOpen");
+        }),
+      ),
+  );
+
+  it.effect("should refuse it in plan mode, in another chat, and for what resolve refuses", () =>
+    withProject((harness) =>
+      Effect.gen(function* () {
+        const draft = yield* harness.comment(30, "not sent yet");
+        const comment = yield* harness.comment(120, "make this brighter");
+        const done = yield* harness.comment(150, "fix me");
+        yield* harness.send([comment, done]);
+        yield* harness.call("video_comment_resolve", { commentId: done.comment.id, note: "Done" });
+        const leave = (commentId: string, note = "Can't do colour yet") =>
+          harness.call("video_comment_resolve", { commentId, note, open: true });
+        const unchanged = () =>
+          stateOf(harness, comment.comment.id).pipe(
+            Effect.map((view) => {
+              assert.strictEqual(view.comment.state, "sent");
+              assert.notProperty(view.comment, "leftOpen");
+            }),
+          );
+
+        harness.chat.interactionMode = "plan";
+        const planned = yield* leave(comment.comment.id);
+        assert.isTrue(planned.isError);
+        assert.include(textOf(planned), "plan mode");
+        assert.include(textOf(planned), "leave a comment open");
+        yield* unchanged();
+        harness.chat.interactionMode = "default";
+
+        for (const [id, note, reason] of [
+          [draft.comment.id, "Can't do it", "has not sent this comment"],
+          [done.comment.id, "Can't do it", "already resolved"],
+          ["no-such-comment", "Can't do it", "There is no comment no-such-comment"],
+          [comment.comment.id, "  ", "why you could not fix it"],
+          [comment.comment.id, "x".repeat(201), "200 characters"],
+        ] as const) {
+          const refused = yield* leave(id, note);
+          assert.isTrue(refused.isError, `${id}: ${note}`);
+          assert.include(textOf(refused), reason);
+        }
+        yield* unchanged();
+        assert.strictEqual((yield* stateOf(harness, draft.comment.id)).comment.state, "open");
+
+        // A chat the comment was never sent in cannot leave it open either.
+        harness.inOtherChat();
+        const elsewhere = yield* leave(comment.comment.id);
+        assert.isTrue(elsewhere.isError);
+        assert.include(textOf(elsewhere), "has not sent this comment");
+        yield* unchanged();
+      }),
+    ),
+  );
+});
+
 describe("video_comment_picture", () => {
   it.effect("returns the saved picture as image content, like video_frame's", () =>
     withProject((harness) =>

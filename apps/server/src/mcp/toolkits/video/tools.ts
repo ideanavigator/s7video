@@ -542,10 +542,16 @@ export const VideoCommentPictureTool = Tool.make("video_comment_picture", {
   .annotateMerge(READS);
 
 // S7V-085: changes no edit and makes no version, but it is a change the user sees, so plan mode
-// refuses it. Only a comment the user sent can be resolved.
+// refuses it. Only a comment the user sent can be resolved. S7V-123: `open: true` leaves it open
+// with the reason instead.
 const VideoCommentResolveTool = Tool.make("video_comment_resolve", {
-  description: "Mark a video comment fixed, only after you fixed it. note: what you changed.",
-  parameters: Schema.Struct({ commentId: Schema.String, note: Schema.String }),
+  description:
+    "Mark a video comment fixed, only after you fixed it; note: what you changed. If you could not fix it: open: true, note: why.",
+  parameters: Schema.Struct({
+    commentId: Schema.String,
+    note: Schema.String,
+    open: Schema.optional(Schema.Boolean),
+  }),
   success: Schema.Struct({ commentId: Schema.String, message: Schema.String }),
   failure: OrchestratorMcpFailure,
   dependencies: [...dependencies, AgentComments.AgentComments],

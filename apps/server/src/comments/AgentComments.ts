@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 s7video contributors
 // SPDX-License-Identifier: MIT
 /**
- * What the assistant may do with review comments (S7V-085): list the ones the creator sent, look
- * at one's picture, and resolve one with the reply that fixed it. The video tools call these and
- * nothing else, so the rule "comments reach the assistant only in a message the creator sent"
+ * The assistant's comment tools (S7V-085, S7V-123): list, picture, resolve or leave open. They
+ * call nothing else, so the rule "comments reach the assistant only in a message the creator sent"
  * lives here: a comment that was never sent in the calling chat is not listed, shown or resolved.
  */
 import {
@@ -94,6 +93,15 @@ export class AgentComments extends Context.Service<
     ) => Effect.Effect<AgentCommentPicture, CommentsError>;
     /** Resolves a comment the creator sent, recording the calling reply. */
     readonly resolve: (
+      caller: AgentCommentsCaller,
+      commentId: string,
+      note: string,
+    ) => Effect.Effect<{ readonly commentId: string; readonly message: string }, CommentsError>;
+    /**
+     * Leaves a comment the creator sent open, with why the assistant could not do it (S7V-123).
+     * Same rules as `resolve`: only a comment sent in the calling chat, never a resolved one.
+     */
+    readonly leaveOpen: (
       caller: AgentCommentsCaller,
       commentId: string,
       note: string,
@@ -414,30 +422,50 @@ const make = Effect.gen(function* () {
     },
   );
 
+  /**
+   * The one-line note and the sent comment it is for, the checks `resolve` and `leaveOpen` share.
+   * `deliveredIn` is set for a delivered comment the store still lists as open.
+   */
+  const answerable = Effect.fnUntraced(function* (
+    caller: AgentCommentsCaller,
+    commentId: string,
+    note: string,
+    emptyNote: string,
+  ) {
+    const trimmed = note.replace(/\s+/gu, " ").trim();
+    if (trimmed === "") return yield* failure(caller, "empty-note", emptyNote);
+    if (trimmed.length > RESOLVE_NOTE_MAX) {
+      return yield* failure(
+        caller,
+        "empty-note",
+        `Keep the note to one line, ${RESOLVE_NOTE_MAX} characters at most.`,
+      );
+    }
+    const { view, state, delivery } = yield* sentComment(caller, commentId);
+    if (state === "resolved") {
+      return yield* failure(caller, "wrong-state", "This comment is already resolved.");
+    }
+    return {
+      view,
+      note: trimmed,
+      ...(delivery === undefined || view.comment.state !== "open"
+        ? {}
+        : { deliveredIn: { threadId: delivery.threadId, messageId: delivery.messageId } }),
+    };
+  });
+
   const resolve: AgentComments["Service"]["resolve"] = Effect.fn("AgentComments.resolve")(
     function* (caller, commentId, note) {
-      const trimmed = note.replace(/\s+/gu, " ").trim();
-      if (trimmed === "") {
-        return yield* failure(caller, "empty-note", "Say in the note what you changed.");
-      }
-      if (trimmed.length > RESOLVE_NOTE_MAX) {
-        return yield* failure(
-          caller,
-          "empty-note",
-          `Keep the note to one line, ${RESOLVE_NOTE_MAX} characters at most.`,
-        );
-      }
-      const { view, state, delivery } = yield* sentComment(caller, commentId);
-      if (state === "resolved") {
-        return yield* failure(caller, "wrong-state", "This comment is already resolved.");
-      }
+      const { view, ...answer } = yield* answerable(
+        caller,
+        commentId,
+        note,
+        "Say in the note what you changed.",
+      );
       const resolved = yield* comments.resolve(caller.projectId, view.comment.id as CommentId, {
         by: "assistant",
-        note: trimmed,
         reply: caller.reply,
-        ...(delivery === undefined || view.comment.state !== "open"
-          ? {}
-          : { deliveredIn: { threadId: delivery.threadId, messageId: delivery.messageId } }),
+        ...answer,
       });
       return {
         commentId: resolved.comment.id,
@@ -449,7 +477,26 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return AgentComments.of({ list, picture, resolve });
+  const leaveOpen: AgentComments["Service"]["leaveOpen"] = Effect.fn("AgentComments.leaveOpen")(
+    function* (caller, commentId, note) {
+      const { view, ...answer } = yield* answerable(
+        caller,
+        commentId,
+        note,
+        "Say in the note why you could not fix it.",
+      );
+      const left = yield* comments.leaveOpen(caller.projectId, view.comment.id as CommentId, {
+        reply: caller.reply,
+        ...answer,
+      });
+      return {
+        commentId: left.comment.id,
+        message: "Left open: the user sees your note on the comment. Still say why in your reply.",
+      };
+    },
+  );
+
+  return AgentComments.of({ list, picture, resolve, leaveOpen });
 });
 
 export const layer = Layer.effect(AgentComments, make);

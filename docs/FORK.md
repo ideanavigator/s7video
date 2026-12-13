@@ -769,6 +769,22 @@ code is in `apps/server/src/comments/AgentComments.ts` and `pngCheck.ts`, the vi
 - `apps/web/src/components/chat/ComposerCommandMenu.browser.test.tsx`: one test and its
   screenshots.
 
+### Comment rows, names and keys (S7V-123)
+
+`video_comment_resolve` takes `open: true` to leave a comment open with why
+([how](internals/comments.md#the-assistants-tools)); the rows, the tab's label and the marks'
+colour are s7video code. Upstream files changed, each with a small, additive edit:
+
+- `apps/web/src/components/RightPanelTabs.tsx`: a press on the empty tab strip keeps focus in the
+  Editor (`keepEditorKeysOnStripPress`), and pressing the active Editor tab hands its keys back
+  (`handBackEditorKeys`), both from `lib/editorKeys.ts`. Tested in
+  `RightPanelTabs.focus.browser.test.tsx`.
+- `apps/web/src/index.css`: `--color-comment-mark`, so the marks have their own theme token.
+- `apps/web/src/themePalette.ts` and `themePalette.test.ts`: `--comment-mark` from the theme's
+  `comment.mark`.
+- `apps/server/src/provider/agentContextBudget.json`: the measured sizes (+74 bytes each for the
+  full and video tool lists).
+
 ## Media data assets (S7V-035)
 
 The timeline's waveform peaks and filmstrip tiles are files the media service writes per clip. They

@@ -120,4 +120,41 @@ describe("comment contracts", () => {
       expect(fileAccepts(record({ stillPath })), stillPath).toBe(false);
     }
   });
+
+  // S7V-123: "left open" is an optional key, so files move both ways without a version bump.
+  it("should read a comment file without the left-open field, and one with it", () => {
+    const sent = {
+      id: "c1",
+      createdAt: 1,
+      author: "you",
+      note: "make this brighter",
+      anchor: {
+        mediaId: "cam",
+        itemId: "i1",
+        sourceFrame: 120,
+        fps: { num: 30, den: 1 },
+        timelineFrame: 120,
+        copiesAtCreation: [],
+      },
+      state: "sent",
+      sent: { threadId: "t1", messageId: "m1", at: 2 },
+    };
+    const file = (record: Record<string, unknown>) => ({
+      format: "s7comments",
+      version: 1,
+      revision: 1,
+      comments: [record],
+    });
+    const leftOpen = { at: 3, threadId: "t1", runId: "r1", note: "I can't brighten it yet" };
+    const written = decodeFile(file({ ...sent, leftOpen }));
+    expect(written._tag === "Some" && written.value.comments[0]?.leftOpen).toEqual(leftOpen);
+    // A file from Sprint 07, or one an older app wrote back without the field: sent, no reason.
+    const older = decodeFile(file(sent));
+    expect(older._tag === "Some" && older.value.comments[0]).toMatchObject({ state: "sent" });
+    expect(older._tag === "Some" && "leftOpen" in older.value.comments[0]!).toBe(false);
+    expect(fileAccepts(file({ ...sent, leftOpen: { ...leftOpen, note: 4 } }))).toBe(false);
+    expect(
+      fileAccepts(file({ ...sent, leftOpen: { at: 3, note: "n".repeat(COMMENT_NOTE_MAX + 1) } })),
+    ).toBe(false);
+  });
 });
