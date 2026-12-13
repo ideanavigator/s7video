@@ -137,8 +137,8 @@ export class CommentService extends Context.Service<
     ) => Effect.Effect<CommentView, CommentsError>;
     /**
      * The assistant could not do a sent comment (S7V-123): it stays sent, with the reason and the
-     * reply that gave it. `deliveredIn` works as in `resolve`. A reopen, a send in another
-     * message, a resolve or a dismiss clears it.
+     * reply that gave it. `deliveredIn` works as in `resolve`. The creator's reopen, a send in
+     * another message, a resolve or a dismiss clears it.
      */
     readonly leaveOpen: (
       projectId: ProjectId,
@@ -151,7 +151,10 @@ export class CommentService extends Context.Service<
           | undefined;
       },
     ) => Effect.Effect<CommentView, CommentsError>;
-    /** A resolved or dismissed comment becomes open again. */
+    /**
+     * A resolved or dismissed comment, or a sent one the assistant left open, becomes open again;
+     * the left-open reason is cleared. Any other sent comment is refused.
+     */
     readonly reopen: (
       projectId: ProjectId,
       commentId: CommentId,
@@ -854,7 +857,8 @@ const make = Effect.gen(function* () {
     function* (projectId, commentId) {
       const reopenedAt = yield* Clock.currentTimeMillis;
       return yield* change(projectId, commentId, (comment) => {
-        if (comment.state !== "resolved" && comment.state !== "dismissed") {
+        const leftOpen = comment.state === "sent" && comment.leftOpen !== undefined;
+        if (comment.state !== "resolved" && comment.state !== "dismissed" && !leftOpen) {
           return Effect.fail(wrongState(projectId, "This comment is already open."));
         }
         const { resolution: _resolution, leftOpen: _leftOpen, ...rest } = comment;

@@ -614,6 +614,32 @@ describe("CommentService", () => {
     ),
   );
 
+  it.effect("should reopen a comment left open, but not a plain sent one", () =>
+    withProject((project) =>
+      Effect.gen(function* () {
+        const { comments, projectId, root } = project;
+        const made = yield* comment(project, 120, "make this brighter");
+        const { id } = made.comment;
+        yield* comments.markSent(projectId, [id], message);
+        const refused = yield* comments.reopen(projectId, id).pipe(Effect.flip);
+        assert.strictEqual(refused.reason, "wrong-state");
+        assert.strictEqual(refused.message, "This comment is already open.");
+
+        yield* comments.leaveOpen(projectId, id, { note: "I can't do colour yet" });
+        const reopened = yield* comments.reopen(projectId, id);
+        assert.strictEqual(reopened.comment.state, "open");
+        assert.notProperty(reopened.comment, "leftOpen");
+        assert.isNumber(reopened.comment.reopenedAt);
+        assert.notProperty(JSON.parse(readStore(root)).comments[0], "leftOpen");
+        // Open again, it is sent with the next message like any reopened comment.
+        const again = { ...message, messageId: MessageId.make("message-2") };
+        const resent = yield* comments.markSent(projectId, [id], again);
+        assert.strictEqual(resent[0]!.comment.state, "sent");
+        assert.deepInclude(resent[0]!.comment.sent, again);
+      }),
+    ),
+  );
+
   it.effect("should read a comment file without the left-open field, and one with it", () =>
     withProject((project) =>
       Effect.gen(function* () {

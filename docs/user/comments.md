@@ -60,8 +60,9 @@ Type **/** in the chat box and pick one of these before you send your comments:
 
 - If the assistant can't do what a comment asks (make the picture brighter, for example), it
   leaves that comment open and tells you why in its reply. Its row shows **Left open** with the
-  reason, such as "I can't make the picture brighter yet". It still counts as waiting. Sending it
-  again, reopening it or dismissing it clears the reason.
+  reason, such as "I can't make the picture brighter yet". It still counts as waiting. To ask
+  again, press the round arrow (**Reopen**) on its row: the reason goes, and you can change the
+  note, add it to chat and send it. Or dismiss it to put it aside.
 - A comment it answered without changing the edit shows **Resolved** instead of a version.
 - Not right? The round arrow (**Reopen**) on the comment's row brings it back. Change the note if
   it helps, add it to chat again and send: the assistant works on it only after you send it again.
@@ -94,7 +95,7 @@ Type **/** in the chat box and pick one of these before you send your comments:
 The Comments tab says how many comments are still waiting, for example **Comments · 2 waiting**.
 A comment waits until it is fixed, resolved or dismissed, as long as its moment is still in the
 edit. A comment whose moment was cut is listed but not counted. With none waiting the tab says
-**Comments**.
+**Comments**. When the Editor is too narrow for every tab, it says **Comments · 2**.
 
 ## Good to know
 

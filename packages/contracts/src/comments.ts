@@ -102,8 +102,8 @@ export type CommentResolution = typeof CommentResolution.Type;
 
 /**
  * The assistant could not do a sent comment and said why (S7V-123). The comment stays sent, so it
- * is still counted as waiting; a reopen, a new send, a resolve or a dismiss clears it. A file
- * without it reads as before, and an older app reading one with it drops it.
+ * is still counted as waiting. The creator's reopen (allowed for such a comment), a new send, a
+ * resolve or a dismiss clears it. An older app drops it; a file without it reads as before.
  */
 export const CommentLeftOpen = Schema.Struct({
   at: Schema.Int,

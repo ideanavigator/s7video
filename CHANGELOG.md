@@ -167,10 +167,11 @@ from; the per-ticket entries and how this file is compiled are in
   Versions and Media show several rows at once: the timeline folds to its ruler while one of them
   is open, and an arrow beside the tabs brings the tracks back. (S7V-122)
 - The Comments tab says what happened to each comment: one the assistant could not do says "Left
-  open" with its reason, and a cut comment you dismissed says "Dismissed". Cut comments' buttons
-  name their note, and the tab says how many comments are waiting ("Comments · 2 waiting"). After
-  a click on the bar above the Editor, on the Editor's own tab or on the player's position slider,
-  your keys still work in the Editor. (S7V-123)
+  open" with its reason, and you can reopen it to ask again; a cut comment you dismissed says
+  "Dismissed". Cut comments' buttons name their note, and the tab says how many comments are
+  waiting ("Comments · 2 waiting", or "Comments · 2" in a narrow Editor). After a click on the bar
+  above the Editor, on the Editor's own tab or on the player's position slider, your keys still
+  work in the Editor. (S7V-123)
 
 ### Removed
 

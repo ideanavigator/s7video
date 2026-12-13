@@ -215,7 +215,8 @@ Three video tools (S7V-085) call `apps/server/src/comments/AgentComments.ts` and
 `video_comment_resolve`. The first two read and work in plan mode; resolve refuses plan mode.
 With `open: true` (S7V-123) resolve instead leaves the comment `sent` with a `leftOpen` record:
 the assistant's one-line reason and the reply that gave it. It passes the same checks as a
-resolve. The comment still counts as waiting. A reopen, a resolve, a dismiss, or a send in a
+resolve. The comment still counts as waiting. The creator's reopen (the one way a `sent`
+comment can be reopened; a plain `sent` one is refused), a resolve, a dismiss, or a send in a
 message other than the one it was last sent in removes the record.
 
 - **Only what the creator sent, and only in the calling chat.** A comment that was never sent in
@@ -301,7 +302,7 @@ tools and the one sentence in the video edit line, and the creator's own words d
 A `sent` comment may carry `leftOpen` (above); the file's version stays 1, as the key is
 optional and an older app drops it when it reads the file.
 Only an open comment's note and drawing can change. The assistant can resolve only a comment the
-creator sent (above). Reopening makes it `open` again. It is not tagged again by itself: the creator uses Add to chat, and it goes out when that message is sent.
+creator sent (above). Reopening makes a resolved, dismissed or left-open comment `open` again. It is not tagged again by itself: the creator uses Add to chat, and it goes out when that message is sent.
 
 `comments.subscribe` sends the list again after every change to the comments **or to the edit**,
 since an edit changes the places.

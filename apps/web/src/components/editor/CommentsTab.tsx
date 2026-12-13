@@ -288,7 +288,9 @@ function CommentRow(
   const name = nameOf(view, fps);
   const statusLine = statusLineOf(view);
   const tabIndex = props.current ? 0 : -1;
-  const closed = comment.state === "resolved" || comment.state === "dismissed";
+  // One the assistant left open can be reopened, so its note can be changed and sent again.
+  const reopenable =
+    comment.state === "resolved" || comment.state === "dismissed" || leftOpenOf(view) !== undefined;
   // An open comment whose tag waits in the chat box is on its way; without one it is "Not sent".
   const inChat = comment.state === "open" && time !== null && props.tagged;
   const inQueue = comment.state === "open" && !inChat && props.queued;
@@ -458,7 +460,7 @@ function CommentRow(
                 <PencilIcon aria-hidden />
               </IconAction>
             ) : null}
-            {closed ? (
+            {reopenable ? (
               <IconAction
                 label={`Reopen ${name}`}
                 tabIndex={tabIndex}
