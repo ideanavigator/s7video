@@ -61,6 +61,34 @@ describe("deriveTimelineMinimapItems", () => {
       "0:11 cut this look-away 0:03 make this caption bigger fix these",
     );
   });
+
+  // s7video (S7V-124): a hand-typed link inside another leaves no markup behind.
+  it("shows a nested or broken context link as words, with no markup or brackets", () => {
+    const at = "2026-10-01T00:00:00Z";
+    const items = deriveTimelineMinimapItems([
+      {
+        kind: "message",
+        id: "nested",
+        createdAt: at,
+        showAssistantMeta: false,
+        showAssistantTimestamp: false,
+        showAssistantCopyButton: false,
+        assistantCopyStreaming: false,
+        message: {
+          id: MessageId.make("nested"),
+          role: "user",
+          text: "[outer [0:02 cut](t3-context://v1/video-comment/video-comment_a) more](t3-context://v1/video-comment/video-comment_b) and [x](t3-context://v1/Bad Kind/y) fix",
+          runId: null,
+          streaming: false,
+          createdAt: at,
+          updatedAt: at,
+        },
+      },
+    ]);
+    const label = resolveTimelineMinimapPreview(items[0]!)?.userText;
+    expect(label).toBe("outer 0:02 cut more and x fix");
+    expect(label).not.toMatch(/t3-context|[[\]()]/);
+  });
 });
 
 describe("resolveTimelineMinimapPreview", () => {
