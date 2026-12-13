@@ -5,9 +5,10 @@
  * keys. The real tab strip and chat shortcuts, with a stand-in Editor that owns its keys.
  */
 import { useEffect, useRef, useState } from "react";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
 import { EDITOR_KEYS_FOCUS_EVENT } from "~/lib/editorKeys";
 import { act, render } from "../../test/render";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
@@ -207,11 +208,12 @@ it("should hand the keys back to the Editor on a press of its own tab", async ()
   expect(typed).toEqual([]);
 });
 
-it("should still start a tab drag while the Editor has the keys", async () => {
+it("should still drag a tab to its new place while the Editor has the keys", async () => {
   await page.viewport(1440, 900);
+  const moved = vi.fn();
   await using _screen = await render(
     <div className="flex h-screen w-[560px] flex-col">
-      <RightPanelTabs {...tabsProps(<Editor splits={[]} />)} onMoveSurface={none} />
+      <RightPanelTabs {...tabsProps(<Editor splits={[]} />)} onMoveSurface={moved} />
     </div>,
     { router: false },
   );
@@ -240,5 +242,7 @@ it("should still start a tab drag while the Editor has the keys", async () => {
   // Over the Diff tab, which makes room for it.
   await expect.poll(() => other.style.transform).not.toBe("");
   await fire(document, "pointerup", to.left + to.width / 2);
+  // The drop lands: the Editor tab moves to the Diff tab's place.
+  expect(moved).toHaveBeenCalledWith("editor", 1);
   expect(document.activeElement).toBe(timeline());
 });

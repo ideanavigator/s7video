@@ -388,6 +388,8 @@ const maximized = (thread: ScopedThreadRef) =>
  */
 function Stage(props: {
   readonly thread?: ScopedThreadRef | undefined;
+  /** The right panel's width; 60% of the room beside the sidebar when not given. */
+  readonly panelPx?: number | undefined;
   readonly children: ReactNode;
 }) {
   const { thread } = props;
@@ -407,7 +409,10 @@ function Stage(props: {
             Chat column (stand-in)
           </div>
         )}
-        <div className="flex h-full flex-col" style={{ width: wide ? "100%" : "60%" }}>
+        <div
+          className="flex h-full flex-col"
+          style={{ width: wide ? "100%" : props.panelPx !== undefined ? props.panelPx : "60%" }}
+        >
           <div className="flex h-[52px] shrink-0 items-center border-b px-3 text-sm text-muted-foreground">
             Panel tabs (stand-in)
           </div>
@@ -419,8 +424,8 @@ function Stage(props: {
 }
 
 /** A new panel element each time, so a rerender reads the mocked stores again. */
-const stage = (thread?: ScopedThreadRef) => (
-  <Stage thread={thread}>
+const stage = (thread?: ScopedThreadRef, panelPx?: number) => (
+  <Stage thread={thread} panelPx={panelPx}>
     <EditorPanel environmentId={environmentId} projectId={projectId} threadRef={thread} />
   </Stage>
 );
@@ -3068,13 +3073,24 @@ describe("comment rows, names and keys (S7V-123)", () => {
     expect(mainOf(rows.leftOpen)!.getAttribute("aria-label")).toBe(
       "Go to comment at 0:11: make this part brighter. Left open. I can't make the picture brighter yet",
     );
-    // Still sent: only Dismiss and Delete, as for any sent comment.
+    // Left open, it can be reopened to change the note and send it again; a plain sent one can't.
     expect(namesIn(rows.leftOpen).slice(1)).toEqual([
+      "Reopen comment at 0:11",
       "Dismiss comment at 0:11",
       "Delete comment at 0:11",
     ]);
     expect(badgeOf(rows.sent)).toBe("Sent");
     expect(statusOf(rows.sent)).toBeNull();
+    expect(namesIn(rows.sent).slice(1)).toEqual([
+      "Dismiss comment at 0:09",
+      "Delete comment at 0:09",
+    ]);
+    commands.reopen.mockResolvedValue(success(withState(rows.leftOpen, "open")));
+    await rowOf(rows.leftOpen).getByRole("button", { name: "Reopen comment at 0:11" }).click();
+    expect(commands.reopen).toHaveBeenCalledWith({
+      environmentId,
+      input: { projectId, commentId: rows.leftOpen.comment.id },
+    });
 
     // A cut comment put aside says so, and still says its moment was cut (A16).
     expect(badgeOf(rows.cut)).toBe("Cut");
@@ -3164,27 +3180,45 @@ describe("comment rows, names and keys (S7V-123)", () => {
     expect(outer.bottom).toBeLessThanOrEqual(view_.bottom);
   });
 
-  it("should fit the tab's label whole beside the arrow at 1180x760, up to 99+", async () => {
+  it("should fit the tab's label whole beside the arrow at 1180x760 and in the narrowest panel, up to 99+", async () => {
     await page.viewport(1180, 760);
     reset();
-    for (const count of [5, 120]) {
+    // The default panel says "waiting"; the narrowest (359 px, the panel's least width) drops the
+    // word so the Media tab stays in sight. The tab's name keeps it either way.
+    for (const [panelPx, count, text] of [
+      [undefined, 5, "Comments · 5 waiting"],
+      [undefined, 120, "Comments · 99+ waiting"],
+      [359, 4, "Comments · 4"],
+      [359, 120, "Comments · 99+"],
+    ] as const) {
       setComments(Array.from({ length: count }, (_, index) => view({ frame: index * 5 })));
-      await using screen = await layout();
+      await using screen = await render(stage(undefined, panelPx), { router: false });
       const tab = screen.getByRole("tab", {
-        name: count > 99 ? "Comments, 99+ waiting" : "Comments, 5 waiting",
+        name: count > 99 ? "Comments, 99+ waiting" : `Comments, ${count} waiting`,
       });
       await tab.click();
       await expect
         .element(screen.getByRole("button", { name: "Show the timeline's tracks" }))
         .toBeVisible();
+      await expect.poll(() => (tab.element() as HTMLElement).innerText).toBe(text);
       const list = document.querySelector<HTMLElement>("[role=tablist]")!;
       expect(list.scrollWidth).toBeLessThanOrEqual(list.clientWidth);
+      const box = list.getBoundingClientRect();
       for (const each of list.querySelectorAll<HTMLElement>("[role=tab]")) {
         expect(each.scrollWidth).toBeLessThanOrEqual(each.clientWidth);
+        expect(each.getBoundingClientRect().right).toBeLessThanOrEqual(box.right + 0.5);
       }
-      expect(tab.element().textContent).toBe(
-        count > 99 ? "Comments · 99+ waiting" : "Comments · 5 waiting",
-      );
+    }
+    // Between the two, every width settles on one form with no tab pushed out of sight. The choice
+    // is measured as if "waiting" showed, so showing or hiding it can't change the answer.
+    setComments(Array.from({ length: 120 }, (_, index) => view({ frame: index * 5 })));
+    for (let panelPx = 359; panelPx <= 479; panelPx += 8) {
+      await using screen = await render(stage(undefined, panelPx), { router: false });
+      await screen.getByRole("tab", { name: "Comments, 99+ waiting" }).click();
+      const list = document.querySelector<HTMLElement>("[role=tablist]")!;
+      await expect
+        .poll(() => list.scrollWidth - list.clientWidth, { message: `${panelPx} px` })
+        .toBeLessThanOrEqual(0);
     }
   });
 
@@ -3304,7 +3338,8 @@ describe("comment rows, names and keys (S7V-123)", () => {
       ["Undo last mark", null],
       ["Clear marks", null],
     ]);
-    // In page order: the tools, then the note, then Cancel and Save.
+    // In page order: the tools, Cancel and Save, then the note last (Shift+Tab from the note
+    // reaches Save; Tab leaves the bar).
     expect([...bar.querySelectorAll("button, textarea")].map(nameOf)).toEqual([
       BOX,
       ARROW,
@@ -3412,6 +3447,26 @@ describe("comment rows, names and keys (S7V-123)", () => {
         await userEvent.keyboard("{Shift}");
         await act(() => mainOf(rows.fixed)!.focus());
         await page.screenshot({ path: `${ROW_SHOTS}/06-first-row-focus-ring-${name}-${w}.png` });
+      },
+    );
+
+    it.each(sizes.filter(([, w]) => w === 1180))(
+      "the tab's label in the narrowest panel, with 4 and 99+ waiting (%s, %i)",
+      async (name, w, h) => {
+        await page.viewport(w, h);
+        using _theme = appTheme(name);
+        reset();
+        for (const count of [4, 120]) {
+          setComments(Array.from({ length: count }, (_, index) => view({ frame: index * 5 })));
+          await using screen = await render(stage(threadA, 359), { router: false });
+          await screen.getByRole("tab", { name: /^Comments/u }).click();
+          await expect
+            .element(screen.getByRole("tab", { name: count > 99 ? /99\+ waiting/u : /4 waiting/u }))
+            .toBeVisible();
+          await page.screenshot({
+            path: `${ROW_SHOTS}/07-narrowest-panel-${count > 99 ? "99plus" : count}-${name}-359.png`,
+          });
+        }
       },
     );
   });
