@@ -2588,9 +2588,10 @@ code {
 /* s7video (S7V-084): a comment tag takes a line of its own in the chat box, as it does in a sent
    message (`VideoCommentChip`), so two tags, or a tag and the words typed after it, never read as
    one sentence. It stays inline and fills the line but for the space that follows every tag: a
-   block, or the whole line, would push that space onto a blank line of its own. */
+   block, or the whole line, would push that space onto a blank line of its own. `1ch` holds that
+   space in any prompt font, monospace too (S7V-124). */
 .composer-tiptap [data-node-view-wrapper]:has([data-video-comment]) {
-  width: calc(100% - 0.35em);
+  width: calc(100% - 1ch);
 }
 
 /* With many tags the chat box stops at half a line, so the cut line shows there are more below. */
