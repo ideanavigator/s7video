@@ -90,8 +90,8 @@ Each version's placements are cached by its object id, which never changes: 100 
 - **A comment never waits on its picture.** Bytes that are not a PNG, are over 4 MB or can't be
   written are left out, and the comment is saved with no `stillPath`. The Editor does the same
   from its side: the frame is asked for once per attempt, and a slow or failed one (far into an
-  MPEG-TS or MPEG-PS clip `edit.frame` can take 25 s and then fail, holding the render slot) saves
-  the note alone and says so. Nothing retries in a loop.
+  MPEG-TS or MPEG-PS clip whose timestamps jump, `edit.frame` reads from the start and can take
+  25 s and then fail, holding the render slot) saves the note alone and says so. Nothing retries in a loop.
 - **`comments.still` reads it back** as base64, from the real path with `openMediaFile` (no link
   followed) and only if it is a PNG; otherwise `no-picture`. The path comes from the id, never
   from the stored text.
@@ -278,8 +278,8 @@ message other than the one it was last sent in removes the record.
   the pixel data: the store checks only the signature, and a picture a provider cannot decode
   fails the whole reply. A comment with no sound picture gets its frame drawn through
   [`edit.frame`](edit-frame.md) at the moment it plays now, and the result says the marks are not
-  on it. That is one attempt: far into an MPEG-TS or MPEG-PS clip it can take 25 s and fail, and
-  the failure tells the assistant to go on from the note.
+  on it. That is one attempt: far into an MPEG-TS or MPEG-PS clip whose timestamps jump it can
+  take 25 s and fail, and the failure tells the assistant to go on from the note.
 - **The tool serves pictures the message went without, but not one the creator removed.** A
   picture past the tenth comment, or for an assistant that takes no pictures with a message, can
   be fetched. When the newest message of the calling chat that carried the comment has

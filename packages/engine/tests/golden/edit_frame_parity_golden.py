@@ -27,6 +27,14 @@ the earliest stream it reads and re-bases them after a seek, so ``edit.frame`` r
 start with their sound, as the export does: **every** frame is bit for bit the export graph's, and
 sampled frames match the H.264 export loosely.
 
+**Long camcorder clips (S7V-117).** ``edit.frame`` seeks MPEG-TS and MPEG-PS files on their own
+timestamps (``-copyts``) and subtracts the export's time origin. Synthetic MPEG-TS clips with a
+keyframe every 6.25 s, with 33-bit timestamps that wrap before the frame, and with a 60 s jump in
+their timestamps (read from the start, as the export reads it): **every** frame bit for bit the
+export graph's (no H.264 comparison: the MPEG-2 sources are too soft for its 0.95). Opt-in, ``S7VIDEO_GOLDEN_LONG=1``: a 20-minute 1080p H.264 MPEG-TS at 23.976 fps
+with its sound 0.71 s before the picture (made once by the developer's FFmpeg into the test-media
+cache, 1.3 GB), sampled 19:50 in, heard and muted, bit for bit, each picture under 5 s (median).
+
 **HDR.** A synthetic HLG clip: the still is the export graph's tone-mapped frame.
 
 No stored reference: both sides are drawn by the FFmpeg under test, the developer's or the
@@ -63,6 +71,10 @@ RAMP_ZOOM = (6, {"scale": 2.0, "anchorX": 0.5, "anchorY": 0.35, "rampFrames": 6}
 CANVASES = [(1080, 1920, "track"), (1080, 1080, "track"), (1920, 1080, "transcript")]
 LOOSE_SSIM = 0.95
 MAX_SECONDS = 1.0
+#: S7V-117 AC-1: a picture 20 minutes into a long 1080p MPEG-TS clip.
+LONG = os.environ.get("S7VIDEO_GOLDEN_LONG") == "1"
+LONG_RECIPE = 1
+LONG_MAX_SECONDS = 5.0
 
 
 @pytest.fixture(autouse=True)
@@ -270,3 +282,82 @@ def test_hdr_source_is_tone_mapped_as_the_export_does(tmp_path: Path, capsys: py
     assert [frame for frame in frames if still_pixels(stills[frame]) != reference[frame]] == []
     scores = _assert_loose(stills, _exported_frames(edit, frames, tmp_path))
     _say(capsys, f"HDR: {len(frames)} frames bit-exact", scores)
+
+
+def _joined(path: Path, width: int, height: int) -> Path:
+    """Two recordings in one MPEG-TS file, the second 60 s later on the file's clock."""
+    parts = [
+        _synthetic(path.with_name(f"part-{index}.ts"), f"testsrc2=s={width // 2}x{height // 2}:r=25:d=6,scale={width}:{height}",
+                   ["-c:v", "mpeg2video", "-q:v", "4", "-g", "15", "-bf", "2", "-c:a", "mp2", *extra], offset="0.31", seconds=6)
+        for index, extra in enumerate([[], ["-output_ts_offset", "60"]])
+    ]
+    path.write_bytes(b"".join(part.read_bytes() for part in parts))
+    return path
+
+
+@pytest.mark.parametrize("case", ["keyframe-gap", "wrap", "jump"])
+def test_every_frame_of_awkward_transport_streams(tmp_path: Path, capsys: pytest.CaptureFixture[str], case: str) -> None:
+    width, height = 540, 960
+    video = f"testsrc2=s={width // 2}x{height // 2}:r=25:d=20,scale={width}:{height}"
+    mpeg2 = ["-c:v", "mpeg2video", "-q:v", "4", "-bf", "2", "-c:a", "mp2"]
+    if case == "jump":
+        source, ranges = _joined(tmp_path / "joined.ts", width, height), [(150, 170), (200, 240)]
+    elif case == "wrap":
+        # The 33-bit timestamps wrap about 10.7 s in.
+        source = _synthetic(tmp_path / "wrap.ts", video, [*mpeg2, "-g", "15", "-output_ts_offset", "95433"], offset="0.31", seconds=20)
+        ranges = [(300, 340), (360, 380)]
+    else:
+        # A keyframe every 6 s: a one-second head start alone lands on the next one.
+        source = _synthetic(tmp_path / "gop.ts", video, [*mpeg2, "-g", "150", "-sc_threshold", "1000000000"], offset="0.31", seconds=20)
+        ranges = [(300, 340), (420, 440)]
+    edit = make_edit(source=source, ranges=ranges, fps=Fraction(30), duration_frames=10_000, width=width, height=height)
+    total = sum(end - start for start, end in ranges)
+    reference = reference_stills(edit, list(range(total)), tmp_path)
+    stills = {frame: _still(edit, frame, tmp_path, maxSide=edit_frame.MAX_SIDE)[0] for frame in range(total)}
+    assert [frame for frame, path in stills.items() if still_pixels(path) != reference[frame]] == []
+    with capsys.disabled():
+        print(f"\nedit-frame-parity MPEG-TS {case}, 25 in 30: {total} frames bit-exact")
+
+
+def _long_camcorder() -> Path:
+    """The 20-minute clip, made once into the test-media cache (never the repo)."""
+    path = harness.media_dir() / "synth" / f"long-camcorder-v{LONG_RECIPE}.ts"
+    if path.is_file():
+        return path
+    ffmpeg = harness._tool("ffmpeg")
+    if b"libx264" not in subprocess.run([ffmpeg, "-hide_banner", "-encoders"], capture_output=True, check=True).stdout:
+        pytest.skip("making the long clip needs an FFmpeg with libx264 (the developer's)")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_name(f"{path.stem}.part.ts")
+    subprocess.run(
+        [ffmpeg, "-v", "error", "-y", "-itsoffset", "0.71", "-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=24000/1001:d=1200",
+         "-f", "lavfi", "-i", "sine=r=48000:d=1201", "-c:v", "libx264", "-preset", "veryfast", "-b:v", "8M", "-g", "12", "-bf", "2",
+         "-c:a", "aac", "-b:a", "128k", str(partial)],
+        check=True,
+    )
+    os.replace(partial, path)
+    return path
+
+
+@pytest.mark.skipif(not LONG, reason="opt-in (S7VIDEO_GOLDEN_LONG=1): makes and caches a 20-minute 1080p clip, 1.3 GB")
+@pytest.mark.parametrize("muted", [False, True], ids=["heard", "muted"])
+def test_a_picture_20_minutes_into_a_camcorder_clip(tmp_path: Path, capsys: pytest.CaptureFixture[str], muted: bool) -> None:
+    source = _long_camcorder()
+    width, height = 1920, 1080
+    # 19:50 into the clip, in a 30 fps edit.
+    edit = make_edit(source=source, ranges=[(35_700, 35_760)], fps=Fraction(30), duration_frames=36_000, width=width, height=height)
+    for item in edit["tracks"][0]["items"]:
+        item["muted"] = muted
+    frames = list(range(0, 60, 5))
+    reference = reference_stills(edit, frames, tmp_path)
+    seconds: list[float] = []
+    for frame in frames:
+        still, took = _still(edit, frame, tmp_path, maxSide=edit_frame.MAX_SIDE)
+        assert still_pixels(still) == reference[frame], frame
+        seconds.append(took)
+    median = statistics.median(seconds)
+    first_three = statistics.median(seconds[:3])
+    with capsys.disabled():
+        print(f"\nedit-frame-parity long camcorder ({'muted' if muted else 'heard'}): {len(frames)} frames 19:50 in bit-exact; "
+              f"median {median:.2f} s (first three {first_three:.2f} s), max {max(seconds):.2f} s per picture")
+    assert median < LONG_MAX_SECONDS, seconds

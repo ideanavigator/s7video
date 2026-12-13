@@ -110,6 +110,22 @@ def _require(present: bool, feature: str, purpose: str) -> None:
 
 
 @dataclass(frozen=True)
+class FileClock:
+    """A source without a steady origin, as its file times it: seconds on the file's own clock."""
+
+    container_start: Fraction
+    video_start: Fraction
+    #: Absolute stream indexes of the first video and audio streams, which the export reads.
+    video_stream: int
+    video_time_base: Fraction
+    audio_start: Fraction | None = None
+    audio_stream: int | None = None
+    audio_time_base: Fraction | None = None
+    #: Where the file ends, as FFprobe estimates it from the last timestamps; None when unknown.
+    end: Fraction | None = None
+
+
+@dataclass(frozen=True)
 class Source:
     path: str
     #: Seconds from the container start (FFmpeg's time origin) to the first video frame.
@@ -119,8 +135,11 @@ class Source:
     #: No colour matrix tag: read as Rec.709 (media-standards.md), not swscale's BT.601 default.
     untagged_matrix: bool = False
     #: The container keeps one time origin whichever streams are read and through a seek (MP4, MOV,
-    #: Matroska, WebM). MPEG-TS and MPEG-PS do not, so `edit.frame` never seeks in the others.
+    #: Matroska, WebM). MPEG-TS and MPEG-PS do not, so `edit.frame` seeks the others on the file's
+    #: own timestamps (``clock``), or reads them from the start.
     steady_origin: bool = False
+    #: Without a steady origin: the stream starts `edit.frame`'s seek needs (S7V-117).
+    clock: FileClock | None = None
 
 
 @dataclass(frozen=True)
@@ -272,6 +291,11 @@ class Input:
     #: `edit.frame` only: whole seconds to seek before decoding. The graph then counts frames from
     #: the container start, not from the first video frame (``first_grid``).
     seek_seconds: int | None = None
+    #: `edit.frame` on a source without a steady origin (S7V-117): FFmpeg keeps the file's own
+    #: timestamps (`-copyts`) and seeks ``seek_from`` seconds past the container start; the graph
+    #: subtracts ``origin``, the export's time origin on the file's clock, and counts from it.
+    origin: Fraction | None = None
+    seek_from: Fraction = Fraction(0)
 
 
 def assign_inputs(plan: Plan) -> tuple[list[Input], list[int | None]]:
@@ -311,7 +335,12 @@ def segment_at(plan: Plan, frame: int) -> Segment | None:
 def first_grid(source: Source, rate: Fraction) -> int:
     """Where ``fps`` puts the source's first frame, in frames at ``rate`` from the container start:
     its rounding (to nearest, halves up). A segment's ``source_in`` counts from this frame."""
-    return math.floor(source.video_offset * rate + Fraction(1, 2))
+    return grid_at(source.video_offset, rate)
+
+
+def grid_at(offset: Fraction, rate: Fraction) -> int:
+    """Where ``fps`` puts a first frame ``offset`` seconds after the time origin, in frames at ``rate``."""
+    return math.floor(offset * rate + Fraction(1, 2))
 
 
 def _rate(value: Fraction) -> str:
@@ -379,6 +408,14 @@ def _grid_chain(plan: Plan, entry: Input) -> str:
     base, and ``start_time=0`` makes ``fps`` round them as the export's does (any other start moves
     its rounding by a fraction of a source tick) and count from the container start, repeating
     the first decoded frame up to the seek."""
+    if entry.origin is not None:
+        # `showinfo` reports the first decoded frame, which `edit.frame` checks. The origin is a
+        # whole number of ticks of the file's clock, so `round` makes the subtraction exact.
+        origin = entry.origin
+        return (
+            f"showinfo=checksum=0,setpts=PTS-round({origin.numerator}/{origin.denominator}/TB),"
+            f"fps={_rate(plan.rate)}:start_time=0"
+        )
     if entry.seek_seconds is None:
         return f"fps={_rate(plan.rate)}"
     restore = f"setpts=PTS+{entry.seek_seconds}/TB," if entry.seek_seconds else ""
@@ -590,7 +627,7 @@ def _probe_source(path: str, job: JobContext) -> Source:
     info = ffprobe_json(
         [
             "-show_entries",
-            "format=start_time,format_name:stream=index,codec_type,start_pts,time_base,color_transfer,color_space"
+            "format=start_time,format_name,duration:stream=index,codec_type,start_pts,time_base,color_transfer,color_space"
             ":stream_disposition=attached_pic",
             path,
         ],
@@ -609,13 +646,50 @@ def _probe_source(path: str, job: JobContext) -> Source:
         video_start = int(video.get("start_pts") or 0) * time_base
     except (TypeError, ValueError):
         container_start = video_start = Fraction(0)
+    steady = (info.get("format") or {}).get("format_name") in STEADY_ORIGIN_FORMATS
     return Source(
         path=path,
         video_offset=max(Fraction(0), video_start - container_start),
         has_audio=any(s.get("codec_type") == "audio" for s in streams),
         hdr=video.get("color_transfer") in HDR_TRANSFERS,
         untagged_matrix=video.get("color_space") in (None, "", "unknown"),
-        steady_origin=(info.get("format") or {}).get("format_name") in STEADY_ORIGIN_FORMATS,
+        steady_origin=steady,
+        clock=None if steady else _file_clock(info, video, streams),
+    )
+
+
+def _stream_start(stream: dict[str, Any]) -> Fraction | None:
+    time_base = timebase.parse_rational(stream.get("time_base"))
+    try:
+        return int(stream["start_pts"]) * time_base if time_base else None
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _file_clock(info: dict[str, Any], video: dict[str, Any], streams: list[dict[str, Any]]) -> FileClock | None:
+    """The starts of the streams the export reads, on the file's clock; none when one is unknown."""
+    audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    video_start = _stream_start(video)
+    audio_start = _stream_start(audio) if audio is not None else None
+    try:
+        container_start = Fraction((info.get("format") or {})["start_time"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if video_start is None or (audio is not None and audio_start is None):
+        return None
+    try:
+        end: Fraction | None = container_start + Fraction((info.get("format") or {})["duration"])
+    except (KeyError, TypeError, ValueError):
+        end = None
+    return FileClock(
+        container_start,
+        video_start,
+        int(video["index"]),
+        timebase.parse_rational(video.get("time_base")) or Fraction(0),
+        audio_start,
+        int(audio["index"]) if audio is not None else None,
+        timebase.parse_rational(audio.get("time_base")) if audio is not None else None,
+        end,
     )
 
 
@@ -695,7 +769,11 @@ def probe_sources(plan: Plan, edit: dict[str, Any], project_dir: str, job: JobCo
 def video_input_args(plan: Plan, inputs: list[Input]) -> list[str]:
     args: list[str] = []
     for entry in inputs:
-        if entry.seek_seconds is None:
+        if entry.origin is not None:
+            args.append("-copyts")
+            if entry.seek_from > 0:
+                args += ["-ss", _seconds(entry.seek_from), "-noaccurate_seek"]
+        elif entry.seek_seconds is None:
             args += ["-t", _seconds(entry.read_seconds)]
         elif entry.seek_seconds:
             # No ``-t``: with a seek FFmpeg 7.1 then writes no frame; ``-frames:v`` ends the run.

@@ -265,6 +265,8 @@ from; the per-ticket entries and how this file is compiled are in
   dismiss and reopen the comment before it goes. (S7V-120)
 - A caption fix reads exactly as asked, even where the speech model timed two words onto one
   instant. A neighbouring word could, rarely, vanish or stay. (S7V-119)
+- A comment far into a long camcorder clip gets its picture in a few seconds. The picture used to
+  time out after 14 minutes into such a clip. (S7V-117)
 
 ### Security
 

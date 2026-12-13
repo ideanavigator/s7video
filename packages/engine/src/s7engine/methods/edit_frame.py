@@ -14,21 +14,27 @@ the same grid (``export._grid_chain``), so sources at another rate than the edit
 
 That holds only where the container keeps one time origin (``Source.steady_origin``: MP4, MOV,
 Matroska, WebM). In MPEG-TS and MPEG-PS FFmpeg moves the origin with the streams it reads and
-re-bases timestamps after a seek, so any other source is decoded from its start as the export
-decodes it, reading the sound the export reads (``origin_chain``). That costs the decoding of
-everything before the frame.
+re-bases timestamps after a seek. There (S7V-117) FFmpeg keeps the file's own timestamps
+(``-copyts``) and the graph subtracts the origin the export reads (``seek_plan``), seeking to a
+keyframe found by one packet scan. When the scan finds a timestamp jump or no keyframe early
+enough, or the first decoded frame comes too late, the source is decoded from its start as the
+export decodes it, reading the sound the export reads (``origin_chain``). That costs the decoding
+of everything before the frame.
 """
 
 from __future__ import annotations
 
+import math
 import os
+import re
 import shutil
 import tempfile
 import threading
+from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
-from ..ffmpeg import run_tool
+from ..ffmpeg import run_tool, run_tool_output
 from ..jobs import JobContext
 from ..rpc import INVALID_PARAMS, MEDIA_ERROR, OUTPUT_ERROR, Method, RpcError
 from ..zoom import Zoom, scale_at
@@ -40,12 +46,38 @@ DEFAULT_MAX_SIDE = 960
 MAX_SIDE = 1920
 #: Seconds decoded before the frame, so ``fps`` has the frame before it whatever the source's rate.
 SEEK_LEAD_SECONDS = 1
+#: A step in a stream's timestamps the seek does not trust. The export lets FFmpeg mend jumps in
+#: MPEG-TS and MPEG-PS files (over 10 s forward, or 0.1 s back), which ``-copyts`` turns off.
+JUMP_SECONDS = 5
+#: How far past the frame the packet scan reads.
+SCAN_PAST_SECONDS = 1
 
 
-def frame_plan(plan: export.Plan, frame: int) -> tuple[export.Plan, list[export.Input], list[int | None]]:
+@dataclass(frozen=True)
+class Packet:
+    stream: int
+    pts: Fraction | None
+    dts: Fraction | None
+    key: bool
+
+
+@dataclass(frozen=True)
+class SeekPlan:
+    """A seek in a source without a steady origin: on the file's clock, in seconds."""
+
+    #: The export's time origin: the earliest start of the streams it reads.
+    origin: Fraction
+    #: Where FFmpeg's ``-ss`` goes, past the container start (0: no seek).
+    seek_from: Fraction
+
+
+def frame_plan(
+    plan: export.Plan, frame: int, seek: SeekPlan | None = None
+) -> tuple[export.Plan, list[export.Input], list[int | None]]:
     """The export's plan cut down to timeline frame ``frame`` alone, with its input and assignment.
 
-    ``plan.sources`` must hold the source under the frame (none is needed in a gap).
+    ``plan.sources`` must hold the source under the frame (none is needed in a gap). ``seek`` is
+    for a source without a steady origin; without it such a source is read from its start.
     """
     segment = export.segment_at(plan, frame)
     if segment is None:
@@ -56,7 +88,11 @@ def frame_plan(plan: export.Plan, frame: int) -> tuple[export.Plan, list[export.
     local = frame - segment.timeline_start
     source = plan.sources[segment.media]
     zoom = segment.zoom and Zoom(scale_at(segment.zoom, local), segment.zoom.anchor_x, segment.zoom.anchor_y)
-    if source.steady_origin:
+    if seek is not None and source.clock is not None:
+        # Counted from the export's origin, on the file's own timestamps.
+        grid = export.grid_at(source.clock.video_start - seek.origin, plan.rate) + segment.source_in + local
+        entry = export.Input(segment.media, Fraction(0), origin=seek.origin, seek_from=seek.seek_from)
+    elif source.steady_origin:
         # The frame's place on the source's grid, counted from the container start as FFmpeg's seek is.
         grid = export.first_grid(source, plan.rate) + segment.source_in + local
         entry = export.Input(segment.media, Fraction(0), max(0, int(Fraction(grid) / plan.rate) - SEEK_LEAD_SECONDS))
@@ -69,6 +105,89 @@ def frame_plan(plan: export.Plan, frame: int) -> tuple[export.Plan, list[export.
     return only, [entry], [0]
 
 
+def reads_sound(plan: export.Plan, frame: int) -> bool:
+    """Whether the export reads the sound of the input under the frame: one of that input's items
+    is not muted. It moves an MPEG-TS or MPEG-PS file's time origin."""
+    segment = export.segment_at(plan, frame)
+    if segment is None or segment.media is None or not plan.sources[segment.media].has_audio:
+        return False
+    _, assignment = export.assign_inputs(plan)
+    index = assignment[plan.segments.index(segment)]
+    return any(not other.muted for other, used in zip(plan.segments, assignment, strict=True) if used == index)
+
+
+def export_origin(clock: export.FileClock, heard: bool) -> Fraction:
+    """The export's time origin on the file's clock: FFmpeg starts an MPEG-TS or MPEG-PS input at
+    the earliest start of the streams it reads, the picture and, when heard, the sound."""
+    if heard and clock.audio_start is not None:
+        return min(clock.video_start, clock.audio_start)
+    return clock.video_start
+
+
+def seek_plan(clock: export.FileClock, heard: bool, packets: list[Packet], want: Fraction) -> SeekPlan | None:
+    """Where to seek for a frame ``want`` seconds after the export's origin, or None to read from
+    the start: a timestamp jump in a stream the export reads, no keyframe early enough, or a
+    picture whose timestamps stop short of the frame before the file's end (FFprobe's scan stops
+    at a jump forward without listing it)."""
+    audio = clock.audio_stream if heard and clock.audio_start is not None else None
+    origin = export_origin(clock, heard)
+    if audio is not None and abs(origin - clock.video_start) > JUMP_SECONDS:
+        return None
+    last: dict[int, Fraction] = {}
+    keyframe: Packet | None = None
+    reached = False
+    for packet in packets:
+        if packet.stream not in (clock.video_stream, audio):
+            continue
+        if packet.dts is not None:
+            before = last.get(packet.stream)
+            if before is not None and not 0 <= packet.dts - before <= JUMP_SECONDS:
+                return None
+            last[packet.stream] = packet.dts
+        if packet.stream == clock.video_stream and packet.pts is not None:
+            reached = reached or packet.pts - origin >= want or (clock.end is not None and packet.pts >= clock.end - SEEK_LEAD_SECONDS)
+        if (
+            packet.stream == clock.video_stream
+            and packet.key
+            and packet.pts is not None
+            and packet.pts - origin <= want - SEEK_LEAD_SECONDS
+        ):
+            keyframe = packet
+    if keyframe is None or not reached:
+        return None
+    # An MPEG-TS seek lands on the keyframe after the seek point: go to this one's decode time,
+    # rounded down to FFmpeg's microseconds.
+    at = (keyframe.dts if keyframe.dts is not None else keyframe.pts) or Fraction(0)
+    seek_from = Fraction(math.floor((at - clock.container_start) * 1_000_000), 1_000_000)
+    return SeekPlan(origin, max(Fraction(0), seek_from))
+
+
+def scan_packets(path: str, clock: export.FileClock, until: Fraction, job: JobContext) -> list[Packet]:
+    """The packets of the streams the export reads, from the file's start until ``until`` on its
+    clock, read without decoding."""
+    output = run_tool(
+        "ffprobe",
+        ["-v", "error", "-read_intervals", f"%{export._seconds(until)}", "-show_entries", "packet=stream_index,pts,dts,flags",
+         "-of", "compact=p=0", path],
+        job,
+    )
+    time_bases = {clock.video_stream: clock.video_time_base}
+    if clock.audio_stream is not None and clock.audio_time_base is not None:
+        time_bases[clock.audio_stream] = clock.audio_time_base
+
+    def at(text: str | None, time_base: Fraction) -> Fraction | None:
+        return int(text) * time_base if text and text.lstrip("-").isdigit() else None
+
+    packets: list[Packet] = []
+    for line in output.decode("utf-8", "replace").splitlines():
+        fields = dict(part.partition("=")[::2] for part in line.split("|"))
+        stream = fields.get("stream_index", "")
+        time_base = time_bases.get(int(stream)) if stream.isdigit() else None
+        if time_base is not None:
+            packets.append(Packet(int(stream), at(fields.get("pts"), time_base), at(fields.get("dts"), time_base), fields.get("flags", "").startswith("K")))
+    return packets
+
+
 def origin_chain(plan: export.Plan, frame: int) -> str:
     """For a source decoded from its start: the line that reads its sound when the export reads it.
 
@@ -77,15 +196,9 @@ def origin_chain(plan: export.Plan, frame: int) -> str:
     rate onto other frames. The export reads the sound of an input with an unmuted segment.
     """
     segment = export.segment_at(plan, frame)
-    if segment is None or segment.media is None:
+    if segment is None or segment.media is None or plan.sources[segment.media].steady_origin:
         return ""
-    source = plan.sources[segment.media]
-    if source.steady_origin or not source.has_audio:
-        return ""
-    _, assignment = export.assign_inputs(plan)
-    index = assignment[plan.segments.index(segment)]
-    heard = any(not other.muted for other, used in zip(plan.segments, assignment, strict=True) if used == index)
-    return ";\n[0:a:0]anullsink" if heard else ""
+    return ";\n[0:a:0]anullsink" if reads_sound(plan, frame) else ""
 
 
 def still_size(width: int, height: int, max_side: int) -> tuple[int, int]:
@@ -118,6 +231,87 @@ def _check_output(output: str) -> None:
         raise RpcError(OUTPUT_ERROR, "the output folder cannot be created") from None
 
 
+def _seek_for(plan: export.Plan, frame: int, job: JobContext) -> SeekPlan | None:
+    """The seek for a frame of a source without a steady origin, or None (S7V-117)."""
+    segment = export.segment_at(plan, frame)
+    if segment is None or segment.media is None:
+        return None
+    source = plan.sources[segment.media]
+    if source.steady_origin or source.clock is None:
+        return None
+    heard = reads_sound(plan, frame)
+    origin = export_origin(source.clock, heard)
+    grid = export.grid_at(source.clock.video_start - origin, plan.rate) + segment.source_in + frame - segment.timeline_start
+    want = Fraction(grid) / plan.rate
+    if want < SEEK_LEAD_SECONDS:
+        return None
+    packets = scan_packets(source.path, source.clock, origin + want + SCAN_PAST_SECONDS, job)
+    return seek_plan(source.clock, heard, packets, want)
+
+
+_TIME_BASE = re.compile(rb"config in time_base: (\d+)/(\d+)")
+_FIRST_FRAME = re.compile(rb"\bn:\s*0\s+pts:\s*(-?\d+)")
+
+
+def first_frame_in_time(stderr: bytes, seek: SeekPlan, grid: int, rate: Fraction) -> bool:
+    """Whether the first decoded frame (``showinfo``'s report) is an edit frame or more before the
+    wanted one, so ``fps`` draws what it draws from the file's start."""
+    time_base, first = _TIME_BASE.search(stderr), _FIRST_FRAME.search(stderr)
+    if time_base is None or first is None or int(time_base[2]) == 0:
+        return False
+    at = int(first[1]) * Fraction(int(time_base[1]), int(time_base[2])) - seek.origin
+    return at <= Fraction(grid - 1) / rate
+
+
+def _draw(
+    plan: export.Plan,
+    frame: int,
+    seek: SeekPlan | None,
+    ass_file: str | None,
+    max_side: int,
+    partial: str,
+    caps: export.Capabilities,
+    job: JobContext,
+    workdir: str,
+) -> bool:
+    """Writes the still to ``partial``; with ``seek``, False when its first decoded frame came too late."""
+    only, inputs, assignment = frame_plan(plan, frame, seek)
+    with open(os.path.join(workdir, "frame.txt"), "w", encoding="utf-8") as file:
+        file.write(export.build_graph(only, inputs, assignment, video=True, ass_file=ass_file, audio=False))
+        file.write(f";\n{still_chain(plan, max_side)}{origin_chain(plan, frame)}")
+    _, stderr = run_tool_output(
+        "ffmpeg",
+        [
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            # `showinfo` reports at the info level.
+            "info" if seek is not None else "error",
+            *export.video_input_args(only, inputs),
+            export.script_flag(caps),
+            "frame.txt",
+            "-map",
+            "[still]",
+            "-frames:v",
+            "1",
+            "-f",
+            "image2",
+            "-c:v",
+            "png",
+            # zlib level 1, as `media.frame`: faster than the default for a few more bytes.
+            "-compression_level",
+            "1",
+            "-update",
+            "1",
+            "-y",
+            partial,
+        ],
+        job,
+        cwd=workdir,
+    )
+    return seek is None or first_frame_in_time(stderr, seek, only.segments[0].source_in, plan.rate)
+
+
 def _frame(params: dict[str, Any], job: JobContext) -> dict[str, Any]:
     edit = params["edit"]
     frame = params["timelineFrame"]
@@ -135,46 +329,26 @@ def _frame(params: dict[str, Any], job: JobContext) -> dict[str, Any]:
     under = export.Plan(plan.rate, plan.width, plan.height, plan.total_frames, [segment])
     export.probe_sources(under, edit, params["projectDir"], job, caps)
     plan.sources = under.sources
-    only, inputs, assignment = frame_plan(plan, frame)
-    origin = origin_chain(plan, frame)
+    seek = _seek_for(plan, frame, job)
+    max_side = params.get("maxSide", DEFAULT_MAX_SIDE)
 
     partial = f"{output}.{os.getpid()}.{threading.get_ident()}.part"
     job.track_output(partial)
     workdir = tempfile.mkdtemp(prefix="s7frame-")
     try:
         ass_file = export.write_captions(workdir, chunks, plan, edit)
-        with open(os.path.join(workdir, "frame.txt"), "w", encoding="utf-8") as file:
-            file.write(export.build_graph(only, inputs, assignment, video=True, ass_file=ass_file, audio=False))
-            file.write(f";\n{still_chain(plan, params.get('maxSide', DEFAULT_MAX_SIDE))}{origin}")
-        run_tool(
-            "ffmpeg",
-            [
-                "-nostdin",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                *export.video_input_args(only, inputs),
-                export.script_flag(caps),
-                "frame.txt",
-                "-map",
-                "[still]",
-                "-frames:v",
-                "1",
-                "-f",
-                "image2",
-                "-c:v",
-                "png",
-                # zlib level 1, as `media.frame`: faster than the default for a few more bytes.
-                "-compression_level",
-                "1",
-                "-update",
-                "1",
-                "-y",
-                partial,
-            ],
-            job,
-            cwd=workdir,
-        )
+        drawn = False
+        if seek is not None:
+            try:
+                drawn = _draw(plan, frame, seek, ass_file, max_side, partial, caps, job, workdir)
+            except RpcError as error:
+                if error.code != MEDIA_ERROR:
+                    raise
+        if not drawn:
+            # A picture from the seek must not stand in for one the read from the start can't draw.
+            if os.path.exists(partial):
+                os.remove(partial)
+            _draw(plan, frame, None, ass_file, max_side, partial, caps, job, workdir)
         if not os.path.exists(partial) or os.path.getsize(partial) == 0:
             job.discard_outputs()
             raise RpcError(MEDIA_ERROR, "the video ends before this frame")
