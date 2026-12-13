@@ -59,6 +59,7 @@ const threadId = ThreadId.make("thread-video-comments");
 /** A second chat of the same project. */
 const otherThreadId = ThreadId.make("thread-video-comments-other");
 const run = (n: number) => RunId.make(`run:comments-${n}`);
+const ENDED: ReadonlySet<string> = new Set(["completed", "failed", "cancelled", "rolled_back"]);
 
 /** A whole PNG of one flat grey, built by hand so no fixture file is needed. */
 const pngOf = (width: number, height: number) => {
@@ -109,9 +110,14 @@ interface Chat {
     readonly id: RunId;
     readonly status: string;
     readonly startedAt: unknown;
+    readonly completedAt: DateTime.Utc | null;
   }>;
   attempts: Array<{ readonly id: string; readonly runId: RunId }>;
-  providerTurns: Array<{ readonly runAttemptId: string }>;
+  providerTurns: Array<{
+    readonly runAttemptId: string;
+    readonly status: string;
+    readonly completedAt: DateTime.Utc | null;
+  }>;
   /** What `edit.frame` answers; a string fails the render with that explanation. */
   frame: "drawn" | string;
   frameCalls: number;
@@ -355,6 +361,7 @@ const withProject = <A, E>(body: (harness: Harness) => Effect.Effect<A, E>) =>
               id: runId,
               status,
               startedAt: status === "queued" ? null : yield* DateTime.now,
+              completedAt: ENDED.has(status) ? yield* DateTime.now : null,
             });
             if (options.marked !== false) {
               yield* comments.markSent(
@@ -610,12 +617,18 @@ describe("video_comments", () => {
         const undone = yield* harness.comment(180, "the run was rolled back");
         const answered = yield* harness.comment(210, "the run failed after it answered");
         const turned = yield* harness.comment(240, "the run failed after its turn began");
+        // S7V-124 (C7): Claude announces the turn, then queuing the message fails.
+        const announced = yield* harness.comment(270, "the turn was announced, the start failed");
+        // ...and the next start in the chat settles that turn `interrupted`, after the run ended.
+        const repaired = yield* harness.comment(90, "the announced turn was settled later");
         // A refused start is written `running` with a start time first, and ends `failed`.
         yield* harness.send([refused], { marked: false, run: run(2), status: "failed" });
         yield* harness.send([stopped], { marked: false, run: run(3), status: "cancelled" });
         yield* harness.send([undone], { marked: false, run: run(4), status: "rolled_back" });
         yield* harness.send([answered], { marked: false, run: run(5), status: "failed" });
         yield* harness.send([turned], { marked: false, run: run(6), status: "failed" });
+        yield* harness.send([announced], { marked: false, run: run(7), status: "failed" });
+        yield* harness.send([repaired], { marked: false, run: run(8), status: "failed" });
         harness.chat.messages.push({
           threadId,
           id: MessageId.make("reply-5"),
@@ -625,13 +638,30 @@ describe("video_comments", () => {
           createdAt: yield* DateTime.now,
         });
         harness.chat.attempts.push({ id: "attempt-6", runId: run(6) });
-        harness.chat.providerTurns.push({ runAttemptId: "attempt-6" });
+        harness.chat.providerTurns.push({
+          runAttemptId: "attempt-6",
+          status: "failed",
+          completedAt: yield* DateTime.now,
+        });
+        // The run's end left its turn as the start announced it: the provider never took it.
+        harness.chat.attempts.push({ id: "attempt-7", runId: run(7) });
+        harness.chat.providerTurns.push({
+          runAttemptId: "attempt-7",
+          status: "running",
+          completedAt: null,
+        });
+        harness.chat.attempts.push({ id: "attempt-8", runId: run(8) });
+        harness.chat.providerTurns.push({
+          runAttemptId: "attempt-8",
+          status: "interrupted",
+          completedAt: DateTime.add(yield* DateTime.now, { minutes: 1 }),
+        });
 
         assert.sameMembers(
           listed(yield* harness.call("video_comments")).map(({ id }) => id),
           [answered.comment.id, turned.comment.id],
         );
-        for (const view of [refused, stopped, undone]) {
+        for (const view of [refused, stopped, undone, announced, repaired]) {
           const result = yield* harness.call("video_comment_resolve", {
             commentId: view.comment.id,
             note: "Done",

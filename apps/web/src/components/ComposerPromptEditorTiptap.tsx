@@ -58,6 +58,7 @@ import {
   pastedPathQueryLength,
 } from "~/composer-logic";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { CommentTagSpacingExtension } from "~/editor/commentTagSpacing";
 import { caretLineDirection, ComposerTextDirectionExtension } from "~/composer-text-direction";
 import {
   collectComposerPromptInlineTokens,
@@ -842,6 +843,8 @@ function createComposerExtensions(richText: boolean) {
     ComposerSkillExtension,
     ComposerCitationExtension,
     ComposerContextReferenceExtension,
+    // s7video (S7V-124): a deleted comment tag takes one of its spaces with it.
+    CommentTagSpacingExtension,
     ComposerMarkersExtension,
     ...(richText
       ? [

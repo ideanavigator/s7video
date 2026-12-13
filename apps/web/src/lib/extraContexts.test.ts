@@ -40,6 +40,27 @@ describe("extraContexts", () => {
     expect(addExtraContexts(untouched, [])).toBe(untouched);
   });
 
+  // S7V-124: a feature can say where a new record's tag goes.
+  it("puts a new record's tag where the placement says, or at the end for none", () => {
+    const [one, two, three] = [record("one"), record("two"), record("three")];
+    const start = addExtraContexts<Draft>({ prompt: "see" }, [one!, three!]);
+    const before = (target: ComposerContextRecord) => (prompt: string) =>
+      prompt.indexOf(tag(target));
+    const placed = addExtraContexts(start, [two!], { placeReference: before(three!) });
+    expect(placed.prompt).toBe(`see ${tag(one!)} ${tag(two!)} ${tag(three!)} `);
+    // Right after a tag, its following space is shared, not doubled.
+    const after = addExtraContexts<Draft>({ prompt: `${tag(one!)} fix` }, [two!], {
+      placeReference: (prompt) => tag(one!).length + prompt.indexOf(tag(one!)),
+    });
+    expect(after.prompt).toBe(`${tag(one!)} ${tag(two!)} fix`);
+    const ended = addExtraContexts(start, [two!], { placeReference: () => null });
+    expect(ended.prompt).toBe(`see ${tag(one!)} ${tag(three!)} ${tag(two!)} `);
+    // A record whose tag is already in the text keeps its place.
+    expect(addExtraContexts(placed, [two!], { placeReference: () => 0 }).prompt).toBe(
+      placed.prompt,
+    );
+  });
+
   it("sets the records: a dropped one loses its tag, a kept one keeps its place", () => {
     const [one, two, three] = [record("one"), record("two"), record("three")];
     const draft = addExtraContexts<Draft>({ prompt: "see" }, [one!, two!, three!]);

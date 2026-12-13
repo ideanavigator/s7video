@@ -116,6 +116,54 @@ const NOT_STARTED: ReadonlySet<string> = new Set(["preparing", "queued", "starti
  * asked, so `startedAt` alone does not show the provider took the message.
  */
 const MAYBE_REFUSED: ReadonlySet<string> = new Set(["failed", "cancelled", "rolled_back"]);
+/**
+ * The runs of a chat whose message reached its provider. A failed, cancelled or rolled-back run
+ * counts only with an assistant message, or a provider turn settled by the run's end (S7V-124):
+ * Claude announces its turn before it queues the message, and a turn a failed start left running
+ * is later settled `interrupted` by the next start in the chat, which proves nothing.
+ */
+export function runsTheProviderTook(records: {
+  readonly messages: ReadonlyArray<{ readonly role: string; readonly runId: string | null }>;
+  readonly runs: ReadonlyArray<{
+    readonly id: string;
+    readonly status: string;
+    readonly startedAt: unknown;
+    readonly completedAt: DateTime.Utc | null;
+  }>;
+  readonly attempts: ReadonlyArray<{ readonly id: string; readonly runId: string }>;
+  readonly providerTurns: ReadonlyArray<{
+    readonly runAttemptId: string | null;
+    readonly completedAt: DateTime.Utc | null;
+  }>;
+}): ReadonlySet<string> {
+  const answered = new Set(
+    records.messages.flatMap((message) =>
+      message.role === "assistant" && message.runId !== null ? [message.runId] : [],
+    ),
+  );
+  const runOf = new Map(records.attempts.map((attempt) => [attempt.id, attempt.runId]));
+  const endOf = new Map(records.runs.map((run) => [run.id, run.completedAt]));
+  for (const turn of records.providerTurns) {
+    const runId = turn.runAttemptId === null ? undefined : runOf.get(turn.runAttemptId);
+    if (runId === undefined || turn.completedAt === null) continue;
+    const runEnd = endOf.get(runId) ?? null;
+    if (
+      runEnd === null ||
+      DateTime.toEpochMillis(turn.completedAt) <= DateTime.toEpochMillis(runEnd)
+    )
+      answered.add(runId);
+  }
+  return new Set(
+    records.runs
+      .filter(
+        (run) =>
+          !NOT_STARTED.has(run.status) &&
+          run.startedAt !== null &&
+          (!MAYBE_REFUSED.has(run.status) || answered.has(run.id)),
+      )
+      .map((run) => run.id),
+  );
+}
 
 type Delivery = {
   readonly threadId: ThreadId;
@@ -186,24 +234,8 @@ const make = Effect.gen(function* () {
       ])
       .pipe(Effect.option);
     if (Option.isNone(records)) return Option.none();
-    const { messages, runs, attempts, providerTurns } = records.value;
-    const answered = new Set(
-      messages.flatMap((message) =>
-        message.role === "assistant" && message.runId !== null ? [message.runId] : [],
-      ),
-    );
-    const turned = new Set(providerTurns.map((turn) => turn.runAttemptId));
-    for (const attempt of attempts) if (turned.has(attempt.id)) answered.add(attempt.runId);
-    const started = new Set(
-      runs
-        .filter(
-          (run) =>
-            !NOT_STARTED.has(run.status) &&
-            run.startedAt !== null &&
-            (!MAYBE_REFUSED.has(run.status) || answered.has(run.id)),
-        )
-        .map((run) => run.id),
-    );
+    const { messages } = records.value;
+    const started = runsTheProviderTook(records.value);
     for (const message of messages) {
       if (message.role !== "user") continue;
       const at = DateTime.toEpochMillis(message.createdAt);

@@ -158,11 +158,19 @@ Each version's placements are cached by its object id, which never changes: 100 
   creator gets "Couldn't check your comments" and the draft stays as it was.
 - **Tags alone are a message.** A draft with a comment tag and no words can be sent, by the button
   and by Enter alike (`deriveComposerSendState`'s `extraContextCount`).
-- **A tag has its line.** In the chat box the tag's wrapper fills the line but for the one space
-  that follows every tag (`index.css`); in a sent message the tag's own outer span does. A block
-  would turn the space between two tags into a blank line. Only the tag's words are pressed, not
-  the line. Tags in the chat box are no Tab stops; a click selects one for Backspace, the arrow
-  keys reach one as text, and the Comments rows have the named actions.
+- **A tag has its line.** In the chat box the tag's wrapper fills the line but for `1ch`, room for
+  the one space that follows every tag in any prompt font, monospace included (`index.css`); in a
+  sent message the tag's own outer span does. A block would turn the space between two tags into
+  a blank line. Only the tag's words are pressed, not the line. Tags in the chat box are no Tab
+  stops; a click selects one for Backspace, the arrow keys reach one as text, and the Comments
+  rows have the named actions. The text editor deletes a selected tag but not the spaces around
+  it, so `CommentTagSpacingExtension` (`editor/commentTagSpacing.ts`) drops the space after it
+  when a space or the line's start is before it; otherwise the next line starts a space in.
+- **Tags go in the order of the video.** A new comment, or one added back from its row, goes
+  before the first comment tag whose moment plays later, else right after the last tag
+  (`commentTagPlace`, through `addExtraContexts`' `placeReference`). Typed words stay where they
+  are, and a message with no tag gets it at the end. A tag whose comment later moves keeps its
+  place; the pictures follow the order of the tags in the message.
 - **The picture is made, not passed on.** The store checks only a saved picture's PNG signature.
   The browser decodes the bytes from `comments.still` and draws them again as a JPEG, 960 px on
   the long side (`commentPicture.ts`); bytes that do not decode, a side over 8192 px or a result
@@ -235,9 +243,16 @@ message other than the one it was last sent in removes the record.
   the other chat is found through its own message. In the app this happens when a comment waits in chat A's queue while chat B sends it.
 - **"The provider took the message"** means its run is past `queued` and `starting` and has a
   start time. A run that ended `failed`, `cancelled` or `rolled_back` counts only with an
-  assistant message or a provider turn of its own: a start the provider refused is written
+  assistant message or a provider turn of its own that had settled by the time the run ended
+  (its `completedAt` is not later than the run's): a start the provider refused is written
   `running` first and ends `failed` with its start time kept, and a refused start delivered
-  nothing (S7V-084's rule).
+  nothing (S7V-084's rule). Claude announces its turn just before it queues the message, so a
+  start that fails between the two ends the run with that turn still `running`. The next start in
+  that chat then settles the turn `interrupted` (`ProviderTurnStartService`), but later than the
+  run's end, so it still does not count (`runsTheProviderTook`, S7V-124). A provider failure that
+  settles the turn as the run ends, a failed event ingestion and restart recovery all write the
+  turn's end no later than the run's, so those runs count. A turn that settles only after its run
+  ended reads as not delivered; the store's sent mark still covers the comment.
 - **A reopened comment must be sent again.** Reopening stamps `reopenedAt`; a message from before
   it no longer counts, and neither does a sent mark older than it or made by such a message. A
   message queued before the reopen is marked when its turn starts, after it, but it carried the

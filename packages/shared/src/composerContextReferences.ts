@@ -179,6 +179,29 @@ export function replaceComposerContextReferences(
   return result + text.slice(cursor);
 }
 
+// s7video (S7V-124): any link to a context, well-formed or not, and what a broken one leaves.
+const LOOSE_CONTEXT_LINK = new RegExp(
+  String.raw`!?\[([^\]\n]{0,${MAX_LINK_LABEL_LENGTH}})\]\(${CONTEXT_PROTOCOL}(?:[^)\n]{0,400}\)+|[^\s)]*)`,
+  "g",
+);
+const CONTEXT_LINK_REMNANT = new RegExp(String.raw`\]?\(?${CONTEXT_PROTOCOL}[^\s)]*\)*`, "g");
+
+/**
+ * The text with each context link read as its words: a nested, hand-typed or broken link leaves no
+ * link markup and no brackets of its own behind. For labels people read, never for a provider.
+ */
+export function composerContextReferencesAsWords(text: string): string {
+  if (!text.includes(CONTEXT_PROTOCOL)) return text;
+  return replaceComposerContextReferences(text, (reference) => reference.label)
+    .replace(LOOSE_CONTEXT_LINK, (_link, label: string) =>
+      label
+        .replace(/[[\]\\]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim(),
+    )
+    .replace(CONTEXT_LINK_REMNANT, "");
+}
+
 const CONTEXT_ENVELOPE_TAG = "t3_context";
 const CONTEXT_ENTRY_TAG = "context";
 
