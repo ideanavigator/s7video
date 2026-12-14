@@ -161,8 +161,8 @@ def test_a_muted_transport_stream_still_has_its_sound_read(tmp_path: Path) -> No
         item["muted"] = True
     plan = export.plan_segments(edit, 1080, 1920)
 
-    def graph(*, steady: bool = False, sound: bool = True, video: bool = True, audio: bool = True) -> list[str]:
-        plan.sources["cam"] = export.Source(str(source), Fraction(0), sound, False, steady_origin=steady)
+    def graph(*, when_muted: bool = True, video: bool = True, audio: bool = True) -> list[str]:
+        plan.sources["cam"] = export.Source(str(source), Fraction(0), True, False, sound_when_muted=when_muted)
         inputs, assignment = export.assign_inputs(plan)
         assert assignment == [0, 1, 1]
         return export.build_graph(plan, inputs, assignment, video=video, ass_file=None, audio=audio).split(";\n")
@@ -174,10 +174,35 @@ def test_a_muted_transport_stream_still_has_its_sound_read(tmp_path: Path) -> No
     plan.segments[1] = replace(plan.segments[1], muted=False)
     assert [line for line in graph() if line.startswith("[1:a:0]")] == ["[1:a:0]aresample=48000,asplit=1[a1]"]
     assert [line for line in graph() if line.startswith("[0:a:0]")] == ["[0:a:0]anullsink"]
-    # Unchanged: a container with a steady origin, a file with no sound, the loudness pass (no
-    # picture) and `edit.frame`'s graph, which reads the sound itself.
-    for lines in (graph(steady=True), graph(sound=False), graph(video=False), graph(audio=False)):
+    # Unchanged: a sound FFmpeg can't decode, another container (`sound_when_muted` is off), the
+    # loudness pass (no picture) and `edit.frame`'s graph, which reads the sound itself.
+    for lines in (graph(when_muted=False), graph(video=False), graph(audio=False)):
         assert not any("anullsink" in line for line in lines)
+
+
+DECODERS = """Decoders:
+ V..... = Video
+ A..... = Audio
+ ------
+ V....D mpeg2video           MPEG-2 video
+ A....D aac                  AAC (Advanced Audio Coding)
+ A....D aac_at               aac (AudioToolbox) (codec aac)
+ A....D ac3_fixed            ATSC A/52A (AC-3) (codec ac3)
+ A....D mp3float             MP3 (MPEG audio layer 3) (codec mp3)
+ A....D pcm_bluray           PCM signed 16|20|24-bit big-endian for Blu-ray media
+"""
+
+
+def test_sound_is_read_when_muted_only_where_ffmpeg_can_decode_it() -> None:
+    caps = export.Capabilities(libass=True, videotoolbox=True, zscale=True, major=7, audio_decoders=export.audio_decoders(DECODERS))
+    assert caps.audio_decoders == {"aac", "ac3", "mp3", "pcm_bluray"}
+    good = {"codec_type": "audio", "codec_name": "ac3", "sample_rate": "48000", "channels": 2}
+    assert export.readable_sound(good, caps)
+    # An empty or garbled track (FFprobe found no sound frame), an unknown format tag, and a codec
+    # FFprobe names but this FFmpeg can't decode.
+    for bad in ({"sample_rate": "0", "channels": 0}, {"channels": 0}, {"codec_name": "unknown"}, {"codec_name": "ac4"},
+                {"codec_name": None}, {"sample_rate": "n/a"}):
+        assert not export.readable_sound({**good, **bad}, caps), bad
 
 
 def test_fades_do_not_move_cuts() -> None:

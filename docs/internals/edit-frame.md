@@ -52,10 +52,18 @@ fixed time origin:
 - It starts the clock at the earliest stream it reads. The picture alone starts at 0; with
   sound that starts 0.71 s earlier it starts at 0.71. That tick moves `fps`'s rounding for a
   source at another rate than the edit's: without the sound, 75 of 200 frames of a 23.976 fps
-  `.ts` in a 30 fps edit were a neighbour. So the export reads such an input's sound whether or
-  not an item is heard, into `anullsink` when every item is muted (S7V-118): before that, muting
-  a clip moved up to 43 of 120 frames of its picture. It costs nothing measurable (a muted 60 s
-  1080p `.ts`: 7.50 s against 7.48 s on FFmpeg 7.1.1). Muting changes only the sound.
+  `.ts` in a 30 fps edit were a neighbour. So the export reads an MPEG-TS or MPEG-PS input's
+  sound whether or not an item is heard, into `anullsink` when every item is muted
+  (`Source.sound_when_muted`, S7V-118): before that, muting a clip moved up to 43 of 120 frames
+  of its picture. It costs nothing measurable (a muted 60 s 1080p `.ts`: 7.50 s against 7.48 s
+  on FFmpeg 7.1.1). Muting changes only the sound.
+- **Only a sound FFmpeg can decode is read when muted**: FFprobe must give the first sound stream
+  a codec this FFmpeg has a decoder for, a sample rate and channels. Reading an empty or garbled
+  AC-3 track, or a codec it names but can't decode (AC-4, MPEG-H), fails the whole run, and
+  muting is the natural answer to a clip with broken sound. Such a clip keeps the old rule (its
+  sound read only when an item is heard), and its picture can still move by a frame when muted.
+- AVI and MXF have no steady origin either, but muting did not move their picture (0 of 120
+  frames, sound 0.71 s early, both FFmpegs), so their muted sound is not read.
 - A plain seek moves the origin again: after `-ss` FFmpeg times the file from the container's
   start, not from the streams it reads, and an MPEG-TS seek lands on the keyframe after the seek
   point. A 30 fps clip showed a frame up to 43 away on FFmpeg 7.1.1.
@@ -66,8 +74,9 @@ So (S7V-117) `edit.frame` keeps the file's own timestamps and puts the export's 
   export's origin (`setpts=PTS-round(<origin>/TB)`, a whole number of ticks) and then runs the
   seek path above: `fps=<rate>:start_time=0`, `trim` counted from the origin.
 - **The origin comes from FFprobe**: the start of the first video stream, or of the first audio
-  stream when that is earlier (`export_origin`; `origin_chain` reads the sound too, as the
-  export does, muted or not).
+  stream when that is earlier and the export reads the sound (`export_origin`, from
+  `reads_sound`: always with `sound_when_muted`, otherwise when an item of the input is heard;
+  the same rule as `origin_chain`, which reads the sound when the export does).
 - **One packet scan of the whole file** (FFprobe, no decoding) lists the video keyframes. The
   seek goes to the decode time of the last keyframe at least a second before the frame. A fixed
   head start is not enough: with a keyframe every 6.25 s, a 1 s head start drew the wrong frame
@@ -177,7 +186,9 @@ long side, and prunes to the newest 200.
 - **The key is what the pixels depend on** (`frameKeyParts`): canvas, frame rate, the source
   frame under the frame with its clip and zoom, and the caption tracks. Muting is not in it: the
   export reads an MPEG-TS or MPEG-PS clip's sound whether or not it is heard (S7V-118), so a mute
-  never changes the picture. A cut or trim elsewhere keeps the picture. With no caption items the transcripts caption the edit and are placed
+  never changes the picture. The exception is a sound FFprobe can't read (above): a heard export
+  of such a clip almost always fails on its sound, so a picture cached while it was muted is
+  left to answer. A cut or trim elsewhere keeps the picture. With no caption items the transcripts caption the edit and are placed
   through every cut, so then the whole video track is in the key.
 - **Two refusals are in the key:** a frame past the end of the edit, and a second video track or
   an overlay track in use. An older picture never answers for those. The engine's other refusals
