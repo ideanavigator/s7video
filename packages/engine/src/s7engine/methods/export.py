@@ -454,6 +454,11 @@ def build_graph(
         if audio and source.has_audio and audible:
             labels = "".join(f"[a{position}]" for position in audible)
             chains.append(f"[{index}:a:0]aresample={SAMPLE_RATE},asplit={len(audible)}{labels}")
+        elif video and audio and source.has_audio and not source.steady_origin:
+            # FFmpeg starts an MPEG-TS or MPEG-PS input's clock at the earliest stream it reads, so
+            # reading the picture alone would move `fps`'s rounding: muted, the sound is read too
+            # and dropped (S7V-118).
+            chains.append(f"[{index}:a:0]anullsink")
     joined: list[str] = []
     for position, segment in enumerate(plan.segments):
         samples = plan.sample_at(segment.timeline_start + segment.frames) - plan.sample_at(segment.timeline_start)

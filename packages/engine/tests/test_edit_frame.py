@@ -177,19 +177,18 @@ def test_a_source_with_no_steady_time_origin_is_read_from_its_start_as_the_expor
     assert graph[1].startswith("[v0]trim=start_frame=3005:end_frame=3006,setpts=PTS-STARTPTS,")
 
 
-def test_the_sound_is_read_when_the_export_reads_it(tmp_path: Path) -> None:
+def test_the_sound_is_read_as_the_export_reads_it(tmp_path: Path) -> None:
     line = ";\n[0:a:0]anullsink"
     # The second range goes back in the source, so the export opens the file again for it.
     plan = planned(tmp_path, [(100, 130), (10, 40)], Fraction(30), steady=False)
     assert export.assign_inputs(plan)[1] == [0, 1]
     assert [edit_frame.origin_chain(plan, frame) for frame in (0, 35)] == [line, line]
-    # A muted item on an input of its own: the export reads that input's picture alone.
+    # S7V-118: a muted item on an input of its own still has its sound read, as the export reads
+    # it, so muting never moves the picture.
     plan.segments[1] = export.Segment(30, 30, "cam", 10, muted=True)
-    assert [edit_frame.origin_chain(plan, frame) for frame in (0, 35)] == [line, ""]
-    # In source order both ranges share one input, and its sound is read for the first.
-    shared = planned(tmp_path, [(10, 40), (100, 130)], Fraction(30), steady=False)
-    shared.segments[1] = export.Segment(30, 30, "cam", 100, muted=True)
-    assert [edit_frame.origin_chain(shared, frame) for frame in (0, 35)] == [line, line]
+    assert [edit_frame.origin_chain(plan, frame) for frame in (0, 35)] == [line, line]
+    plan.segments[0] = export.Segment(0, 30, "cam", 100, muted=True)
+    assert [edit_frame.origin_chain(plan, frame) for frame in (0, 35)] == [line, line]
     # Nothing to read, or a container whose time origin does not move.
     assert edit_frame.origin_chain(planned(tmp_path, [(10, 40)], Fraction(30), steady=False, sound=False), 0) == ""
     assert edit_frame.origin_chain(planned(tmp_path, [(10, 40)], Fraction(30)), 0) == ""
@@ -346,7 +345,7 @@ def test_odd_fps_media(tmp_path: Path, source_fps: str, edit_fps: Fraction, offs
         # The sound starts 0.31 s before the picture: the picture alone would start on another tick,
         # and at another rate than the edit's a third of the frames would be a neighbour.
         ("cam.ts", "25", Fraction(30), "0.31", False),
-        # Muted, the export reads the picture alone, and so does the still.
+        # Muted, the export still reads the sound (S7V-118), and so does the still.
         ("cam.ts", "24000/1001", Fraction(30), "0.71", True),
         ("cam.mpg", "25", Fraction(30000, 1001), "0.31", False),
     ],
@@ -363,6 +362,12 @@ def test_mpeg_ts_and_ps_media(
     tool_runs.clear()
     stills = assert_frames_match(edit, list(range(34)), tmp_path)
     assert len(set(stills.values())) > 25
+    if muted:
+        # The same pictures as heard: muting changes only the sound.
+        for item in edit["tracks"][0]["items"]:
+            item["muted"] = False
+        heard = reference_stills(edit, list(range(34)), tmp_path)
+        assert [frame for frame in range(34) if stills[frame] != heard[frame]] == []
     # The first range is seeked on the file's own timestamps; the second, in the first second, is not.
     assert ["-copyts" in args for args in tool_runs.renders] == [True] * 14 + [False] * 10 + [True] * 10
 
@@ -405,76 +410,76 @@ def video_packets(seconds: int, gop: int = 12, rate: Fraction = Fraction(24000, 
 
 
 def plan_seek(
-    clock: export.FileClock, heard: bool, packets: list[edit_frame.Packet], want: Fraction, first_picture: Fraction | None = None
+    clock: export.FileClock, packets: list[edit_frame.Packet], want: Fraction, first_picture: Fraction | None = None
 ) -> edit_frame.SeekPlan | None:
     """``seek_plan`` on a scan of ``packets``, the first picture decoded at the video's start
     unless ``first_picture`` says otherwise."""
     scan = edit_frame.summarize(clock, packets, clock.video_start if first_picture is None else first_picture)
-    return edit_frame.seek_plan(clock, heard, scan, want)
+    return edit_frame.seek_plan(clock, scan, want)
 
 
 def test_the_seek_goes_to_the_keyframe_a_second_before_the_frame() -> None:
     packets = video_packets(20)
-    # Heard: the origin is the sound's start, 1.4 s; 10 s after it is 11.4 s on the file's clock.
-    plan = plan_seek(clock(), True, packets, Fraction(10))
+    # The origin is the sound's start, 1.4 s; 10 s after it is 11.4 s on the file's clock.
+    plan = plan_seek(clock(), packets, Fraction(10))
     assert plan is not None and plan.origin == Fraction(14, 10)
     keyframes = [packet for packet in packets if packet.key and packet.pts is not None and packet.pts <= Fraction(104, 10)]
     at = keyframes[-1]
     assert at.dts is not None and plan.seek_from == Fraction(int((at.dts - Fraction(14, 10)) * 1_000_000), 1_000_000)
     assert plan.keyframe == at.pts
-    # Muted: the picture's own start is the origin, so the same 10 s is later on the file's clock.
-    muted = plan_seek(clock(), False, packets, Fraction(10))
-    assert muted is not None and muted.origin == Fraction(213, 100) and muted.seek_from > plan.seek_from
+    # With no sound the picture's own start is the origin, so the same 10 s is later on the file's clock.
+    silent = plan_seek(clock(None), packets, Fraction(10))
+    assert silent is not None and silent.origin == Fraction(213, 100) and silent.seek_from > plan.seek_from
     # Inside the first second there is no keyframe early enough: read from the start.
-    assert plan_seek(clock(), True, packets, Fraction(1, 2)) is None
+    assert plan_seek(clock(), packets, Fraction(1, 2)) is None
     # A file that does not start on a keyframe at the picture's start (cut mid-GOP): the export
     # counts from the first frame it decodes, later than the first packet.
-    assert plan_seek(clock(), True, packets[5:], Fraction(10)) is None
-    assert plan_seek(clock(), True, packets[12:], Fraction(10)) is None
+    assert plan_seek(clock(), packets[5:], Fraction(10)) is None
+    assert plan_seek(clock(), packets[12:], Fraction(10)) is None
     # A file with no keyframe flags at all is read from the start.
-    assert plan_seek(clock(), True, [replace(packet, key=False) for packet in packets], Fraction(10)) is None
+    assert plan_seek(clock(), [replace(packet, key=False) for packet in packets], Fraction(10)) is None
     # The first packet is a keyframe at the picture's start, but the first decoded picture comes
     # later (an H.264 capture cut at a recovery point), or was never decoded.
-    assert plan_seek(clock(), True, packets, Fraction(10), first_picture=Fraction(288, 100)) is None
-    assert edit_frame.seek_plan(clock(), True, edit_frame.summarize(clock(), packets), Fraction(10)) is None
-    assert edit_frame.seek_plan(clock(), True, edit_frame.NO_SEEK, Fraction(10)) is None
+    assert plan_seek(clock(), packets, Fraction(10), first_picture=Fraction(288, 100)) is None
+    assert edit_frame.seek_plan(clock(), edit_frame.summarize(clock(), packets), Fraction(10)) is None
+    assert edit_frame.seek_plan(clock(), edit_frame.NO_SEEK, Fraction(10)) is None
 
 
 def test_a_timestamp_jump_reads_from_the_start() -> None:
     packets = video_packets(20)
     forward = packets[:200] + [replace(packet, pts=packet.pts + 60, dts=packet.dts + 60) for packet in packets[200:] if packet.pts and packet.dts]
     back = packets[:200] + [replace(packet, pts=packet.pts - 3, dts=packet.dts - 3) for packet in packets[200:] if packet.pts and packet.dts]
-    assert plan_seek(clock(), True, packets, Fraction(15)) is not None
-    assert plan_seek(clock(), True, forward, Fraction(15)) is None
-    assert plan_seek(clock(), True, back, Fraction(15)) is None
+    assert plan_seek(clock(), packets, Fraction(15)) is not None
+    assert plan_seek(clock(), forward, Fraction(15)) is None
+    assert plan_seek(clock(), back, Fraction(15)) is None
     # A step back in the picture anywhere, however small or far after the frame: FFmpeg's seek
     # searches the whole file by timestamp and could land in the later recording.
-    assert plan_seek(clock(), True, back, Fraction(5)) is None
+    assert plan_seek(clock(), back, Fraction(5)) is None
     late = packets + [replace(packet, pts=packet.pts + 15, dts=packet.dts + 15) for packet in video_packets(5) if packet.pts and packet.dts]
-    assert plan_seek(clock(), True, late, Fraction(5)) is None
+    assert plan_seek(clock(), late, Fraction(5)) is None
     tiny = packets[:300] + [replace(packet, dts=packet.dts - Fraction(1, 20)) for packet in packets[300:] if packet.dts]
-    assert plan_seek(clock(), True, tiny, Fraction(5)) is None
+    assert plan_seek(clock(), tiny, Fraction(5)) is None
     # A jump forward well after the frame keeps the seek (the timestamps still rise); within 5 s
     # of it, the export may have read past the jump.
-    assert plan_seek(clock(), True, forward, Fraction(2)) is not None
-    assert plan_seek(clock(), True, forward, Fraction(5)) is None
+    assert plan_seek(clock(), forward, Fraction(2)) is not None
+    assert plan_seek(clock(), forward, Fraction(5)) is None
     # The picture's timestamps stop short of the frame, before the file's end.
-    assert plan_seek(clock(), True, packets[:200], Fraction(15)) is None
+    assert plan_seek(clock(), packets[:200], Fraction(15)) is None
     # A frame in the file's last second: the scan ends at the file's end, which is no jump.
     ending = replace(clock(), end=(packets[199].pts or 0) + Fraction(1, 24))
-    assert plan_seek(ending, True, packets[:200], Fraction(91, 10)) is not None
-    assert plan_seek(ending, True, packets[:150], Fraction(91, 10)) is None
+    assert plan_seek(ending, packets[:200], Fraction(91, 10)) is not None
+    assert plan_seek(ending, packets[:150], Fraction(91, 10)) is None
     # FFmpeg leaves a step back of 0.1 s or less alone, in the export as with `-copyts`.
     small = packets + [edit_frame.Packet(1, Fraction(14, 10) + index / 50 - (Fraction(21, 1000) if index >= 300 else 0), None, True) for index in range(500)]
     small = [replace(packet, dts=packet.pts) if packet.stream == 1 else packet for packet in small]
-    assert plan_seek(clock(), True, small, Fraction(15)) is not None
-    # A jump in the sound counts only when the export reads the sound.
+    assert plan_seek(clock(), small, Fraction(15)) is not None
+    # A jump in the sound counts: the export reads the sound, muted or not (S7V-118).
     sound = [edit_frame.Packet(1, Fraction(14, 10) + index / 50, Fraction(14, 10) + index / 50, True) for index in range(500)]
+    assert plan_seek(clock(), packets + sound, Fraction(15)) is not None
     sound[300:] = [replace(packet, dts=(packet.dts or 0) + 30) for packet in sound[300:]]
-    assert plan_seek(clock(), True, packets + sound, Fraction(15)) is None
-    assert plan_seek(clock(), False, packets + sound, Fraction(15)) is not None
+    assert plan_seek(clock(), packets + sound, Fraction(15)) is None
     # Picture and sound starting far apart.
-    assert edit_frame.seek_plan(clock(Fraction(-20)), True, packets, Fraction(15)) is None
+    assert edit_frame.seek_plan(clock(Fraction(-20)), packets, Fraction(15)) is None
 
 
 def test_the_first_decoded_frame_must_come_before_the_frame() -> None:

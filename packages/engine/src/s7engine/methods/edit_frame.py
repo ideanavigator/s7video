@@ -144,20 +144,17 @@ def frame_plan(
 
 
 def reads_sound(plan: export.Plan, frame: int) -> bool:
-    """Whether the export reads the sound of the input under the frame: one of that input's items
-    is not muted. It moves an MPEG-TS or MPEG-PS file's time origin."""
+    """Whether the export reads the sound of a source without a steady origin under the frame:
+    whenever it has sound, muted or not (S7V-118, ``export.build_graph``), since reading it moves an
+    MPEG-TS or MPEG-PS file's time origin. Muting therefore never changes the picture."""
     segment = export.segment_at(plan, frame)
-    if segment is None or segment.media is None or not plan.sources[segment.media].has_audio:
-        return False
-    _, assignment = export.assign_inputs(plan)
-    index = assignment[plan.segments.index(segment)]
-    return any(not other.muted for other, used in zip(plan.segments, assignment, strict=True) if used == index)
+    return segment is not None and segment.media is not None and plan.sources[segment.media].has_audio
 
 
-def export_origin(clock: export.FileClock, heard: bool) -> Fraction:
+def export_origin(clock: export.FileClock) -> Fraction:
     """The export's time origin on the file's clock: FFmpeg starts an MPEG-TS or MPEG-PS input at
-    the earliest start of the streams it reads, the picture and, when heard, the sound."""
-    if heard and clock.audio_start is not None:
+    the earliest start of the streams it reads, the picture and the sound (read even when muted)."""
+    if clock.audio_start is not None:
         return min(clock.video_start, clock.audio_start)
     return clock.video_start
 
@@ -191,7 +188,7 @@ def summarize(clock: export.FileClock, packets: list[Packet], first_picture: Fra
     return Scan(first, tuple(keyframes), last_pts, jumps.get(clock.video_stream), audio_jump, steps_back, first_picture)
 
 
-def seek_plan(clock: export.FileClock, heard: bool, scan: Scan, want: Fraction) -> SeekPlan | None:
+def seek_plan(clock: export.FileClock, scan: Scan, want: Fraction) -> SeekPlan | None:
     """Where to seek for a frame ``want`` seconds after the export's origin, or None to read from
     the start, when the seek could count from another frame than the export does:
 
@@ -204,9 +201,8 @@ def seek_plan(clock: export.FileClock, heard: bool, scan: Scan, want: Fraction) 
     - no keyframe a second or more before the frame;
     - a picture whose timestamps stop short of the frame before the file's end.
     """
-    origin = export_origin(clock, heard)
-    audio = heard and clock.audio_start is not None
-    if audio and abs(origin - clock.video_start) > JUMP_SECONDS:
+    origin = export_origin(clock)
+    if abs(origin - clock.video_start) > JUMP_SECONDS:
         return None
     if scan.video_steps_back:
         return None
@@ -214,7 +210,7 @@ def seek_plan(clock: export.FileClock, heard: bool, scan: Scan, want: Fraction) 
     if first is None or not first.key or first.pts != clock.video_start or scan.first_picture != clock.video_start:
         return None
     at = origin + want
-    if any(jump is not None and jump <= at + JUMP_SECONDS for jump in (scan.video_jump, scan.audio_jump if audio else None)):
+    if any(jump is not None and jump <= at + JUMP_SECONDS for jump in (scan.video_jump, scan.audio_jump)):
         return None
     last = scan.last_video_pts
     if last is None or not (last >= at or (clock.end is not None and last >= clock.end - SEEK_LEAD_SECONDS)):
@@ -308,11 +304,11 @@ def cached_scan(path: str, clock: export.FileClock, job: JobContext, timeout: fl
 
 
 def origin_chain(plan: export.Plan, frame: int) -> str:
-    """For a source decoded from its start: the line that reads its sound when the export reads it.
+    """For a source decoded from its start: the line that reads its sound as the export does.
 
     FFmpeg starts an MPEG-TS or MPEG-PS file's clock at the earliest stream it reads, so the picture
     alone can start on another tick than in the export, and ``fps`` then rounds a source at another
-    rate onto other frames. The export reads the sound of an input with an unmuted segment.
+    rate onto other frames. The export reads the sound of such an input, muted or not.
     """
     segment = export.segment_at(plan, frame)
     if segment is None or segment.media is None or plan.sources[segment.media].steady_origin:
@@ -359,8 +355,7 @@ def _seek_for(plan: export.Plan, frame: int, job: JobContext, timeout: float) ->
     source = plan.sources[segment.media]
     if source.steady_origin or source.clock is None:
         return None
-    heard = reads_sound(plan, frame)
-    origin = export_origin(source.clock, heard)
+    origin = export_origin(source.clock)
     grid = export.grid_at(source.clock.video_start - origin, plan.rate) + segment.source_in + frame - segment.timeline_start
     want = Fraction(grid) / plan.rate
     if want < SEEK_LEAD_SECONDS:
@@ -369,7 +364,7 @@ def _seek_for(plan: export.Plan, frame: int, job: JobContext, timeout: float) ->
         scan = cached_scan(source.path, source.clock, job, timeout)
     except OSError:
         return None
-    return seek_plan(source.clock, heard, scan, want)
+    return seek_plan(source.clock, scan, want)
 
 
 _TIME_BASE = re.compile(rb"config in time_base: (\d+)/(\d+)")
