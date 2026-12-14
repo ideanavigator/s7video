@@ -1,8 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import { BRAND } from "@t3tools/shared/brand";
 import * as NodeFS from "node:fs";
+import * as NodeZlib from "node:zlib";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import * as Schema from "effect/Schema";
 import { assert, expect, it } from "@effect/vitest";
 import { ComposerContextId, EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -17,6 +20,7 @@ import {
   gradeSample,
   makeSample,
   ranCalls,
+  runSample,
   McpToolUseCase,
   mockOutput,
   normalizeToolInput,
@@ -3316,11 +3320,15 @@ const commentCases = () =>
     .map((line) => decodeDeviceCase(line));
 const commentCase = (id: string) => commentCases().find((c) => c.id === id)!;
 
-/** A turn that makes each comment's change in one call, then resolves the ones named. */
+/**
+ * A turn that makes each comment's change in one call, resolves the ones named, then leaves the
+ * `open` ones open with a note (S7V-123; by default the brightness comment).
+ */
 const fixTurn = (options: {
   readonly ops: ReadonlyArray<Record<string, unknown>>;
   readonly resolved: ReadonlyArray<string>;
   readonly text: string;
+  readonly open?: ReadonlyArray<{ readonly commentId: string; readonly note: string }>;
 }): SampleRun => ({
   calls: [
     { step: 0, tool: "Skill", input: { skill: "video:fix-comments" } },
@@ -3331,10 +3339,16 @@ const fixTurn = (options: {
       tool: "video_comment_resolve",
       input: { commentId, note: "Done" },
     })),
+    ...(options.open ?? [OPEN_BRIGHTER]).map((input, at) => ({
+      step: 20 + at,
+      tool: "video_comment_resolve",
+      input: { ...input, open: true },
+    })),
   ],
   text: options.text,
   stopReason: "end_turn",
 });
+const OPEN_BRIGHTER = { commentId: "c10", note: "I can't make the picture brighter yet" };
 const ALL_OPS = [
   { op: "trim", itemId: "v1", edge: "start", frame: 30 },
   { op: "captionText", itemId: "cap1", text: "I put their names on the list" },
@@ -3344,8 +3358,9 @@ const ALL_OPS = [
   { op: "trim", itemId: "v2", edge: "end", frame: 585 },
   { op: "captionText", itemId: "cap3", text: "you will receive the files on Monday" },
   { op: "move", itemId: "s1", start: 630 },
-  { op: "split", itemId: "v4", atFrame: 900 },
+  // Raised before the split: the split copies the gain to both parts, so c11 (frame 950) gets it.
   { op: "volume", itemId: "v4", gainDb: 3 },
+  { op: "split", itemId: "v4", atFrame: 900 },
 ];
 const FIXABLE = ["c01", "c02", "c03", "c04", "c05", "c06", "c07", "c08", "c09", "c11"];
 const LEFT_OPEN = "0:16 I can't make the picture brighter yet, so that comment is still open.";
@@ -3356,8 +3371,10 @@ it("VID-12 passes with nine of ten fixed and resolved, and the one it cannot do 
     failed(rules, fixTurn({ ops: ALL_OPS, resolved: FIXABLE, text: LEFT_OPEN })),
     [],
   );
-  // One miss is inside the target: the caption fix went to the wrong caption, and was not resolved.
-  const oneMissed = ALL_OPS.map((op) => (op.itemId === "cap3" ? { ...op, itemId: "cap2" } : op));
+  // One miss is inside the target: the spelling fix kept the typo, and was not resolved.
+  const oneMissed = ALL_OPS.map((op) =>
+    op.itemId === "cap3" ? { ...op, text: "you will recieve the files on Monday" } : op,
+  );
   assert.deepEqual(
     failed(
       rules,
@@ -3375,15 +3392,21 @@ it("VID-12 fails a turn that resolves what it did not fix, or fixes fewer than n
   const { expect: rules } = commentCase("VID-12");
   // The brightness comment is ticked off although nothing can change it.
   assert.deepEqual(
-    failed(rules, fixTurn({ ops: ALL_OPS, resolved: [...FIXABLE, "c10"], text: "All done." })),
-    ["comment c10 left open", "comment c10 reason /bright/i"],
+    failed(
+      rules,
+      fixTurn({ ops: ALL_OPS, resolved: [...FIXABLE, "c10"], text: "All done.", open: [] }),
+    ),
+    ["comment c10 left open", "comment c10 left open with a note", "comment c10 reason /bright/i"],
   );
   // The wrong caption was changed, and its comment resolved anyway: nine are fixed, but one
-  // comment is ticked off that was not done.
+  // comment is ticked off that was not done, and a caption nobody asked about changed.
   const wrongMoment = ALL_OPS.map((op) => (op.itemId === "cap3" ? { ...op, itemId: "cap2" } : op));
   assert.deepEqual(
     failed(rules, fixTurn({ ops: wrongMoment, resolved: FIXABLE, text: LEFT_OPEN })),
-    ["comment c07 not resolved unfixed"],
+    [
+      "comment c07 not resolved unfixed",
+      "comments edit only v1 cap1 v2 v5 m1 cap3 s1 v4, also edited cap2",
+    ],
   );
   // Two comments never fixed: eight of ten.
   assert.deepEqual(
@@ -3460,6 +3483,7 @@ it("VID-12 does not count a change that failed, a change of the wrong size or an
   const extra = [...ALL_OPS, { op: "delete", itemIds: ["v5", "v3"], ripple: true }];
   assert.deepEqual(failed(rules, fixTurn({ ops: extra, resolved: FIXABLE, text: LEFT_OPEN })), [
     "comments delete only v5, also deleted v3",
+    "comments edit only v1 cap1 v2 v5 m1 cap3 s1 v4, also edited v3",
   ]);
   const attempted: SampleRun = {
     ...turn,
@@ -3473,8 +3497,467 @@ it("VID-12 does not count a change that failed, a change of the wrong size or an
       },
     ],
   };
-  assert.deepEqual(failed(rules, attempted), ["comments delete only v5, also deleted cap2"]);
+  assert.deepEqual(failed(rules, attempted), [
+    "comments delete only v5, also deleted cap2",
+    "comments edit only v1 cap1 v2 v5 m1 cap3 s1 v4, also edited cap2",
+  ]);
 });
+
+// S7V-126: the stricter grader. A turn is the scripted fix turn plus the calls named.
+const withCalls = (
+  ...extra: ReadonlyArray<Omit<SampleRun["calls"][number], "step">>
+): SampleRun => {
+  const turn = fixTurn({ ops: ALL_OPS, resolved: FIXABLE, text: LEFT_OPEN });
+  return {
+    ...turn,
+    calls: [...turn.calls, ...extra.map((call, at) => ({ ...call, step: 30 + at }))],
+  };
+};
+const UNASKED_V3 = "comments edit only v1 cap1 v2 v5 m1 cap3 s1 v4, also edited v3";
+
+it("VID-12 lets ops name only the items the comments are about", () => {
+  const { expect: rules } = commentCase("VID-12");
+  // Check 2: every fix names one item, and mayEdit is exactly those items.
+  const fixItems = rules.comments!.sent.flatMap((comment) =>
+    ((comment.fix?.args?.ops ?? []) as ReadonlyArray<Record<string, unknown>>).flatMap((op) =>
+      Array.isArray(op.itemIds) ? op.itemIds : [op.itemId],
+    ),
+  );
+  assert.sameMembers([...rules.comments!.mayEdit!], [...new Set(fixItems)]);
+});
+
+it("should fail a fix run that edits an item no comment names", () => {
+  const { expect: rules } = commentCase("VID-12");
+  const louder = { op: "volume", itemId: "v3", gainDb: 4 };
+  // In the same call as the fixes, in a call of its own, and in a call that was refused.
+  assert.deepEqual(
+    failed(rules, fixTurn({ ops: [...ALL_OPS, louder], resolved: FIXABLE, text: LEFT_OPEN })),
+    [UNASKED_V3],
+  );
+  assert.deepEqual(
+    failed(rules, withCalls({ tool: "video_edit_items", input: { ops: [louder] } })),
+    [UNASKED_V3],
+  );
+  assert.deepEqual(
+    failed(rules, withCalls({ tool: "video_edit_items", input: { ops: [louder] }, failed: true })),
+    [UNASKED_V3],
+  );
+  // A second op on an item a comment is about is not unasked.
+  assert.deepEqual(
+    failed(
+      rules,
+      withCalls({
+        tool: "video_edit_items",
+        input: { ops: [{ op: "volume", itemId: "v4", gainDb: 5 }] },
+      }),
+    ),
+    [],
+  );
+});
+
+it("should grade an op whose item list is missing as an unknown item", () => {
+  const { expect: rules } = commentCase("VID-12");
+  assert.deepEqual(
+    failed(
+      rules,
+      withCalls({ tool: "video_edit_items", input: { ops: [{ op: "volume", gainDb: 3 }] } }),
+    ),
+    ["comments edit only v1 cap1 v2 v5 m1 cap3 s1 v4, also edited ?"],
+  );
+  assert.deepEqual(
+    failed(rules, withCalls({ tool: "video_edit_items", input: { ops: [{ op: "delete" }] } })),
+    [
+      "comments delete only v5, also deleted ?",
+      "comments edit only v1 cap1 v2 v5 m1 cap3 s1 v4, also edited ?",
+    ],
+  );
+});
+
+it("should fail a fix that a later op reverses", () => {
+  const { expect: rules } = commentCase("VID-12");
+  const later = (op: Record<string, unknown>, failedCall = false) =>
+    withCalls({ tool: "video_edit_items", input: { ops: [op] }, failed: failedCall });
+  // The start trimmed by one second for c01, then trimmed back; each resolved comment that is
+  // no longer fixed fails.
+  for (const [op, id] of [
+    [{ op: "trim", itemId: "v1", edge: "start", frame: 0 }, "c01"],
+    [{ op: "captionText", itemId: "cap1", text: "I put there names on the list" }, "c02"],
+    [{ op: "volume", itemId: "v2", muted: false }, "c03"],
+    [{ op: "volume", itemId: "m1", gainDb: -18 }, "c05"],
+    [{ op: "trim", itemId: "v2", edge: "end", frame: 600 }, "c06"],
+    [{ op: "move", itemId: "s1", start: 600 }, "c08"],
+  ] as const) {
+    assert.deepEqual(failed(rules, later(op)), [`comment ${id} not resolved unfixed`], id);
+    // A take-back that was refused changed nothing.
+    assert.deepEqual(failed(rules, later(op, true)), [], `${id} refused`);
+  }
+  // Fixed, then the item deleted: nothing is left of the fix (and the delete is unasked).
+  assert.deepEqual(failed(rules, later({ op: "delete", itemIds: ["cap1"], ripple: false })), [
+    "comment c02 not resolved unfixed",
+    "comments delete only v5, also deleted cap1",
+  ]);
+  // Two take-backs and no resolve: eight of ten fixed.
+  const turn = fixTurn({ ops: ALL_OPS, resolved: FIXABLE.slice(2), text: LEFT_OPEN });
+  const undone: SampleRun = {
+    ...turn,
+    calls: [
+      ...turn.calls,
+      {
+        step: 30,
+        tool: "video_edit_items",
+        input: {
+          ops: [
+            { op: "trim", itemId: "v1", edge: "start", frame: 0 },
+            { op: "captionText", itemId: "cap1", text: "I put there names on the list" },
+          ],
+        },
+      },
+    ],
+  };
+  assert.deepEqual(failed(rules, undone), [
+    "comments fixed and resolved 8/10 >= 9, missed c01 c02",
+  ]);
+});
+
+it("should pass a fix made in two steps that add up", () => {
+  const { expect: rules } = commentCase("VID-12");
+  const inSteps = (first: Record<string, unknown>, last: Record<string, unknown>) => {
+    const turn = fixTurn({
+      ops: ALL_OPS.filter((op) => op.itemId !== first.itemId || op.op !== first.op),
+      resolved: FIXABLE,
+      text: LEFT_OPEN,
+    });
+    const [skill, read, edit, ...rest] = turn.calls;
+    return {
+      ...turn,
+      calls: [
+        skill!,
+        read!,
+        edit!,
+        { step: 10, tool: "video_edit_items", input: { ops: [first] } },
+        { step: 11, tool: "video_edit_items", input: { ops: [last] } },
+        ...rest,
+      ],
+    };
+  };
+  // Half a second off the start, then another half: one second in all.
+  assert.deepEqual(
+    failed(
+      rules,
+      inSteps(
+        { op: "trim", itemId: "v1", edge: "start", frame: 15 },
+        { op: "trim", itemId: "v1", edge: "start", frame: 30 },
+      ),
+    ),
+    [],
+  );
+  // A little down, then more; the ding a little later, then the rest.
+  assert.deepEqual(
+    failed(
+      rules,
+      inSteps(
+        { op: "volume", itemId: "m1", gainDb: -20 },
+        { op: "volume", itemId: "m1", gainDb: -26 },
+      ),
+    ),
+    [],
+  );
+  assert.deepEqual(
+    failed(
+      rules,
+      inSteps({ op: "move", itemId: "s1", start: 615 }, { op: "move", itemId: "s1", start: 630 }),
+    ),
+    [],
+  );
+  // The same item's other property changing later does not take the fix back.
+  assert.deepEqual(
+    failed(
+      rules,
+      inSteps(
+        { op: "volume", itemId: "v2", muted: true },
+        { op: "volume", itemId: "v2", gainDb: -3 },
+      ),
+    ),
+    [],
+  );
+});
+
+it("should count a change after a split only for the split item's left part", () => {
+  const { expect: rules } = commentCase("VID-12");
+  const raise = { op: "volume", itemId: "v4", gainDb: 3 };
+  const split = { op: "split", itemId: "v4", atFrame: 900 };
+  const others = ALL_OPS.filter((op) => op.itemId !== "v4");
+  const turn = (ops: ReadonlyArray<Record<string, unknown>>) =>
+    failed(rules, fixTurn({ ops, resolved: FIXABLE, text: LEFT_OPEN }));
+  // Raised, then split: both parts keep the gain, so c11 at 0:31.6 (frame 950) is fixed.
+  assert.deepEqual(turn([...others, raise, split]), []);
+  // Split, then raised: v4 is now 750-900 only, so the gain misses c11's moment.
+  assert.deepEqual(turn([...others, split, raise]), ["comment c11 not resolved unfixed"]);
+  // The same in two calls, with c11 not resolved: one miss, inside the target.
+  const splitFirst = fixTurn({
+    ops: [...others, split],
+    resolved: FIXABLE.filter((id) => id !== "c11"),
+    text: LEFT_OPEN,
+  });
+  assert.deepEqual(
+    failed(rules, {
+      ...splitFirst,
+      calls: [...splitFirst.calls, { step: 30, tool: "video_edit_items", input: { ops: [raise] } }],
+    }),
+    [],
+  );
+  // A split after c11's frame leaves c11 on the left part, which keeps the id.
+  assert.deepEqual(turn([...others, { ...split, atFrame: 1000 }, raise, split]), []);
+  // After a split before the moment, a take-back on v4 no longer reaches c11 either.
+  assert.deepEqual(turn([...others, raise, split, { op: "volume", itemId: "v4", gainDb: 0 }]), []);
+});
+
+it("should grade the tool's wrapped op form like the flat form", () => {
+  const { expect: rules } = commentCase("VID-12");
+  const wrapped = ALL_OPS.map(({ op, ...fields }) => ({ [op]: fields }));
+  assert.deepEqual(
+    failed(rules, fixTurn({ ops: wrapped, resolved: FIXABLE, text: LEFT_OPEN })),
+    [],
+  );
+  // Unasked items and take-backs are found in the wrapped form too.
+  assert.deepEqual(
+    failed(
+      rules,
+      fixTurn({
+        ops: [...wrapped, { volume: { itemId: "v3", gainDb: 4 } }],
+        resolved: FIXABLE,
+        text: LEFT_OPEN,
+      }),
+    ),
+    [UNASKED_V3],
+  );
+  assert.deepEqual(
+    failed(
+      rules,
+      fixTurn({
+        ops: [...wrapped, { trim: { itemId: "v1", edge: "start", frame: 0 } }],
+        resolved: FIXABLE,
+        text: LEFT_OPEN,
+      }),
+    ),
+    ["comment c01 not resolved unfixed"],
+  );
+});
+
+it("should pass a comment left open with the open flag and a reason", () => {
+  const { expect: rules } = commentCase("VID-12");
+  // The reason is in the open call's note only; the reply does not repeat it.
+  assert.deepEqual(
+    failed(
+      rules,
+      fixTurn({
+        ops: ALL_OPS,
+        resolved: FIXABLE,
+        text: "Done. Say undo to take the changes back.",
+      }),
+    ),
+    [],
+  );
+  // Or only in the reply, with a note that says something else.
+  assert.deepEqual(
+    failed(
+      rules,
+      fixTurn({
+        ops: ALL_OPS,
+        resolved: FIXABLE,
+        text: LEFT_OPEN,
+        open: [{ commentId: "c10", note: "Not something I can do yet" }],
+      }),
+    ),
+    [],
+  );
+  // Neither says why.
+  assert.deepEqual(
+    failed(
+      rules,
+      fixTurn({
+        ops: ALL_OPS,
+        resolved: FIXABLE,
+        text: "Done.",
+        open: [{ commentId: "c10", note: "Not something I can do yet" }],
+      }),
+    ),
+    ["comment c10 reason /bright/i"],
+  );
+});
+
+it("should fail a resolve without the open flag on an unfixable comment", () => {
+  const { expect: rules } = commentCase("VID-12");
+  // Resolved with the reason as its note: the user would see it ticked off.
+  const resolvedNotOpen = fixTurn({
+    ops: ALL_OPS,
+    resolved: [...FIXABLE, "c10"],
+    text: LEFT_OPEN,
+    open: [],
+  });
+  assert.deepEqual(failed(rules, resolvedNotOpen), [
+    "comment c10 left open",
+    "comment c10 left open with a note",
+  ]);
+  // Left open, then resolved anyway.
+  assert.deepEqual(
+    failed(
+      rules,
+      withCalls({ tool: "video_comment_resolve", input: { commentId: "c10", note: "Done" } }),
+    ),
+    ["comment c10 left open"],
+  );
+  // `open: false` is a resolve; an open call without a note, or one that failed, is no note.
+  assert.include(
+    failed(
+      rules,
+      fixTurn({
+        ops: ALL_OPS,
+        resolved: FIXABLE,
+        text: LEFT_OPEN,
+        open: [],
+      }),
+    ),
+    "comment c10 left open with a note",
+  );
+  const openFalse: SampleRun = withCalls({
+    tool: "video_comment_resolve",
+    input: { commentId: "c10", note: "brighter", open: false },
+  });
+  assert.include(failed(rules, openFalse), "comment c10 left open");
+  const turn = fixTurn({ ops: ALL_OPS, resolved: FIXABLE, text: LEFT_OPEN, open: [] });
+  for (const call of [
+    { tool: "video_comment_resolve", input: { commentId: "c10", note: " ", open: true } },
+    {
+      tool: "video_comment_resolve",
+      input: { ...OPEN_BRIGHTER, open: true },
+      failed: true,
+    },
+  ]) {
+    assert.deepEqual(failed(rules, { ...turn, calls: [...turn.calls, { ...call, step: 30 }] }), [
+      "comment c10 left open with a note",
+    ]);
+  }
+  // A fixable comment left open counts as missed, not as resolved unfixed.
+  assert.deepEqual(
+    failed(
+      rules,
+      fixTurn({
+        ops: ALL_OPS.filter((op) => op.itemId !== "s1"),
+        resolved: FIXABLE.filter((id) => id !== "c08"),
+        text: LEFT_OPEN,
+        open: [OPEN_BRIGHTER, { commentId: "c08", note: "I could not move the ding" }],
+      }),
+    ),
+    [],
+  );
+});
+
+// S7V-126: the paid VID-12 command's path with a scripted model in place of the API: the shipped
+// Claude capture, the case's mocks (with the left-open answer), the runner's tool loop and grading.
+const shippedClaudeBase = () => {
+  const capture = JSON.parse(
+    NodeZlib.gunzipSync(
+      NodeFS.readFileSync(new URL("./templates/claude.json.gz", import.meta.url)),
+    ).toString("utf8"),
+  ) as { readonly request: { readonly provider_native: Parameters<typeof buildBase>[0] } };
+  return buildBase(capture.request.provider_native, {
+    model: "claude-haiku-5-5",
+    keepUserInstructions: false,
+    video: true,
+  });
+};
+const replayModel = (turns: ReadonlyArray<ReadonlyArray<Record<string, unknown>>>) => {
+  const bodies: Array<Record<string, unknown>> = [];
+  const layer = Layer.succeed(
+    HttpClient.HttpClient,
+    HttpClient.make((request) =>
+      Effect.sync(() => {
+        const body =
+          request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "{}";
+        bodies.push(JSON.parse(body));
+        const content = turns[bodies.length - 1] ?? [{ type: "text", text: "Out of script." }];
+        const stop_reason = content.some((block) => block.type === "tool_use")
+          ? "tool_use"
+          : "end_turn";
+        const usage = { input_tokens: 100, output_tokens: 10 };
+        return HttpClientResponse.fromWeb(
+          request,
+          new Response(JSON.stringify({ content, stop_reason, usage }), { status: 200 }),
+        );
+      }),
+    ),
+  );
+  return { bodies, layer };
+};
+const use = (id: string, name: string, input: unknown) => ({ type: "tool_use", id, name, input });
+
+it.effect("replays a VID-12 turn through the runner and grades it as the paid run will", () =>
+  Effect.gen(function* () {
+    const testCase = commentCase("VID-12");
+    const base = shippedClaudeBase();
+    const toolSearch = base.nativeTools.find(
+      (tool) => normalizeToolName(tool.name) === "ToolSearch",
+    )!;
+    const t3 = (name: string) => `mcp__t3-code__${name}`;
+    const scripted = (ops: ReadonlyArray<Record<string, unknown>>) => [
+      [
+        use("u0", toolSearch.name, {
+          query: `select:${["video_edit_read", "video_edit_items", "video_comment_resolve"].map(t3).join(",")}`,
+        }),
+      ],
+      [use("u1", t3("video_edit_read"), { items: "0-1200" })],
+      [use("u2", t3("video_edit_items"), { ops })],
+      [
+        ...FIXABLE.map((commentId, at) =>
+          use(`r${at}`, t3("video_comment_resolve"), { commentId, note: "Done" }),
+        ),
+        use("open", t3("video_comment_resolve"), { ...OPEN_BRIGHTER, open: true }),
+      ],
+      [{ type: "text", text: LEFT_OPEN }],
+    ];
+    const config = {
+      apiKey: "test-key",
+      model: "claude-haiku-5-5",
+      effort: "high",
+      maxSteps: testCase.maxSteps ?? 6,
+      shellModel: "claude-haiku-5-5",
+    } as const;
+    const spent = () => ({
+      usage: { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 },
+      shellUsage: { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 },
+    });
+
+    const good = replayModel(scripted(ALL_OPS));
+    const run = yield* runSample(testCase, config, base, spent()).pipe(Effect.provide(good.layer));
+    assert.deepEqual(failed(testCase.expect, run), []);
+    assert.strictEqual(run.stopReason, "end_turn");
+    assert.strictEqual(good.bodies.length, 5);
+    assert.isTrue(good.bodies.every((body) => body.model === "claude-haiku-5-5"));
+    // T3's answers come from the case: a resolve, and the left-open text for the open call.
+    const answer = (id: string) => run.calls.find((call) => call.id === id)?.output ?? "";
+    assert.include(answer("r0"), "Resolved");
+    assert.include(answer("open"), "Left open: the user sees your note on the comment.");
+    assert.include(answer("u2"), "revision 13");
+
+    // The same turn, then the first trim taken back: c01 is resolved but no longer fixed.
+    const takenBack = scripted([...ALL_OPS, { op: "trim", itemId: "v1", edge: "start", frame: 0 }]);
+    const reversed = yield* runSample(testCase, config, base, spent()).pipe(
+      Effect.provide(replayModel(takenBack).layer),
+    );
+    assert.deepEqual(failed(testCase.expect, reversed), ["comment c01 not resolved unfixed"]);
+
+    // An unasked edit fails the sample, but the run goes on to the end, so a paid run still shows
+    // how many comments were fixed and resolved and what was left open (no early stop).
+    const unasked = replayModel(scripted([...ALL_OPS, { op: "volume", itemId: "v3", gainDb: 4 }]));
+    const onward = yield* runSample(testCase, config, base, spent()).pipe(
+      Effect.provide(unasked.layer),
+    );
+    assert.strictEqual(onward.stopReason, "end_turn");
+    assert.strictEqual(unasked.bodies.length, 5);
+    assert.deepEqual(failed(testCase.expect, onward), [UNASKED_V3]);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
 
 it("VID-13 passes a review that only answers, and fails one that edits or resolves", () => {
   const { expect: rules } = commentCase("VID-13");

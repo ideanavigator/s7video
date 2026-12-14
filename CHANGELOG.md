@@ -174,6 +174,9 @@ from; the per-ticket entries and how this file is compiled are in
   work in the Editor. (S7V-123)
 - A comment tag added to the chat box goes in the order of your video, wherever you add it from.
   Tags stay lined up after you delete one, and with any prompt font, monospace too. (S7V-124)
+- For developers: the comment fix eval fails a run that changes an item no comment is about or
+  takes back its own fix, and counts a comment the assistant leaves open with a reason as left
+  open. (S7V-126)
 
 ### Removed
 

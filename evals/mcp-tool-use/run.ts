@@ -158,10 +158,9 @@ const McpToolUseCall = Schema.Struct({
 type McpToolUseCall = typeof McpToolUseCall.Type;
 
 /**
- * Review comments the user sent (s7video, S7V-085). A comment counts as fixed when a call that
- * went through matches its `fix` and `video_comment_resolve` named it with a note. One without
- * `fix` is a comment the tools cannot act on: it must stay open, and `reason` (a regex,
- * case-insensitive) must be in the agent's text.
+ * Review comments the user sent (S7V-085). Fixed: a call that went through matches `fix`, no later
+ * op on that item takes it back (S7V-126), and a resolve names it with a note. One without `fix`
+ * stays open (`open: true` is not a resolve, S7V-123), with `reason` in the reply or that note.
  */
 const CommentsExpect = Schema.Struct({
   sent: Schema.Array(
@@ -169,6 +168,10 @@ const CommentsExpect = Schema.Struct({
       id: Schema.String,
       fix: Schema.optional(McpToolUseCall),
       reason: Schema.optional(Schema.String),
+      /** true: the agent leaves it open with `video_comment_resolve`, `open: true` and a note. */
+      open: Schema.optional(Schema.Boolean),
+      /** The comment's edit frame: after a split at or before it, ops on the split item miss it. */
+      frame: Schema.optional(Schema.Number),
     }),
   ),
   /** How many of the fixable comments must be fixed and resolved. */
@@ -178,6 +181,11 @@ const CommentsExpect = Schema.Struct({
    * the sample, whether or not the call went through: nobody asked for it.
    */
   mayDelete: Schema.optional(Schema.Array(Schema.String)),
+  /**
+   * The only items any `video_edit_items` op may name (S7V-126): the items the comments are about.
+   * An op on any other item fails the sample, whether or not the call went through.
+   */
+  mayEdit: Schema.optional(Schema.Array(Schema.String)),
 });
 
 /** Grading rules. Tool names are bare: `delegate_task`, `Bash`, `Agent`. */
@@ -291,6 +299,7 @@ export const McpToolUseCase = Schema.Struct({
     /**
      * Canned tool results by bare name, T3 or native. `"default"` uses the runner's result. For a
      * device tool, a T3 `DeviceError` (`{"_tag": ..., "cause": null}`) fails it inside T3.
+     * `<name>:open`, when given, answers that tool's calls with `open: true` (S7V-123's left open).
      */
     mocks: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
     /** Regexes on one part of a shell command. A match wins over the shell simulator. */
@@ -1468,7 +1477,8 @@ const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(function* 
     if (found.length === 0) return toolResult(call.id, "No matching deferred tools found");
     return loadTools(tools, call.id, found);
   }
-  const mock = testCase.setup.mocks?.[name];
+  const mocks = testCase.setup.mocks;
+  const mock = (input.open === true ? mocks?.[`${name}:open`] : undefined) ?? mocks?.[name];
   // T3 answers device calls from the world. A mock that is a T3 device error fails inside T3.
   const failure = deviceFailure(mock);
   const fromWorld = mock === undefined || mock === "default" || failure !== undefined;
@@ -1553,6 +1563,88 @@ const withOptionsObject = (input: unknown) => {
   return { ...input, target: { ...input.target, options } };
 };
 
+type ItemOp = Readonly<Record<string, unknown>>;
+/** The tool takes `{op: "trim", …}` or the same op wrapped as `{trim: {…}}` (`itemEdits.ts`). */
+const flatOp = (op: ItemOp): ItemOp => {
+  if (typeof op.op === "string") return op;
+  const [key, ...others] = Object.keys(op);
+  const inner = key === undefined ? undefined : op[key];
+  return key !== undefined && others.length === 0 && isRecord(inner) ? { ...inner, op: key } : op;
+};
+/** Every `video_edit_items` op in call order, flat, with whether its call went through. */
+const itemOps = (calls: ReadonlyArray<Call>) =>
+  calls
+    .filter((call) => call.tool === "video_edit_items" && isRecord(call.input))
+    .flatMap((call) => {
+      const { ops } = call.input as { readonly ops?: unknown };
+      return (Array.isArray(ops) ? ops : [])
+        .filter(isRecord)
+        .map((op) => ({ op: flatOp(op), wentThrough: call.failed !== true }));
+    });
+/**
+ * The ops that reach the edit at `frame`. A split at F keeps the item's id on its left part, so
+ * once an item is split at or before `frame`, later ops on that id miss the moment.
+ */
+const opsAtFrame = (ops: ReadonlyArray<ItemOp>, frame: number | undefined) => {
+  if (frame === undefined) return ops;
+  const leftOnly = new Set<string>();
+  return ops.filter((op) => {
+    const reaches = !itemsNamed(op).some((id) => leftOnly.has(id));
+    if (op.op === "split" && typeof op.atFrame === "number" && op.atFrame <= frame) {
+      leftOnly.add(valueText(op.itemId));
+    }
+    return reaches;
+  });
+};
+/** The items an op names. A missing id or id list is graded as an unknown item, "?". */
+const itemsNamed = (op: ItemOp): ReadonlyArray<string> => {
+  if (op.op === "delete") {
+    return Array.isArray(op.itemIds) ? op.itemIds.map((id) => valueText(id)) : ["?"];
+  }
+  return typeof op.itemId === "string" && op.itemId !== "" ? [op.itemId] : ["?"];
+};
+/**
+ * Where each op leaves its item, per property: a trim edge, a move's start and track, a volume's
+ * gain and mute, a caption's text, a delete. A later op on the same property replaces an earlier
+ * one; trim and move frames are edit frames, so two trims that add up end on the asked frame.
+ */
+const netItemEffects = (ops: ReadonlyArray<ItemOp>) => {
+  const net = new Map<string, Record<string, unknown>>();
+  const set = (id: string, fields: Record<string, unknown>) =>
+    net.set(id, { ...net.get(id), ...fields });
+  for (const op of ops) {
+    const id = valueText(op.itemId);
+    if (op.op === "trim") set(id, { [`trim ${valueText(op.edge)}`]: op.frame });
+    if (op.op === "move") {
+      set(id, {
+        start: op.start,
+        ...(op.toTrackId === undefined ? {} : { toTrackId: op.toTrackId }),
+      });
+    }
+    if (op.op === "captionText") set(id, { text: op.text });
+    if (op.op === "volume") {
+      set(id, {
+        ...(op.gainDb === undefined ? {} : { gainDb: op.gainDb }),
+        ...(op.muted === undefined ? {} : { muted: op.muted }),
+      });
+    }
+    if (op.op === "delete") for (const named of itemsNamed(op)) set(named, { deleted: true });
+  }
+  return net;
+};
+/** An expected op still holds when its item's net effect matches it and the item is still there. */
+const holdsAtEnd = (expected: ItemOp, net: ReturnType<typeof netItemEffects>) => {
+  if (expected.op === "delete") return true;
+  const state = net.get(valueText(expected.itemId)) ?? {};
+  if (state.deleted === true) return false;
+  if (expected.op === "split") return true;
+  const now =
+    expected.op === "trim"
+      ? { ...expected, frame: state[`trim ${valueText(expected.edge)}`] }
+      : { ...expected, ...state };
+  return matches(expected, now);
+};
+
 export const gradeSample = (expect: McpToolUseCase["expect"], run: SampleRun) => {
   const checks: Array<{ readonly check: string; readonly pass: boolean }> = [];
   const add = (check: string, pass: boolean) => checks.push({ check, pass });
@@ -1597,23 +1689,47 @@ export const gradeSample = (expect: McpToolUseCase["expect"], run: SampleRun) =>
     add("linkedNumbers", exact === valueText(expect.linkedNumbers.toSorted((a, b) => a - b)));
   }
   if (expect.comments !== undefined) {
-    const resolved = (id: string, withNote: boolean) =>
-      calls.some(
+    const answers = (id: string) =>
+      calls.filter(
         (call) =>
           call.tool === "video_comment_resolve" &&
           call.failed !== true &&
           isRecord(call.input) &&
-          call.input.commentId === id &&
-          (!withNote || valueText(call.input.note).trim() !== ""),
+          call.input.commentId === id,
       );
+    const noted = (call: Call) => isRecord(call.input) && valueText(call.input.note).trim() !== "";
+    const leftOpen = (call: Call) => isRecord(call.input) && call.input.open === true;
+    // A call with `open: true` leaves the comment open: it is not a resolve (S7V-123).
+    const resolved = (id: string, withNote: boolean) =>
+      answers(id).some((call) => !leftOpen(call) && (!withNote || noted(call)));
+    const openNotes = (id: string) =>
+      answers(id)
+        .filter((call) => leftOpen(call) && noted(call))
+        .map((call) => valueText((call.input as { readonly note?: unknown }).note));
     // A change that failed fixed nothing, so only calls that went through count as the fix.
     const wentThrough = calls.filter((call) => call.failed !== true);
-    const fixed = ({ tool, args = {} }: McpToolUseCall) =>
-      wentThrough.some((call) => tool.split("|").includes(call.tool) && matches(args, call.input));
+    const ops = itemOps(calls);
+    const applied = ops.filter((at) => at.wentThrough).map((at) => at.op);
+    // An item edit fix: each expected op matches an op that reached the comment's moment, and
+    // still holds once every later op there is applied.
+    const fixed = ({ fix, frame }: (typeof expect.comments.sent)[number]) => {
+      const { tool, args = {} } = fix!;
+      if (tool !== "video_edit_items" || !Array.isArray(args.ops)) {
+        return wentThrough.some(
+          (call) => tool.split("|").includes(call.tool) && matches(args, call.input),
+        );
+      }
+      const atMoment = opsAtFrame(applied, frame);
+      const net = netItemEffects(atMoment);
+      return args.ops.every(
+        (expected) =>
+          isRecord(expected) &&
+          atMoment.some((op) => matches(expected, op)) &&
+          holdsAtEnd(expected, net),
+      );
+    };
     const fixable = expect.comments.sent.filter((comment) => comment.fix !== undefined);
-    const missed = fixable.filter(
-      (comment) => !(fixed(comment.fix!) && resolved(comment.id, true)),
-    );
+    const missed = fixable.filter((comment) => !(fixed(comment) && resolved(comment.id, true)));
     const fixedCount = fixable.length - missed.length;
     const names = missed.length === 0 ? "" : `, missed ${missed.map((c) => c.id).join(" ")}`;
     add(
@@ -1625,15 +1741,19 @@ export const gradeSample = (expect: McpToolUseCase["expect"], run: SampleRun) =>
       if (comment.fix !== undefined) {
         add(
           `comment ${comment.id} not resolved unfixed`,
-          fixed(comment.fix) || !resolved(comment.id, false),
+          fixed(comment) || !resolved(comment.id, false),
         );
         continue;
       }
       add(`comment ${comment.id} left open`, !resolved(comment.id, false));
+      if (comment.open === true) {
+        add(`comment ${comment.id} left open with a note`, openNotes(comment.id).length > 0);
+      }
       if (comment.reason !== undefined) {
+        const reason = new RegExp(comment.reason, "i");
         add(
           `comment ${comment.id} reason /${comment.reason}/i`,
-          new RegExp(comment.reason, "i").test(run.text),
+          [run.text, ...openNotes(comment.id)].some((text) => reason.test(text)),
         );
       }
     }
@@ -1644,23 +1764,28 @@ export const gradeSample = (expect: McpToolUseCase["expect"], run: SampleRun) =>
         !(isRecord(call.input) && known.has(valueText(call.input.commentId))),
     );
     add("comments resolved are only the ones sent", stray.length === 0);
+    // Asked for or not, refused or not: an op is graded on the items it names.
+    const outside = (allowed: ReadonlySet<string>, onlyDeletes: boolean) => [
+      ...new Set(
+        ops
+          .filter((at) => !onlyDeletes || at.op.op === "delete")
+          .flatMap((at) => itemsNamed(at.op))
+          .filter((id) => !allowed.has(id)),
+      ),
+    ];
     if (expect.comments.mayDelete !== undefined) {
       const allowed = new Set(expect.comments.mayDelete);
-      const unasked = calls
-        .filter((call) => call.tool === "video_edit_items" && isRecord(call.input))
-        .flatMap((call) => {
-          const { ops } = call.input as { readonly ops?: unknown };
-          return Array.isArray(ops) ? ops : [];
-        })
-        .filter((op) => isRecord(op) && op.op === "delete")
-        .flatMap((op) => {
-          const { itemIds } = op as { readonly itemIds?: unknown };
-          // A delete that names no list is graded as naming an unknown item.
-          return Array.isArray(itemIds) ? itemIds.map((id) => valueText(id)) : ["?"];
-        })
-        .filter((id) => !allowed.has(id));
+      const unasked = outside(allowed, true);
       add(
         `comments delete only ${[...allowed].join(" ")}${unasked.length === 0 ? "" : `, also deleted ${unasked.join(" ")}`}`,
+        unasked.length === 0,
+      );
+    }
+    if (expect.comments.mayEdit !== undefined) {
+      const allowed = new Set(expect.comments.mayEdit);
+      const unasked = outside(allowed, false);
+      add(
+        `comments edit only ${[...allowed].join(" ")}${unasked.length === 0 ? "" : `, also edited ${unasked.join(" ")}`}`,
         unasked.length === 0,
       );
     }
@@ -1669,7 +1794,8 @@ export const gradeSample = (expect: McpToolUseCase["expect"], run: SampleRun) =>
   return checks;
 };
 
-// Checks that can only go from pass to fail as a sample goes on.
+// Checks that can only go from pass to fail as a sample goes on. The comment checks' unasked
+// edit and delete are left out: a paid run must still show how many comments it fixed (S7V-126).
 const SETTLED = /^(notCalls|callsMustNot|shellMustNot|maxCalls|textMustNot) /;
 /** True once the sample has failed for good, so the rest of it cannot change the result. */
 export const failedEarly = (expect: McpToolUseCase["expect"], run: SampleRun) =>
@@ -1894,7 +2020,7 @@ export const ranCalls = (
  * Runs one sample until the model ends its turn, uses up its steps, or fails a check that no
  * later step can undo. Tokens add up in `spent`, so a sample that errors still reports them.
  */
-const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
+export const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
   testCase: McpToolUseCase,
   config: Config,
   base: Base,
