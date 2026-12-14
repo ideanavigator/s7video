@@ -32,8 +32,10 @@ timestamps (``-copyts``) and subtracts the export's time origin. Synthetic MPEG-
 keyframe every 6.25 s, with 33-bit timestamps that wrap before the frame, and with a 60 s jump in
 their timestamps (read from the start, as the export reads it): **every** frame bit for bit the
 export graph's; a small step back in the sound keeps the seek; H.264 and MPEG-2 captures cut
-mid-GOP are read from the start (no H.264 comparison: the MPEG-2 sources are too soft for its
-0.95). Opt-in, ``S7VIDEO_GOLDEN_LONG=1``: a 20-minute 1080p H.264 MPEG-TS at 23.976 fps with its
+mid-GOP, two recordings joined whose second clock steps back (just after the frames, or 2 minutes
+after them), and H.264 intra-refresh recordings (whole, and cut at a recovery point) are read from
+the start; interlaced MPEG-2 and H.264 are seeked (no H.264 comparison: the MPEG-2 sources are too
+soft for its 0.95). Opt-in, ``S7VIDEO_GOLDEN_LONG=1``: a 20-minute 1080p H.264 MPEG-TS at 23.976 fps with its
 sound 0.71 s before the picture (made once by the developer's FFmpeg into the test-media cache,
 1.3 GB), sampled 19:50 in, heard and muted, bit for bit, every picture under 5 s, the first one
 with the packet scan.
@@ -324,7 +326,32 @@ def _stepped_back(path: Path, width: int, height: int) -> Path:
     return path
 
 
-@pytest.mark.parametrize("case", ["keyframe-gap", "wrap", "jump", "step-back", "mid-gop-mpeg2", "mid-gop-h264"])
+def _restarted(path: Path, width: int, height: int, seconds: tuple[int, int], start: str | None) -> Path:
+    """Two recordings joined, the second (its pictures negated) with its clock at ``start``: back
+    to before the first's end."""
+    parts = [
+        _synthetic(path.with_name(f"rec-{index}.ts"), f"testsrc2=s={width // 2}x{height // 2}:r=25:d={length},scale={width}:{height}",
+                   ["-c:v", "mpeg2video", "-q:v", "4", "-g", "15", "-bf", "2", "-c:a", "mp2", *extra], offset="0.71", seconds=length)
+        for index, (length, extra) in enumerate(
+            [(seconds[0], []), (seconds[1], ["-vf", "negate", *(["-output_ts_offset", start] if start else [])])]
+        )
+    ]
+    path.write_bytes(b"".join(part.read_bytes() for part in parts))
+    return path
+
+
+INTRA_REFRESH = ["-c:v", "libx264", "-preset", "veryfast", "-x264-params", "intra-refresh=1:keyint=48", "-bf", "0", "-c:a", "aac"]
+INTERLACED = {
+    "interlaced-mpeg2": ["-c:v", "mpeg2video", "-q:v", "4", "-g", "15", "-bf", "2", "-flags", "+ildct+ilme", "-vf", "setfield=tff", "-c:a", "mp2"],
+    "interlaced-h264": ["-c:v", "libx264", "-preset", "veryfast", "-g", "24", "-bf", "2", "-flags", "+ildct+ilme", "-x264-params", "tff=1", "-c:a", "aac"],
+}
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["keyframe-gap", "wrap", "jump", "step-back", "mid-gop-mpeg2", "mid-gop-h264", "restart-near", "restart-far", "intra-refresh",
+     "intra-refresh-cut", "interlaced-mpeg2", "interlaced-h264"],
+)
 def test_every_frame_of_awkward_transport_streams(tmp_path: Path, capsys: pytest.CaptureFixture[str], case: str) -> None:
     width, height = 540, 960
     video = f"testsrc2=s={width // 2}x{height // 2}:r=25:d=20,scale={width}:{height}"
@@ -334,6 +361,30 @@ def test_every_frame_of_awkward_transport_streams(tmp_path: Path, capsys: pytest
     elif case == "step-back":
         # FFmpeg mends only steps back over 0.1 s: the seek is kept and must agree.
         source, ranges = _stepped_back(tmp_path / "stepped.ts", width, height), [(150, 170), (200, 240)]
+    elif case.startswith("restart"):
+        # The second recording's clock steps back past the frames: just after them (6.5 s back),
+        # or restarting 2 minutes after them. Read from the start.
+        if case.endswith("near"):
+            source, ranges = _restarted(tmp_path / "restart.ts", width, height, (10, 10), "3.5"), [(255, 275), (280, 295)]
+        else:
+            source, ranges = _restarted(tmp_path / "restart.ts", width, height, (175, 60), None), [(1500, 1510), (1600, 1610)]
+    elif case.startswith(("intra-refresh", "interlaced")):
+        # H.264 intra refresh: every keyframe after the first is a recovery point, and a capture
+        # cut at one decodes its first picture 0.75 s later. Interlaced: HDV and AVCHD pictures.
+        tool = harness._tool("ffmpeg") if case == "interlaced-mpeg2" else _x264()
+        if tool is None:
+            pytest.skip("no ffmpeg here can make an H.264 clip")
+        whole = tmp_path / "whole.ts"
+        subprocess.run(
+            [tool, "-v", "error", "-y", "-itsoffset", "0.71", "-f", "lavfi", "-i", video, "-f", "lavfi", "-i", "sine=r=48000:d=20",
+             *INTERLACED.get(case, INTRA_REFRESH), str(whole)],
+            check=True,
+        )
+        source, ranges = whole, [(300, 330), (420, 440)]
+        if case == "intra-refresh-cut":
+            source = tmp_path / "capture.ts"
+            subprocess.run([tool, "-v", "error", "-y", "-ss", "8", "-i", str(whole), "-map", "0", "-c", "copy", str(source)], check=True)
+            ranges = [(120, 150), (200, 220)]
     elif case.startswith("mid-gop"):
         # The export counts from the first decoded frame: read from the start.
         codecs = ["-c:v", "libx264", "-preset", "veryfast", "-g", "48", "-bf", "2", "-c:a", "aac"] if case.endswith("h264") else [*mpeg2, "-g", "15"]

@@ -16,10 +16,12 @@ That holds only where the container keeps one time origin (``Source.steady_origi
 Matroska, WebM). In MPEG-TS and MPEG-PS FFmpeg moves the origin with the streams it reads and
 re-bases timestamps after a seek. There (S7V-117) FFmpeg keeps the file's own timestamps
 (``-copyts``) and the graph subtracts the origin the export reads (``seek_plan``), seeking to a
-keyframe found by one packet scan. When the scan finds a timestamp jump or no keyframe early
-enough, or the first decoded frame comes too late, the source is decoded from its start as the
-export decodes it, reading the sound the export reads (``origin_chain``). That costs the decoding
-of everything before the frame.
+keyframe found by one packet scan of the whole file, kept per file. The seek is only a shortcut:
+whenever it could count from another frame than the export (a step back in the picture's
+timestamps anywhere, a jump before the frame, a first picture later than the first packet, no
+keyframe early enough, or a first decoded frame after the keyframe or too late), the source is
+decoded from its start as the export decodes it, reading the sound the export reads
+(``origin_chain``). That costs the decoding of everything before the frame.
 """
 
 from __future__ import annotations
@@ -32,7 +34,7 @@ import tempfile
 import threading
 import time
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from typing import Any
 
@@ -48,19 +50,20 @@ DEFAULT_MAX_SIDE = 960
 MAX_SIDE = 1920
 #: Seconds decoded before the frame, so ``fps`` has the frame before it whatever the source's rate.
 SEEK_LEAD_SECONDS = 1
-#: Steps in a stream's decode times the seek does not trust. The export lets FFmpeg mend jumps in
-#: MPEG-TS and MPEG-PS files (over 10 s forward, or over 0.1 s back), which ``-copyts`` turns off;
-#: a smaller step back is left alone by both.
+#: Steps in a stream's decode times the seek does not trust before the frame. The export lets FFmpeg
+#: mend jumps in MPEG-TS and MPEG-PS files (over 10 s forward, or over 0.1 s back), which
+#: ``-copyts`` turns off; a smaller step back is left alone by both. A jump this far past the frame
+#: still counts: the export reads packets ahead of the frame (muxing delay, decoder threads).
 JUMP_SECONDS = 5
 STEP_BACK_SECONDS = Fraction(1, 10)
-#: How far past the frame a scan must reach, and how much further a new scan reads, so the next
-#: pictures in the clip reuse it.
-SCAN_PAST_SECONDS = 1
-SCAN_AHEAD_SECONDS = 120
 #: Files whose scans are kept, newest used last.
 SCAN_CACHE_FILES = 16
-#: The whole picture's time limit (probe, scan and renders), under the server's 30 s call limit.
-FRAME_SECONDS = QUICK_TOOL_TIMEOUT
+#: The packet scan's and the first picture's own limits, so a file too big to scan in time leaves
+#: the read from the start most of the picture's time.
+SCAN_SECONDS = 12
+#: The whole picture's time limit (probe, scan and renders), under the server's 30 s call limit;
+#: each tool run keeps its own 25 s limit (``QUICK_TOOL_TIMEOUT``) inside it.
+FRAME_SECONDS = 28
 
 
 @dataclass(frozen=True)
@@ -73,16 +76,24 @@ class Packet:
 
 @dataclass(frozen=True)
 class Scan:
-    """What ``seek_plan`` needs from one packet scan of a file, on the file's clock."""
+    """What ``seek_plan`` needs from one packet scan of a whole file, on the file's clock."""
 
-    #: The scan read the packets before this time (or up to a jump forward, or the end).
-    until: Fraction
     first_video: Packet | None
+    #: The picture's keyframes before its first jump.
     keyframes: tuple[Packet, ...]
     last_video_pts: Fraction | None
     #: The decode time before the first step the seek does not trust, per stream.
     video_jump: Fraction | None
     audio_jump: Fraction | None
+    #: The picture's decode times step back somewhere, by any amount: FFmpeg's MPEG-TS seek searches
+    #: the whole file by timestamp and can land in a later recording that reuses the frame's times.
+    video_steps_back: bool = False
+    #: When the file's first decoded picture comes, which the export counts from (None: unknown).
+    first_picture: Fraction | None = None
+
+
+#: Kept for a file that could not be scanned or decoded in time: read from the start.
+NO_SEEK = Scan(None, (), None, None, None, True)
 
 
 @dataclass(frozen=True)
@@ -93,6 +104,9 @@ class SeekPlan:
     origin: Fraction
     #: Where FFmpeg's ``-ss`` goes, past the container start (0: no seek).
     seek_from: Fraction
+    #: The presentation time of the keyframe the seek goes to: the first decoded frame must not be
+    #: later (a decoder that waits for a refresh to complete, or a seek that landed elsewhere).
+    keyframe: Fraction | None = None
 
 
 def frame_plan(
@@ -148,19 +162,22 @@ def export_origin(clock: export.FileClock, heard: bool) -> Fraction:
     return clock.video_start
 
 
-def summarize(clock: export.FileClock, packets: list[Packet], until: Fraction) -> Scan:
-    """The packets of a scan reduced to what ``seek_plan`` reads."""
+def summarize(clock: export.FileClock, packets: list[Packet], first_picture: Fraction | None = None) -> Scan:
+    """The packets of a whole-file scan reduced to what ``seek_plan`` reads."""
     last: dict[int, Fraction] = {}
     jumps: dict[int, Fraction] = {}
+    steps_back = False
     first: Packet | None = None
     keyframes: list[Packet] = []
     last_pts: Fraction | None = None
     for packet in packets:
         if packet.dts is not None:
             before = last.get(packet.stream)
-            if before is not None and packet.stream not in jumps:
+            if before is not None:
                 step = packet.dts - before
-                if step > JUMP_SECONDS or step < -STEP_BACK_SECONDS:
+                if packet.stream == clock.video_stream and step < 0:
+                    steps_back = True
+                if packet.stream not in jumps and (step > JUMP_SECONDS or step < -STEP_BACK_SECONDS):
                     jumps[packet.stream] = before
             last[packet.stream] = packet.dts
         if packet.stream != clock.video_stream:
@@ -168,53 +185,55 @@ def summarize(clock: export.FileClock, packets: list[Packet], until: Fraction) -
         first = first or packet
         if packet.pts is not None:
             last_pts = packet.pts if last_pts is None else max(last_pts, packet.pts)
-            if packet.key:
+            if packet.key and clock.video_stream not in jumps:
                 keyframes.append(packet)
     audio_jump = jumps.get(clock.audio_stream) if clock.audio_stream is not None else None
-    return Scan(until, first, tuple(keyframes), last_pts, jumps.get(clock.video_stream), audio_jump)
+    return Scan(first, tuple(keyframes), last_pts, jumps.get(clock.video_stream), audio_jump, steps_back, first_picture)
 
 
 def seek_plan(clock: export.FileClock, heard: bool, scan: Scan, want: Fraction) -> SeekPlan | None:
     """Where to seek for a frame ``want`` seconds after the export's origin, or None to read from
     the start, when the seek could count from another frame than the export does:
 
-    - the file does not start on a keyframe at the picture's start: the export counts from the
-      first frame it decodes, which is then later than the first packet;
-    - a step in the decode times of a stream the export reads, before the frame;
+    - the picture's decode times step back anywhere in the file (two recordings joined, the
+      second restarting its clock): the seek searches the whole file by timestamp;
+    - the file does not start on a keyframe at the picture's start, or its first decoded picture
+      comes later (cut mid-GOP, or at an H.264 recovery point): the export counts from the first
+      frame it decodes;
+    - a jump in the decode times of a stream the export reads, before the frame or just after;
     - no keyframe a second or more before the frame;
-    - a picture whose timestamps stop short of the frame before the file's end (the scan stops at
-      a jump forward without listing it).
+    - a picture whose timestamps stop short of the frame before the file's end.
     """
     origin = export_origin(clock, heard)
     audio = heard and clock.audio_start is not None
     if audio and abs(origin - clock.video_start) > JUMP_SECONDS:
         return None
+    if scan.video_steps_back:
+        return None
     first = scan.first_video
-    if first is None or not first.key or first.pts != clock.video_start:
+    if first is None or not first.key or first.pts != clock.video_start or scan.first_picture != clock.video_start:
         return None
     at = origin + want
-    if any(jump is not None and jump <= at + SCAN_PAST_SECONDS for jump in (scan.video_jump, scan.audio_jump if audio else None)):
+    if any(jump is not None and jump <= at + JUMP_SECONDS for jump in (scan.video_jump, scan.audio_jump if audio else None)):
         return None
     last = scan.last_video_pts
     if last is None or not (last >= at or (clock.end is not None and last >= clock.end - SEEK_LEAD_SECONDS)):
         return None
     keyframe = next((packet for packet in reversed(scan.keyframes) if packet.pts is not None and packet.pts <= at - SEEK_LEAD_SECONDS), None)
-    if keyframe is None:
+    if keyframe is None or keyframe.pts is None:
         return None
     # An MPEG-TS seek lands on the keyframe after the seek point: go to this one's decode time,
     # rounded down to FFmpeg's microseconds.
-    decode = (keyframe.dts if keyframe.dts is not None else keyframe.pts) or Fraction(0)
+    decode = keyframe.dts if keyframe.dts is not None else keyframe.pts
     seek_from = Fraction(math.floor((decode - clock.container_start) * 1_000_000), 1_000_000)
-    return SeekPlan(origin, max(Fraction(0), seek_from))
+    return SeekPlan(origin, max(Fraction(0), seek_from), keyframe.pts)
 
 
-def scan_packets(path: str, clock: export.FileClock, until: Fraction, job: JobContext, timeout: float = QUICK_TOOL_TIMEOUT) -> list[Packet]:
-    """The packets of the streams the export reads, from the file's start until ``until`` on its
-    clock, read without decoding."""
+def scan_packets(path: str, clock: export.FileClock, job: JobContext, timeout: float = SCAN_SECONDS) -> list[Packet]:
+    """The packets of the streams the export reads, the whole file, read without decoding."""
     output = run_tool(
         "ffprobe",
-        ["-v", "error", "-read_intervals", f"%{export._seconds(until)}", "-show_entries", "packet=stream_index,pts,dts,flags",
-         "-of", "compact=p=0", path],
+        ["-v", "error", "-show_entries", "packet=stream_index,pts,dts,flags", "-of", "compact=p=0", path],
         job,
         timeout,
     )
@@ -235,24 +254,51 @@ def scan_packets(path: str, clock: export.FileClock, until: Fraction, job: JobCo
     return packets
 
 
+def first_picture(path: str, clock: export.FileClock, job: JobContext, timeout: float = SCAN_SECONDS) -> Fraction | None:
+    """When the file's first decoded picture comes, on its clock (decoding up to one GOP or one
+    intra refresh): the export counts from it, not from the first packet."""
+    _, stderr = run_tool_output(
+        "ffmpeg",
+        ["-nostdin", "-hide_banner", "-loglevel", "info", "-copyts", "-i", path, "-map", f"0:{clock.video_stream}",
+         "-vf", "showinfo=checksum=0", "-frames:v", "1", "-f", "null", "-"],
+        job,
+        timeout,
+    )
+    return shown_first_frame(stderr)
+
+
 _SCANS: OrderedDict[tuple[str, int, int], Scan] = OrderedDict()
 _SCANS_LOCK = threading.Lock()
 
 
-def cached_scan(path: str, clock: export.FileClock, until: Fraction, job: JobContext, timeout: float) -> Scan:
-    """A scan reaching ``until``, kept per file (path, size and modification time) for the next
-    pictures in the clip. A new scan reads ``SCAN_AHEAD_SECONDS`` further."""
+def cached_scan(path: str, clock: export.FileClock, job: JobContext, timeout: float) -> Scan:
+    """The whole file's scan and first picture, kept per file (path, size and modification time)
+    for the next pictures in the clip. ``NO_SEEK`` is kept for a file whose scan fails or runs out
+    of time."""
     info = os.stat(path)
     key = (path, info.st_size, info.st_mtime_ns)
     with _SCANS_LOCK:
         kept = _SCANS.get(key)
         if kept is not None:
             _SCANS.move_to_end(key)
-    ended = kept is not None and kept.last_video_pts is not None and clock.end is not None and kept.last_video_pts >= clock.end - SEEK_LEAD_SECONDS
-    if kept is not None and (kept.until >= until or ended):
+    if kept is not None:
         return kept
-    reach = until + SCAN_AHEAD_SECONDS
-    scan = summarize(clock, scan_packets(path, clock, reach, job, timeout), reach)
+    started = time.monotonic()
+    try:
+        scan = summarize(clock, scan_packets(path, clock, job, min(timeout, SCAN_SECONDS)))
+        first = scan.first_video
+        if not scan.video_steps_back and first is not None and first.key and first.pts == clock.video_start:
+            left = min(timeout - (time.monotonic() - started), SCAN_SECONDS)
+            if left <= 0:
+                raise ToolTimedOut("ffmpeg")
+            scan = replace(scan, first_picture=first_picture(path, clock, job, left))
+    except RpcError as error:
+        if error.code != MEDIA_ERROR:
+            raise
+        if isinstance(error, ToolTimedOut) and timeout < SCAN_SECONDS:
+            # Short of time from the picture's limit, not from the file: try again next time.
+            return NO_SEEK
+        scan = NO_SEEK
     with _SCANS_LOCK:
         _SCANS[key] = scan
         _SCANS.move_to_end(key)
@@ -320,10 +366,8 @@ def _seek_for(plan: export.Plan, frame: int, job: JobContext, timeout: float) ->
     if want < SEEK_LEAD_SECONDS:
         return None
     try:
-        scan = cached_scan(source.path, source.clock, origin + want + SCAN_PAST_SECONDS, job, timeout)
-    except (RpcError, OSError) as error:
-        if isinstance(error, RpcError) and error.code != MEDIA_ERROR:
-            raise
+        scan = cached_scan(source.path, source.clock, job, timeout)
+    except OSError:
         return None
     return seek_plan(source.clock, heard, scan, want)
 
@@ -332,14 +376,22 @@ _TIME_BASE = re.compile(rb"config in time_base: (\d+)/(\d+)")
 _FIRST_FRAME = re.compile(rb"\bn:\s*0\s+pts:\s*(-?\d+)")
 
 
-def first_frame_in_time(stderr: bytes, seek: SeekPlan, grid: int, rate: Fraction) -> bool:
-    """Whether the first decoded frame (``showinfo``'s report) is an edit frame or more before the
-    wanted one, so ``fps`` draws what it draws from the file's start."""
+def shown_first_frame(stderr: bytes) -> Fraction | None:
+    """The first frame's time in ``showinfo``'s report, on the file's clock under ``-copyts``."""
     time_base, first = _TIME_BASE.search(stderr), _FIRST_FRAME.search(stderr)
     if time_base is None or first is None or int(time_base[2]) == 0:
+        return None
+    return int(first[1]) * Fraction(int(time_base[1]), int(time_base[2]))
+
+
+def first_frame_in_time(stderr: bytes, seek: SeekPlan, grid: int, rate: Fraction) -> bool:
+    """Whether the first decoded frame (``showinfo``'s report) is the seek's keyframe or before it,
+    and an edit frame or more before the wanted one, so ``fps`` draws what it draws from the
+    file's start."""
+    first = shown_first_frame(stderr)
+    if first is None or (seek.keyframe is not None and first > seek.keyframe):
         return False
-    at = int(first[1]) * Fraction(int(time_base[1]), int(time_base[2])) - seek.origin
-    return at <= Fraction(grid - 1) / rate
+    return first - seek.origin <= Fraction(grid - 1) / rate
 
 
 def _draw(
@@ -400,10 +452,11 @@ def _frame(params: dict[str, Any], job: JobContext) -> dict[str, Any]:
     deadline = time.monotonic() + FRAME_SECONDS
 
     def remaining() -> float:
+        """The next tool run's limit: its own 25 s, inside what is left of the picture's."""
         left = deadline - time.monotonic()
         if left <= 0:
             raise ToolTimedOut("ffmpeg")
-        return left
+        return min(left, QUICK_TOOL_TIMEOUT)
 
     plan = export.checked_plan(params)
     segment = export.segment_at(plan, frame)

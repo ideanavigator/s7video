@@ -667,7 +667,11 @@ def _stream_start(stream: dict[str, Any]) -> Fraction | None:
 
 
 def _file_clock(info: dict[str, Any], video: dict[str, Any], streams: list[dict[str, Any]]) -> FileClock | None:
-    """The starts of the streams the export reads, on the file's clock; none when one is unknown."""
+    """The starts of the streams the export reads, on the file's clock; none when one is unknown, or
+    when the file has more than one picture (FFmpeg's seek could search another stream's times)."""
+    pictures = [s for s in streams if s.get("codec_type") == "video" and not (s.get("disposition") or {}).get("attached_pic")]
+    if len(pictures) > 1:
+        return None
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
     video_start = _stream_start(video)
     audio_start = _stream_start(audio) if audio is not None else None
