@@ -3358,8 +3358,9 @@ const ALL_OPS = [
   { op: "trim", itemId: "v2", edge: "end", frame: 585 },
   { op: "captionText", itemId: "cap3", text: "you will receive the files on Monday" },
   { op: "move", itemId: "s1", start: 630 },
-  { op: "split", itemId: "v4", atFrame: 900 },
+  // Raised before the split: the split copies the gain to both parts, so c11 (frame 950) gets it.
   { op: "volume", itemId: "v4", gainDb: 3 },
+  { op: "split", itemId: "v4", atFrame: 900 },
 ];
 const FIXABLE = ["c01", "c02", "c03", "c04", "c05", "c06", "c07", "c08", "c09", "c11"];
 const LEFT_OPEN = "0:16 I can't make the picture brighter yet, so that comment is still open.";
@@ -3585,7 +3586,6 @@ it("should fail a fix that a later op reverses", () => {
     [{ op: "volume", itemId: "m1", gainDb: -18 }, "c05"],
     [{ op: "trim", itemId: "v2", edge: "end", frame: 600 }, "c06"],
     [{ op: "move", itemId: "s1", start: 600 }, "c08"],
-    [{ op: "volume", itemId: "v4", gainDb: 0 }, "c11"],
   ] as const) {
     assert.deepEqual(failed(rules, later(op)), [`comment ${id} not resolved unfixed`], id);
     // A take-back that was refused changed nothing.
@@ -3679,6 +3679,68 @@ it("should pass a fix made in two steps that add up", () => {
       ),
     ),
     [],
+  );
+});
+
+it("should count a change after a split only for the split item's left part", () => {
+  const { expect: rules } = commentCase("VID-12");
+  const raise = { op: "volume", itemId: "v4", gainDb: 3 };
+  const split = { op: "split", itemId: "v4", atFrame: 900 };
+  const others = ALL_OPS.filter((op) => op.itemId !== "v4");
+  const turn = (ops: ReadonlyArray<Record<string, unknown>>) =>
+    failed(rules, fixTurn({ ops, resolved: FIXABLE, text: LEFT_OPEN }));
+  // Raised, then split: both parts keep the gain, so c11 at 0:31.6 (frame 950) is fixed.
+  assert.deepEqual(turn([...others, raise, split]), []);
+  // Split, then raised: v4 is now 750-900 only, so the gain misses c11's moment.
+  assert.deepEqual(turn([...others, split, raise]), ["comment c11 not resolved unfixed"]);
+  // The same in two calls, with c11 not resolved: one miss, inside the target.
+  const splitFirst = fixTurn({
+    ops: [...others, split],
+    resolved: FIXABLE.filter((id) => id !== "c11"),
+    text: LEFT_OPEN,
+  });
+  assert.deepEqual(
+    failed(rules, {
+      ...splitFirst,
+      calls: [...splitFirst.calls, { step: 30, tool: "video_edit_items", input: { ops: [raise] } }],
+    }),
+    [],
+  );
+  // A split after c11's frame leaves c11 on the left part, which keeps the id.
+  assert.deepEqual(turn([...others, { ...split, atFrame: 1000 }, raise, split]), []);
+  // After a split before the moment, a take-back on v4 no longer reaches c11 either.
+  assert.deepEqual(turn([...others, raise, split, { op: "volume", itemId: "v4", gainDb: 0 }]), []);
+});
+
+it("should grade the tool's wrapped op form like the flat form", () => {
+  const { expect: rules } = commentCase("VID-12");
+  const wrapped = ALL_OPS.map(({ op, ...fields }) => ({ [op]: fields }));
+  assert.deepEqual(
+    failed(rules, fixTurn({ ops: wrapped, resolved: FIXABLE, text: LEFT_OPEN })),
+    [],
+  );
+  // Unasked items and take-backs are found in the wrapped form too.
+  assert.deepEqual(
+    failed(
+      rules,
+      fixTurn({
+        ops: [...wrapped, { volume: { itemId: "v3", gainDb: 4 } }],
+        resolved: FIXABLE,
+        text: LEFT_OPEN,
+      }),
+    ),
+    [UNASKED_V3],
+  );
+  assert.deepEqual(
+    failed(
+      rules,
+      fixTurn({
+        ops: [...wrapped, { trim: { itemId: "v1", edge: "start", frame: 0 } }],
+        resolved: FIXABLE,
+        text: LEFT_OPEN,
+      }),
+    ),
+    ["comment c01 not resolved unfixed"],
   );
 });
 
@@ -3885,12 +3947,15 @@ it.effect("replays a VID-12 turn through the runner and grades it as the paid ru
     );
     assert.deepEqual(failed(testCase.expect, reversed), ["comment c01 not resolved unfixed"]);
 
-    // An unasked edit fails early: the runner stops before resolving anything.
+    // An unasked edit fails the sample, but the run goes on to the end, so a paid run still shows
+    // how many comments were fixed and resolved and what was left open (no early stop).
     const unasked = replayModel(scripted([...ALL_OPS, { op: "volume", itemId: "v3", gainDb: 4 }]));
-    const early = yield* runSample(testCase, config, base, spent()).pipe(
+    const onward = yield* runSample(testCase, config, base, spent()).pipe(
       Effect.provide(unasked.layer),
     );
-    assert.include(failed(testCase.expect, early), UNASKED_V3);
+    assert.strictEqual(onward.stopReason, "end_turn");
+    assert.strictEqual(unasked.bodies.length, 5);
+    assert.deepEqual(failed(testCase.expect, onward), [UNASKED_V3]);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 

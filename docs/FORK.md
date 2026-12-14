@@ -807,8 +807,8 @@ edit:
 
 ### Comment fix eval, stricter (S7V-126)
 
-- `evals/mcp-tool-use/run.ts`: `expect.comments` gains `mayEdit`, the net-effect fix check and the
-  `open` flag; a `<tool>:open` mock answers calls with `open: true`; `runSample` is exported for
+- `evals/mcp-tool-use/run.ts`: `expect.comments` gains `mayEdit`, the net-effect fix check (with
+  each comment's `frame` for splits, and the tool's wrapped op form) and the `open` flag; a `<tool>:open` mock answers calls with `open: true`; `runSample` is exported for
   `run.test.ts`, which replays a turn with a scripted model.
 - `evals/mcp-tool-use/run.test.ts` and `README.md`: the tests and the rules.
 

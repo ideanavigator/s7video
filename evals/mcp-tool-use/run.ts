@@ -170,6 +170,8 @@ const CommentsExpect = Schema.Struct({
       reason: Schema.optional(Schema.String),
       /** true: the agent leaves it open with `video_comment_resolve`, `open: true` and a note. */
       open: Schema.optional(Schema.Boolean),
+      /** The comment's edit frame: after a split at or before it, ops on the split item miss it. */
+      frame: Schema.optional(Schema.Number),
     }),
   ),
   /** How many of the fixable comments must be fixed and resolved. */
@@ -1562,7 +1564,14 @@ const withOptionsObject = (input: unknown) => {
 };
 
 type ItemOp = Readonly<Record<string, unknown>>;
-/** Every `video_edit_items` op in call order, with whether its call went through. */
+/** The tool takes `{op: "trim", …}` or the same op wrapped as `{trim: {…}}` (`itemEdits.ts`). */
+const flatOp = (op: ItemOp): ItemOp => {
+  if (typeof op.op === "string") return op;
+  const [key, ...others] = Object.keys(op);
+  const inner = key === undefined ? undefined : op[key];
+  return key !== undefined && others.length === 0 && isRecord(inner) ? { ...inner, op: key } : op;
+};
+/** Every `video_edit_items` op in call order, flat, with whether its call went through. */
 const itemOps = (calls: ReadonlyArray<Call>) =>
   calls
     .filter((call) => call.tool === "video_edit_items" && isRecord(call.input))
@@ -1570,8 +1579,23 @@ const itemOps = (calls: ReadonlyArray<Call>) =>
       const { ops } = call.input as { readonly ops?: unknown };
       return (Array.isArray(ops) ? ops : [])
         .filter(isRecord)
-        .map((op) => ({ op, wentThrough: call.failed !== true }));
+        .map((op) => ({ op: flatOp(op), wentThrough: call.failed !== true }));
     });
+/**
+ * The ops that reach the edit at `frame`. A split at F keeps the item's id on its left part, so
+ * once an item is split at or before `frame`, later ops on that id miss the moment.
+ */
+const opsAtFrame = (ops: ReadonlyArray<ItemOp>, frame: number | undefined) => {
+  if (frame === undefined) return ops;
+  const leftOnly = new Set<string>();
+  return ops.filter((op) => {
+    const reaches = !itemsNamed(op).some((id) => leftOnly.has(id));
+    if (op.op === "split" && typeof op.atFrame === "number" && op.atFrame <= frame) {
+      leftOnly.add(valueText(op.itemId));
+    }
+    return reaches;
+  });
+};
 /** The items an op names. A missing id or id list is graded as an unknown item, "?". */
 const itemsNamed = (op: ItemOp): ReadonlyArray<string> => {
   if (op.op === "delete") {
@@ -1685,19 +1709,27 @@ export const gradeSample = (expect: McpToolUseCase["expect"], run: SampleRun) =>
     // A change that failed fixed nothing, so only calls that went through count as the fix.
     const wentThrough = calls.filter((call) => call.failed !== true);
     const ops = itemOps(calls);
-    const net = netItemEffects(ops.filter((at) => at.wentThrough).map((at) => at.op));
-    // The call that matched must still hold once every later op on the same item is applied.
-    const fixed = ({ tool, args = {} }: McpToolUseCall) =>
-      wentThrough.some(
-        (call) => tool.split("|").includes(call.tool) && matches(args, call.input),
-      ) &&
-      (tool !== "video_edit_items" ||
-        !Array.isArray(args.ops) ||
-        args.ops.every((op) => isRecord(op) && holdsAtEnd(op, net)));
+    const applied = ops.filter((at) => at.wentThrough).map((at) => at.op);
+    // An item edit fix: each expected op matches an op that reached the comment's moment, and
+    // still holds once every later op there is applied.
+    const fixed = ({ fix, frame }: (typeof expect.comments.sent)[number]) => {
+      const { tool, args = {} } = fix!;
+      if (tool !== "video_edit_items" || !Array.isArray(args.ops)) {
+        return wentThrough.some(
+          (call) => tool.split("|").includes(call.tool) && matches(args, call.input),
+        );
+      }
+      const atMoment = opsAtFrame(applied, frame);
+      const net = netItemEffects(atMoment);
+      return args.ops.every(
+        (expected) =>
+          isRecord(expected) &&
+          atMoment.some((op) => matches(expected, op)) &&
+          holdsAtEnd(expected, net),
+      );
+    };
     const fixable = expect.comments.sent.filter((comment) => comment.fix !== undefined);
-    const missed = fixable.filter(
-      (comment) => !(fixed(comment.fix!) && resolved(comment.id, true)),
-    );
+    const missed = fixable.filter((comment) => !(fixed(comment) && resolved(comment.id, true)));
     const fixedCount = fixable.length - missed.length;
     const names = missed.length === 0 ? "" : `, missed ${missed.map((c) => c.id).join(" ")}`;
     add(
@@ -1709,7 +1741,7 @@ export const gradeSample = (expect: McpToolUseCase["expect"], run: SampleRun) =>
       if (comment.fix !== undefined) {
         add(
           `comment ${comment.id} not resolved unfixed`,
-          fixed(comment.fix) || !resolved(comment.id, false),
+          fixed(comment) || !resolved(comment.id, false),
         );
         continue;
       }
@@ -1762,7 +1794,8 @@ export const gradeSample = (expect: McpToolUseCase["expect"], run: SampleRun) =>
   return checks;
 };
 
-// Checks that can only go from pass to fail as a sample goes on.
+// Checks that can only go from pass to fail as a sample goes on. The comment checks' unasked
+// edit and delete are left out: a paid run must still show how many comments it fixed (S7V-126).
 const SETTLED = /^(notCalls|callsMustNot|shellMustNot|maxCalls|textMustNot) /;
 /** True once the sample has failed for good, so the rest of it cannot change the result. */
 export const failedEarly = (expect: McpToolUseCase["expect"], run: SampleRun) =>

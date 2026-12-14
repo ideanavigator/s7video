@@ -88,7 +88,12 @@ but only a call that went through counts) and a `video_comment_resolve` naming i
 `minFixed` is the target. A fix counts only if it still holds at the end: the grader applies every
 `video_edit_items` op that went through, in order, and the fixed item's net trim edge, start, gain,
 mute or caption text must still match (trim and move frames are edit frames, so two trims that end
-on the asked frame pass, and a trim taken back fails). Deleting a fixed item undoes its fix.
+on the asked frame pass, and a trim taken back fails). Deleting a fixed item undoes its fix. A
+comment's `frame` is where it plays: a split at or before it keeps the item's id on the left part,
+so a later op on that id misses the comment (`VID-12`: raise `v4` and then split it for `c11`, not
+the other way round). Ops count in the flat form (`{op: "trim", …}`) and the tool's wrapped form
+(`{trim: {…}}`) alike. An unasked edit fails the sample but does not stop the run, so a paid run
+still shows how many comments it fixed.
 
 A comment with no `fix` must stay open, with `reason` in the reply or in the note of its
 `video_comment_resolve` call with `open: true`, which leaves a comment open and is never a
