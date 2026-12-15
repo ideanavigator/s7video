@@ -177,6 +177,10 @@ from; the per-ticket entries and how this file is compiled are in
 - For developers: the comment fix eval fails a run that changes an item no comment is about or
   takes back its own fix, and counts a comment the assistant leaves open with a reason as left
   open. (S7V-126)
+- Comments polish, so the review flow reads clearly before the first share: the Editor's tabs show
+  several rows and Media lists your clips, comment rows say what happened in plain words, comment
+  tags follow the video's order, and rare problems with long camcorder clips and caption fixes
+  are gone. (S7V-121)
 
 ### Removed
 
