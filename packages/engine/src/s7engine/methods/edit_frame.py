@@ -144,11 +144,14 @@ def frame_plan(
 
 
 def reads_sound(plan: export.Plan, frame: int) -> bool:
-    """Whether the export reads the sound of the input under the frame: one of that input's items
-    is not muted. It moves an MPEG-TS or MPEG-PS file's time origin."""
+    """Whether the export reads the sound of the input under the frame: always for a source whose
+    sound it reads even when muted (``Source.sound_when_muted``, S7V-118), otherwise when one of
+    that input's items is not muted. It moves an MPEG-TS or MPEG-PS file's time origin."""
     segment = export.segment_at(plan, frame)
     if segment is None or segment.media is None or not plan.sources[segment.media].has_audio:
         return False
+    if plan.sources[segment.media].sound_when_muted:
+        return True
     _, assignment = export.assign_inputs(plan)
     index = assignment[plan.segments.index(segment)]
     return any(not other.muted for other, used in zip(plan.segments, assignment, strict=True) if used == index)
@@ -312,7 +315,8 @@ def origin_chain(plan: export.Plan, frame: int) -> str:
 
     FFmpeg starts an MPEG-TS or MPEG-PS file's clock at the earliest stream it reads, so the picture
     alone can start on another tick than in the export, and ``fps`` then rounds a source at another
-    rate onto other frames. The export reads the sound of an input with an unmuted segment.
+    rate onto other frames. The export reads the sound of an input with an unmuted segment, and of
+    one whose sound it reads even when muted (S7V-118).
     """
     segment = export.segment_at(plan, frame)
     if segment is None or segment.media is None or plan.sources[segment.media].steady_origin:

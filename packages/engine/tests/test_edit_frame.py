@@ -129,12 +129,19 @@ def assert_frames_match(edit: dict[str, Any], frames: list[int], out: Path, **pa
 
 
 def planned(
-    tmp_path: Path, ranges: list[tuple[int, int]], rate: Fraction, offset: Fraction = Fraction(0), *, steady: bool = True, sound: bool = True
+    tmp_path: Path,
+    ranges: list[tuple[int, int]],
+    rate: Fraction,
+    offset: Fraction = Fraction(0),
+    *,
+    steady: bool = True,
+    sound: bool = True,
+    when_muted: bool = False,
 ) -> export.Plan:
     source = tmp_path / "cam.mp4"
     source.write_bytes(b"x")
     plan = export.plan_segments(make_edit(source=source, ranges=ranges, fps=rate, duration_frames=100_000), 1080, 1920)
-    plan.sources["cam"] = export.Source(str(source), offset, sound, False, steady_origin=steady)
+    plan.sources["cam"] = export.Source(str(source), offset, sound, False, steady_origin=steady, sound_when_muted=when_muted)
     return plan
 
 
@@ -183,9 +190,14 @@ def test_the_sound_is_read_when_the_export_reads_it(tmp_path: Path) -> None:
     plan = planned(tmp_path, [(100, 130), (10, 40)], Fraction(30), steady=False)
     assert export.assign_inputs(plan)[1] == [0, 1]
     assert [edit_frame.origin_chain(plan, frame) for frame in (0, 35)] == [line, line]
-    # A muted item on an input of its own: the export reads that input's picture alone.
+    # A muted item on an input of its own: the export reads that input's picture alone, unless it
+    # reads the sound even when muted (S7V-118: MPEG-TS or MPEG-PS with a sound it can decode).
     plan.segments[1] = export.Segment(30, 30, "cam", 10, muted=True)
     assert [edit_frame.origin_chain(plan, frame) for frame in (0, 35)] == [line, ""]
+    plan.sources["cam"] = replace(plan.sources["cam"], sound_when_muted=True)
+    assert [edit_frame.origin_chain(plan, frame) for frame in (0, 35)] == [line, line]
+    plan.segments[0] = export.Segment(0, 30, "cam", 100, muted=True)
+    assert [edit_frame.origin_chain(plan, frame) for frame in (0, 35)] == [line, line]
     # In source order both ranges share one input, and its sound is read for the first.
     shared = planned(tmp_path, [(10, 40), (100, 130)], Fraction(30), steady=False)
     shared.segments[1] = export.Segment(30, 30, "cam", 100, muted=True)
@@ -346,7 +358,7 @@ def test_odd_fps_media(tmp_path: Path, source_fps: str, edit_fps: Fraction, offs
         # The sound starts 0.31 s before the picture: the picture alone would start on another tick,
         # and at another rate than the edit's a third of the frames would be a neighbour.
         ("cam.ts", "25", Fraction(30), "0.31", False),
-        # Muted, the export reads the picture alone, and so does the still.
+        # Muted, the export still reads the sound (S7V-118), and so does the still.
         ("cam.ts", "24000/1001", Fraction(30), "0.71", True),
         ("cam.mpg", "25", Fraction(30000, 1001), "0.31", False),
     ],
@@ -363,9 +375,61 @@ def test_mpeg_ts_and_ps_media(
     tool_runs.clear()
     stills = assert_frames_match(edit, list(range(34)), tmp_path)
     assert len(set(stills.values())) > 25
+    if muted:
+        # The same pictures as heard: muting changes only the sound.
+        for item in edit["tracks"][0]["items"]:
+            item["muted"] = False
+        heard = reference_stills(edit, list(range(34)), tmp_path)
+        assert [frame for frame in range(34) if stills[frame] != heard[frame]] == []
     # The first range is seeked on the file's own timestamps; the second, in the first second, is not.
     assert ["-copyts" in args for args in tool_runs.renders] == [True] * 14 + [False] * 10 + [True] * 10
 
+
+
+def broken_sound(path: Path, how: str) -> Path:
+    """A clip whose sound FFmpeg can't decode, its sound starting before the picture: an MPEG-TS
+    whose AC-3 track has no packets or only zeros, or an AVI whose sound has an unknown format tag."""
+    assert FFMPEG is not None
+    codecs = ["-c:v", "mpeg4", "-q:v", "5", "-c:a", "pcm_s16le"] if how == "avi" else [*MPEG2_MP2[:-1], "ac3"]
+    moving_clip(path, "24000/1001", 8, offset="0.71", codecs=codecs)
+    data = bytearray(path.read_bytes())
+    if how == "avi":
+        # The sound's WAVEFORMATEX follows its `strf` header; PCM's tag 1 becomes an unknown one.
+        at = data.index(b"strf", data.index(b"auds")) + 8
+        data[at : at + 2] = (0x7777).to_bytes(2, "little")
+        path.write_bytes(bytes(data))
+        return path
+    pid = int(export.ffprobe_json(["-show_entries", "stream=codec_type,id", str(path)], JobContext.detached())["streams"][1]["id"], 16)
+    packets = [bytes(data[at : at + 188]) for at in range(0, len(data), 188)]
+    kept = []
+    for packet in packets:
+        if ((packet[1] & 0x1F) << 8 | packet[2]) != pid:
+            kept.append(packet)
+        elif how == "zeros":
+            # Keep the TS and PES headers, so the track is there, and zero the AC-3 frames.
+            start = 4 + (packet[4] + 1 if packet[3] & 0x20 else 0)
+            if packet[1] & 0x40:
+                start += 9 + packet[start + 8]
+            kept.append(packet[:start] + bytes(188 - start))
+    path.write_bytes(b"".join(kept))
+    return path
+
+
+@pytest.mark.parametrize("how", ["empty", "zeros", "avi"])
+def test_a_muted_clip_whose_sound_cant_be_decoded_keeps_the_picture_alone(tmp_path: Path, how: str) -> None:
+    # S7V-118: the sound of such a clip is never read for a muted item, so its export and its
+    # comment pictures work as before, the picture alone setting the time origin.
+    source = broken_sound(tmp_path / ("cam.avi" if how == "avi" else "cam.ts"), how)
+    probed = export._probe_source(str(source), JobContext.detached())
+    assert probed.has_audio and not probed.sound_when_muted
+    edit = make_edit(source=source, ranges=[(150, 170), (40, 50)], fps=Fraction(30), duration_frames=10_000, width=W, height=H)
+    for item in edit["tracks"][0]["items"]:
+        item["muted"] = True
+    assert_frames_match(edit, list(range(30)), tmp_path)
+    if export.capabilities(JobContext.detached()).videotoolbox:
+        out = tmp_path / "export.mp4"
+        export._render({"edit": edit, "projectDir": str(tmp_path), "outputPath": str(out)}, JobContext.detached())
+        assert out.stat().st_size > 0
 
 # --- S7V-117: the seek in MPEG-TS and MPEG-PS -----------------------------------------------------
 

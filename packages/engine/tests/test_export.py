@@ -15,6 +15,7 @@ import stat
 import subprocess
 import threading
 import time
+from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,7 +23,7 @@ from typing import Any
 
 import pytest
 from engine_support import FFMPEG, Wire, needs_ffmpeg
-from export_support import decode_audio_mono, decode_gray, make_edit, stream_info
+from export_support import decode_audio_mono, decode_gray, make_edit, reference_stills, stream_info
 
 from s7engine import captions_ass, captions_from_words, rpc
 from s7engine.jobs import Cancelled, JobContext
@@ -149,6 +150,59 @@ def test_going_back_in_a_source_opens_it_again(tmp_path: Path) -> None:
     # Each input reads up to its last needed frame plus a second, from the video's first frame.
     assert inputs[0].read_seconds == Fraction(1, 100) + Fraction(130, 30) + 1
     assert inputs[1].read_seconds == Fraction(1, 100) + Fraction(40, 30) + 1
+
+
+def test_a_muted_transport_stream_still_has_its_sound_read(tmp_path: Path) -> None:
+    # S7V-118: FFmpeg starts an MPEG-TS or MPEG-PS input's clock at the earliest stream it reads.
+    source = tmp_path / "cam.ts"
+    source.write_bytes(b"x")
+    edit = make_edit(source=source, ranges=[(100, 130), (10, 40), (50, 60)], fps=Fraction(30), duration_frames=300)
+    for item in edit["tracks"][0]["items"]:
+        item["muted"] = True
+    plan = export.plan_segments(edit, 1080, 1920)
+
+    def graph(*, when_muted: bool = True, video: bool = True, audio: bool = True) -> list[str]:
+        plan.sources["cam"] = export.Source(str(source), Fraction(0), True, False, sound_when_muted=when_muted)
+        inputs, assignment = export.assign_inputs(plan)
+        assert assignment == [0, 1, 1]
+        return export.build_graph(plan, inputs, assignment, video=video, ass_file=None, audio=audio).split(";\n")
+
+    # Every item muted: each input's sound is read and dropped, and the mix is silence.
+    assert [line for line in graph() if "anullsink" in line] == ["[0:a:0]anullsink", "[1:a:0]anullsink"]
+    assert not any("asplit" in line or "atrim=start" in line for line in graph())
+    # Some items of an input heard: read for the mix, as before.
+    plan.segments[1] = replace(plan.segments[1], muted=False)
+    assert [line for line in graph() if line.startswith("[1:a:0]")] == ["[1:a:0]aresample=48000,asplit=1[a1]"]
+    assert [line for line in graph() if line.startswith("[0:a:0]")] == ["[0:a:0]anullsink"]
+    # Unchanged: a sound FFmpeg can't decode, another container (`sound_when_muted` is off), the
+    # loudness pass (no picture) and `edit.frame`'s graph, which reads the sound itself.
+    for lines in (graph(when_muted=False), graph(video=False), graph(audio=False)):
+        assert not any("anullsink" in line for line in lines)
+
+
+DECODERS = """Decoders:
+ V..... = Video
+ A..... = Audio
+ ------
+ V....D mpeg2video           MPEG-2 video
+ A....D aac                  AAC (Advanced Audio Coding)
+ A....D aac_at               aac (AudioToolbox) (codec aac)
+ A....D ac3_fixed            ATSC A/52A (AC-3) (codec ac3)
+ A....D mp3float             MP3 (MPEG audio layer 3) (codec mp3)
+ A....D pcm_bluray           PCM signed 16|20|24-bit big-endian for Blu-ray media
+"""
+
+
+def test_sound_is_read_when_muted_only_where_ffmpeg_can_decode_it() -> None:
+    caps = export.Capabilities(libass=True, videotoolbox=True, zscale=True, major=7, audio_decoders=export.audio_decoders(DECODERS))
+    assert caps.audio_decoders == {"aac", "ac3", "mp3", "pcm_bluray"}
+    good = {"codec_type": "audio", "codec_name": "ac3", "sample_rate": "48000", "channels": 2}
+    assert export.readable_sound(good, caps)
+    # An empty or garbled track (FFprobe found no sound frame), an unknown format tag, and a codec
+    # FFprobe names but this FFmpeg can't decode.
+    for bad in ({"sample_rate": "0", "channels": 0}, {"channels": 0}, {"codec_name": "unknown"}, {"codec_name": "ac4"},
+                {"codec_name": None}, {"sample_rate": "n/a"}):
+        assert not export.readable_sound({**good, **bad}, caps), bad
 
 
 def test_fades_do_not_move_cuts() -> None:
@@ -556,6 +610,37 @@ def test_source_without_audio_exports_silence(tmp_path: Path) -> None:
     assert frame_codes(out) == expected_codes([(0, 20), (30, 45)])
     audio = next(s for s in stream_info(out)["streams"] if s["codec_type"] == "audio")
     assert abs(float(audio["duration"]) - 35 / 30) < 0.03
+
+
+@pytest.mark.usefixtures("tools")
+@pytest.mark.parametrize(
+    ("name", "source_fps", "offset"),
+    [("cam.ts", "24000/1001", "0.71"), ("cam.mpg", "25", "0.31"), ("cam.ts", "30000/1001", "0.43")],
+)
+def test_muting_a_transport_stream_keeps_its_picture(tmp_path: Path, name: str, source_fps: str, offset: str) -> None:
+    # S7V-118: the sound starts before the picture, and the source's rate is not the edit's. Muted,
+    # the export once read the picture alone and drew up to 43 of these 120 frames a neighbour.
+    assert FFMPEG is not None
+    source = tmp_path / name
+    subprocess.run(
+        [FFMPEG, "-v", "error", "-y", "-itsoffset", offset, "-f", "lavfi", "-i", f"testsrc2=s=160x120:r={source_fps}:d=10",
+         "-f", "lavfi", "-i", "sine=r=48000:d=10", "-c:v", "mpeg2video", "-q:v", "5", "-g", "15", "-bf", "2", "-c:a", "mp2", str(source)],
+        check=True,
+    )
+    ranges = [(150, 190), (200, 240), (60, 100)]
+
+    def pictures(muted: list[bool]) -> dict[int, bytes]:
+        edit = make_edit(source=source, ranges=ranges, fps=Fraction(30), duration_frames=290, width=160, height=120)
+        for item, flag in zip(edit["tracks"][0]["items"], muted, strict=True):
+            item["muted"] = flag
+        return reference_stills(edit, list(range(120)), tmp_path)
+
+    heard = pictures([False, False, False])
+    assert sum(heard[frame] != heard[frame + 1] for frame in range(119)) > 80
+    # Every item muted, and the first input (two items in source order) partly muted with the
+    # second (back in the source) muted.
+    assert pictures([True, True, True]) == heard
+    assert pictures([True, False, True]) == heard
 
 
 @pytest.mark.usefixtures("tools")

@@ -55,6 +55,9 @@ FADE_SECONDS = Fraction(1, 100)
 HDR_TRANSFERS = {"smpte2084", "arib-std-b67"}
 #: FFprobe's names for the demuxers `edit.frame`'s seek is proven on (``Source.steady_origin``).
 STEADY_ORIGIN_FORMATS = {"mov,mp4,m4a,3gp,3g2,mj2", "matroska,webm"}
+#: MPEG-TS and MPEG-PS: reading the sound moves FFmpeg's time origin, and so the picture (S7V-118).
+#: AVI and MXF have no steady origin either, but muting did not move their picture.
+SOUND_ORIGIN_FORMATS = {"mpegts", "mpeg"}
 REFERENCE_BITRATE = 12_000_000  # 1080×1920 at 30 fps; scaled by pixels per second.
 
 _STAGES = (("measure", 0.0, 0.1), ("render", 0.1, 0.97), ("check", 0.97, 1.0))
@@ -69,6 +72,8 @@ class Capabilities:
     videotoolbox: bool
     zscale: bool
     major: int
+    #: Codecs this FFmpeg can decode as sound.
+    audio_decoders: frozenset[str] = frozenset()
 
 
 _CAPABILITIES: dict[tuple[str, int], Capabilities] = {}
@@ -85,6 +90,7 @@ def capabilities(job: JobContext) -> Capabilities:
     filters = run_tool("ffmpeg", ["-hide_banner", "-filters"], job).decode(errors="replace")
     encoders = run_tool("ffmpeg", ["-hide_banner", "-encoders"], job).decode(errors="replace")
     version = run_tool("ffmpeg", ["-hide_banner", "-version"], job).decode(errors="replace")
+    decoders = run_tool("ffmpeg", ["-hide_banner", "-decoders"], job).decode(errors="replace")
     match = re.search(r"ffmpeg version n?(\d+)", version)
 
     def has_filter(name: str) -> bool:
@@ -95,10 +101,22 @@ def capabilities(job: JobContext) -> Capabilities:
         videotoolbox=re.search(r"^\s*V\S*\s+h264_videotoolbox\s", encoders, re.MULTILINE) is not None,
         zscale=has_filter("zscale") and has_filter("tonemap"),
         major=int(match.group(1)) if match else 0,
+        audio_decoders=audio_decoders(decoders),
     )
     with _CAPABILITIES_LOCK:
         _CAPABILITIES[key] = found
     return found
+
+
+def audio_decoders(listing: str) -> frozenset[str]:
+    """The codecs ``ffmpeg -decoders`` can decode as sound: a decoder named after another codec
+    says so (``mp3float ... (codec mp3)``)."""
+    found = set()
+    for line in listing.splitlines():
+        match = re.match(r"^\s*A\S{5}\s+(\S+)\s.*?(?:\(codec (\S+)\))?\s*$", line)
+        if match and match.group(1) != "=":
+            found.add(match.group(2) or match.group(1))
+    return frozenset(found)
 
 
 def _require(present: bool, feature: str, purpose: str) -> None:
@@ -140,6 +158,9 @@ class Source:
     steady_origin: bool = False
     #: Without a steady origin: the stream starts `edit.frame`'s seek needs (S7V-117).
     clock: FileClock | None = None
+    #: The export reads the sound even when every item is muted, so muting can't move the picture
+    #: (S7V-118): MPEG-TS or MPEG-PS whose first sound stream this FFmpeg can decode.
+    sound_when_muted: bool = False
 
 
 @dataclass(frozen=True)
@@ -454,6 +475,11 @@ def build_graph(
         if audio and source.has_audio and audible:
             labels = "".join(f"[a{position}]" for position in audible)
             chains.append(f"[{index}:a:0]aresample={SAMPLE_RATE},asplit={len(audible)}{labels}")
+        elif video and audio and source.sound_when_muted:
+            # FFmpeg starts an MPEG-TS or MPEG-PS input's clock at the earliest stream it reads, so
+            # reading the picture alone would move `fps`'s rounding: muted, the sound is read too
+            # and dropped (S7V-118).
+            chains.append(f"[{index}:a:0]anullsink")
     joined: list[str] = []
     for position, segment in enumerate(plan.segments):
         samples = plan.sample_at(segment.timeline_start + segment.frames) - plan.sample_at(segment.timeline_start)
@@ -627,7 +653,8 @@ def _probe_source(path: str, job: JobContext) -> Source:
     info = ffprobe_json(
         [
             "-show_entries",
-            "format=start_time,format_name,duration:stream=index,codec_type,start_pts,time_base,color_transfer,color_space"
+            "format=start_time,format_name,duration:stream=index,codec_type,codec_name,sample_rate,channels,start_pts,"
+            "time_base,color_transfer,color_space"
             ":stream_disposition=attached_pic",
             path,
         ],
@@ -646,7 +673,9 @@ def _probe_source(path: str, job: JobContext) -> Source:
         video_start = int(video.get("start_pts") or 0) * time_base
     except (TypeError, ValueError):
         container_start = video_start = Fraction(0)
-    steady = (info.get("format") or {}).get("format_name") in STEADY_ORIGIN_FORMATS
+    format_name = (info.get("format") or {}).get("format_name")
+    steady = format_name in STEADY_ORIGIN_FORMATS
+    sound = next((s for s in streams if s.get("codec_type") == "audio"), None)
     return Source(
         path=path,
         video_offset=max(Fraction(0), video_start - container_start),
@@ -655,7 +684,18 @@ def _probe_source(path: str, job: JobContext) -> Source:
         untagged_matrix=video.get("color_space") in (None, "", "unknown"),
         steady_origin=steady,
         clock=None if steady else _file_clock(info, video, streams),
+        sound_when_muted=format_name in SOUND_ORIGIN_FORMATS and sound is not None and readable_sound(sound, capabilities(job)),
     )
+
+
+def readable_sound(stream: dict[str, Any], caps: Capabilities) -> bool:
+    """Whether FFmpeg can decode a sound stream as FFprobe reports it: a known codec with a decoder
+    here, and a sample rate and channels (an empty or garbled track has neither). Reading one it
+    can't would fail the whole run."""
+    try:
+        return stream.get("codec_name") in caps.audio_decoders and int(stream.get("sample_rate") or 0) > 0 and int(stream.get("channels") or 0) > 0
+    except (TypeError, ValueError):
+        return False
 
 
 def _stream_start(stream: dict[str, Any]) -> Fraction | None:

@@ -267,6 +267,8 @@ from; the per-ticket entries and how this file is compiled are in
   instant. A neighbouring word could, rarely, vanish or stay. (S7V-119)
 - A comment far into a long camcorder clip gets its picture in a few seconds. The picture used to
   time out after 14 minutes into such a clip. (S7V-117)
+- Muting a camcorder clip no longer shifts its picture by a frame in the export. The picture
+  should not depend on whether the sound is on. (S7V-118)
 
 ### Security
 

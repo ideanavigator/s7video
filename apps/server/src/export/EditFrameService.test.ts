@@ -263,18 +263,13 @@ describe("EditFrameService (S7V-082)", () => {
           },
         ]);
         assert.strictEqual(yield* drawn(100), "render 3");
-        // The export reads a clip's sound while one of its items is heard, and that can move the
-        // frame it draws. Muting one of two items of the clip keeps the picture; muting both
-        // redraws it.
+        // Muting never changes the picture (S7V-118): the export reads an MPEG-TS or MPEG-PS
+        // clip's sound whether or not it is heard.
         yield* apply(edits, projectId, [
           { _tag: "setItemProps", itemId: "v2", props: { muted: true } },
-        ]);
-        assert.strictEqual(yield* drawn(100), "render 3");
-        yield* apply(edits, projectId, [
           { _tag: "setItemProps", itemId: "v1", props: { muted: true } },
         ]);
-        assert.strictEqual(yield* drawn(100), "render 4");
-        yield* edits.undo(projectId);
+        assert.strictEqual(yield* drawn(100), "render 3");
         yield* edits.undo(projectId);
         assert.strictEqual(yield* drawn(100), "render 3");
         yield* apply(edits, projectId, [
@@ -284,21 +279,21 @@ describe("EditFrameService (S7V-082)", () => {
             captions: [{ start: 95, duration: 20, text: "other words" }],
           },
         ]);
-        assert.strictEqual(yield* drawn(100), "render 5");
+        assert.strictEqual(yield* drawn(100), "render 4");
         yield* apply(edits, projectId, [
           { _tag: "setCanvas", canvas: { width: 1080, height: 1080 } },
         ]);
-        assert.strictEqual(yield* drawn(100), "render 6");
-        assert.strictEqual(calls.frames.length, 6);
+        assert.strictEqual(yield* drawn(100), "render 5");
+        assert.strictEqual(calls.frames.length, 5);
       }),
     ),
   );
 
-  it.effect("redraws when an item of the same input is unmuted, in a clip used out of order", () =>
-    withFrames(({ projectId, edits, frames }) =>
+  it.effect("keys cached frames without the sound state, in a clip used out of order", () =>
+    withFrames(({ projectId, calls, edits, frames }) =>
       Effect.gen(function* () {
         // The export opens the clip again when an item goes back in the source: "a" is one input,
-        // "b" and "c" another. Only a heard item of the same input makes it read the sound.
+        // "b" and "c" another. It reads the sound of each whether or not an item is heard.
         yield* apply(edits, projectId, [
           { _tag: "putMedia", media },
           {
@@ -317,16 +312,20 @@ describe("EditFrameService (S7V-082)", () => {
         const drawn = (frame: number) =>
           frames.render(projectId, frame).pipe(Effect.map((still) => noteOf(still.pngBase64)));
         assert.strictEqual(yield* drawn(70), "render 1");
-        // "a" is another input, so muting it leaves the picture under "b" as it was.
         yield* apply(edits, projectId, [
           { _tag: "setItemProps", itemId: "a", props: { muted: true } },
         ]);
         assert.strictEqual(yield* drawn(70), "render 1");
-        // "c" shares "b"'s input: once it is heard the export reads that input's sound.
         yield* apply(edits, projectId, [
+          { _tag: "setItemProps", itemId: "b", props: { muted: false } },
           { _tag: "setItemProps", itemId: "c", props: { muted: false } },
         ]);
-        assert.strictEqual(yield* drawn(70), "render 2");
+        assert.strictEqual(yield* drawn(70), "render 1");
+        yield* apply(edits, projectId, [
+          { _tag: "setTrackProps", trackId: "V1", props: { muted: true } },
+        ]);
+        assert.strictEqual(yield* drawn(70), "render 1");
+        assert.strictEqual(calls.frames.length, 1);
       }),
     ),
   );
