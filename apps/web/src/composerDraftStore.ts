@@ -91,6 +91,7 @@ import {
 import {
   addExtraContexts,
   extraContextReference,
+  type ExtraContextPlacement,
   normalizeExtraContexts,
   setExtraContexts,
 } from "./lib/extraContexts";
@@ -362,6 +363,8 @@ export interface ComposerContextAddOptions {
   allowDuplicateReference?: boolean;
   /** `false` to append synchronously instead of asking a mounted editor for its current caret. */
   insertAtCaret?: boolean;
+  /** s7video (S7V-124): where an `extraContexts` record's reference goes instead of the end. */
+  placeReference?: ExtraContextPlacement;
 }
 
 export type ComposerContextInsertionHandler = (
@@ -4000,7 +4003,10 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               [threadKey]: addExtraContexts(
                 state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft(),
                 records,
-                { appendReference: !placedAtCaret && options?.appendReference !== false },
+                {
+                  appendReference: !placedAtCaret && options?.appendReference !== false,
+                  placeReference: options?.placeReference,
+                },
               ),
             },
           }));

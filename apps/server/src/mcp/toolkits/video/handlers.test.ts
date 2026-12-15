@@ -713,6 +713,15 @@ describe("video toolkit", () => {
         expect(described.video_transcript_read).toContain("transcript");
         expect(described.video_undo).toMatch(/\bundo\b.*\bedit\b/iu);
         expect(described.video_redo).toMatch(/\bredo\b.*\bedit\b/iu);
+        // S7V-123: one tool resolves a comment or leaves it open with why.
+        expect(described.video_comment_resolve).toContain("If you could not fix it: open: true");
+        const resolveTool = tools.find((tool) => tool.name === "video_comment_resolve");
+        expect(Object.keys(resolveTool?.inputSchema.properties ?? {})).toEqual([
+          "commentId",
+          "note",
+          "open",
+        ]);
+        expect(resolveTool?.inputSchema.required).toEqual(["commentId", "note"]);
         // S7V-027: user-triggered only; the agent never cuts silences on its own.
         expect(described.video_remove_silences).toContain("only if user asks");
         expect(described.video_assemble).toContain("only if user asks");

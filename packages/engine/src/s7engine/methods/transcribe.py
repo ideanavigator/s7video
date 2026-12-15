@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
-from .. import burned_in, models, timebase
+from .. import burned_in, models, timebase, transcript_words
 from ..ffmpeg import ffprobe_json, run_tool
 from ..jobs import JobContext
 from ..rpc import INVALID_PARAMS, OUTPUT_ERROR, Method, RpcError
@@ -209,16 +209,21 @@ class FrameClock:
 
 
 def words_to_frames(words: list[Word], clock: FrameClock) -> list[dict[str, Any]]:
-    out = []
+    """Every word gets at least one frame, and none shares a frame with another (S7V-119,
+    `transcript_words.apart`): words in one frame become one word, at their lowest confidence."""
+    spans = []
     for word in words:
         start = clock.frame(word.start)
-        end = max(start + 1, clock.frame(word.end))
+        spans.append((start, max(start + 1, clock.frame(word.end))))
+    out = []
+    for start, end, members in transcript_words.apart(spans):
+        confidences = [words[index].confidence for index in members]
         out.append(
             {
-                "text": word.text,
+                "text": " ".join(words[index].text for index in members),
                 "startFrame": start,
                 "endFrame": end,
-                "confidence": None if word.confidence is None else round(word.confidence, 3),
+                "confidence": None if None in confidences else round(min(c for c in confidences if c is not None), 3),
                 "speaker": "S1",
             }
         )

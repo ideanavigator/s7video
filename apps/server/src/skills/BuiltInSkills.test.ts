@@ -245,4 +245,25 @@ it.layer(NodeServices.layer)("built-in skills", (it) => {
       assert.include(text, "Never edit `edit.json` yourself and never use git on it.");
     }),
   );
+
+  // S7V-123: a comment the assistant can't do is left open with its reason, and the reply still
+  // says why.
+  it.effect("should leave a comment it can't do open with a short reason", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const text = yield* fs.readFileString(
+        path.join(builtInSkillsRoot(path, yield* sourcePluginDir), "fix-comments", "SKILL.md"),
+      );
+      const flat = text.replace(/\s+/g, " ");
+      assert.include(
+        flat,
+        "Leave each of those open: call `video_comment_resolve` with its id, `open: true` and a `note` that says why, 60 characters at most",
+      );
+      assert.include(flat, "Change nothing for that comment and leave it open (step 5).");
+      assert.include(flat, "Leave it open (step 5) and ask about it in your reply.");
+      assert.include(flat, "also for the ones you left open with a note.");
+      assert.include(flat, "Resolve only a comment you really fixed.");
+    }),
+  );
 });

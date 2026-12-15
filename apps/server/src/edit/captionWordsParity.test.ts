@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // @effect-diagnostics nodeBuiltinImport:off -- Reads the transcript fixture and runs the engine's Python.
 /**
- * S7V-075 check 2, AC-1: `mapCaptionWords` equals the engine's `map_words` on 20 seeded edits and
- * the `text-edit-cut` edit: always against the committed Python reference, and against Python
+ * S7V-075 check 2, AC-1: `mapCaptionWords` equals the engine's `map_words` on 20 seeded edits,
+ * the `text-edit-cut` edit and 10 edits of words that share frames (S7V-119): always against the committed Python reference, and against Python
  * itself where uv is found (PATH or `UV`). `S7VIDEO_GOLDEN_UPDATE=1` rewrites the reference.
  */
 import { type EditDocument, type EditRational, Transcript } from "@t3tools/contracts";
@@ -11,6 +11,7 @@ import { mapCaptionWords } from "@t3tools/shared/captionWords";
 import * as Schema from "effect/Schema";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -37,7 +38,8 @@ const PYTHON = `
 import json, sys
 from s7engine import captions_from_words, timebase
 from s7engine.methods import export
-cases = json.load(sys.stdin)
+with open(sys.argv[1]) as cases_file:
+    cases = json.load(cases_file)
 out = []
 for case in cases:
     edit = case["edit"]
@@ -79,7 +81,7 @@ const documentOf = (fps: EditRational, items: ReadonlyArray<Placed>): EditDocume
     version: 1,
     fps,
     canvas: { width: 1080, height: 1920 },
-    media: [media("cam"), media("b"), media("silent")],
+    media: [media("cam"), media("b"), media("silent"), media("o")],
     tracks: [
       {
         kind: "video",
@@ -97,15 +99,51 @@ const documentOf = (fps: EditRational, items: ReadonlyArray<Placed>): EditDocume
     metadata: {},
   }) as unknown as EditDocument;
 
-/** Keep ranges of the clip end to end, some with a split, a gap, a second clip or no transcript. */
-function seededEdits(): EditDocument[] {
-  const random = seeded(75);
+/**
+ * S7V-119: words that share frames, as a transcript saved before the engine kept words apart can
+ * have them, at 24000/1001: words of one frame (an aligner word with no length), often two or
+ * three in one frame, and words starting inside the word before them.
+ */
+const overlapping = (() => {
+  const random = seeded(119);
+  const next = () => random.next().value!;
+  const words: Array<{ text: string; startFrame: number; endFrame: number }> = [];
+  let at = 10;
+  for (let index = 0; index < 400; index++) {
+    const roll = next();
+    const last = words.at(-1);
+    let start = at + Math.floor(next() * 3);
+    let end = start + 1 + Math.floor(next() * 10);
+    if (roll < 0.15) {
+      [start, end] = [at, at + 1];
+    } else if (roll < 0.25 && last !== undefined && last.endFrame - last.startFrame > 1) {
+      start = last.endFrame - 1 - Math.floor(next() * (last.endFrame - last.startFrame - 1));
+      end = start + 2 + Math.floor(next() * 8);
+    }
+    words.push({ text: `o${index}`, startFrame: start, endFrame: end });
+    // After a word of one frame, the next often starts in that same frame.
+    at = roll < 0.15 && next() < 0.5 ? start : Math.max(at, end);
+  }
+  return { fps: { num: 24000, den: 1001 }, durationFrames: at + 24, words };
+})();
+
+/**
+ * Keep ranges of the clip end to end, some with a split, a gap, a second clip or no transcript;
+ * with `only`, every range is of that clip.
+ */
+function seededEdits(
+  seed = 75,
+  count = 20,
+  only?: string,
+  durationFrames = transcript.durationFrames,
+): EditDocument[] {
+  const random = seeded(seed);
   const next = () => random.next().value!;
   const edits: EditDocument[] = [];
-  for (let index = 0; index < 20; index++) {
+  for (let index = 0; index < count; index++) {
     const fps = RATES[index % RATES.length]!;
     const sourceFrames = Math.floor(
-      (transcript.durationFrames * fps.num * transcript.fps.den) / (fps.den * transcript.fps.num),
+      (durationFrames * fps.num * transcript.fps.den) / (fps.den * transcript.fps.num),
     );
     const items: Placed[] = [];
     let at = 0;
@@ -114,7 +152,7 @@ function seededEdits(): EditDocument[] {
       const length = 5 + Math.floor(next() * 120);
       const duration = Math.min(length, sourceFrames - source);
       const roll = next();
-      const from = roll < 0.1 ? "b" : roll < 0.15 ? "silent" : "cam";
+      const from = only ?? (roll < 0.1 ? "b" : roll < 0.15 ? "silent" : "cam");
       if (next() < 0.2 && duration > 10) {
         // A split: two items that continue their source exactly, one run for the captions.
         const half = Math.floor(duration / 2);
@@ -137,14 +175,47 @@ const textEditCut = (): EditDocument => {
   return documentOf({ num: 30000, den: 1001 }, reference.items);
 };
 
-const pythonGroups = (cases: ReadonlyArray<unknown>) =>
-  JSON.parse(
-    NodeChildProcess.execFileSync(
+/** Long enough for a cold `uv` sync on a loaded machine; a normal run takes seconds. */
+const ENGINE_LIMIT_MS = 120_000;
+
+/**
+ * The cases go in a file and the child's stdin is closed (S7V-125): a stall once left the
+ * engine's Python waiting on its stdin pipe for ten minutes. A hang now fails at the limit with
+ * the child's output.
+ */
+const pythonGroups = (cases: ReadonlyArray<unknown>) => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "s7v-caption-parity-"));
+  try {
+    const input = NodePath.join(dir, "cases.json");
+    NodeFS.writeFileSync(input, JSON.stringify(cases));
+    const run = NodeChildProcess.spawnSync(
       UV!,
-      ["run", "--frozen", "--project", "packages/engine", "python", "-I", "-c", PYTHON],
-      { cwd: REPO, input: JSON.stringify(cases), maxBuffer: 64 * 1024 * 1024 },
-    ).toString(),
-  ) as unknown;
+      ["run", "--frozen", "--project", "packages/engine", "python", "-I", "-c", PYTHON, input],
+      {
+        cwd: REPO,
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: ENGINE_LIMIT_MS,
+        killSignal: "SIGTERM",
+        maxBuffer: 64 * 1024 * 1024,
+      },
+    );
+    if (run.error !== undefined || run.status !== 0) {
+      const how =
+        run.error !== undefined && "code" in run.error && run.error.code === "ETIMEDOUT"
+          ? `did not finish within ${ENGINE_LIMIT_MS / 1000} s`
+          : run.error !== undefined
+            ? `failed: ${run.error.message}`
+            : `exited with ${run.status ?? run.signal}`;
+      const tail = (output: Buffer | null) => output?.toString().slice(-4000).trim() || "(none)";
+      throw new Error(
+        `The engine's map_words (${UV} run … python) ${how}.\nstderr:\n${tail(run.stderr)}\nstdout:\n${tail(run.stdout)}`,
+      );
+    }
+    return JSON.parse(run.stdout.toString()) as unknown;
+  } finally {
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }
+};
 
 const words = transcript.words.map(({ text, startFrame, endFrame }) => ({
   text,
@@ -152,12 +223,17 @@ const words = transcript.words.map(({ text, startFrame, endFrame }) => ({
   endFrame,
 }));
 const entry = { fps: transcript.fps, words };
-const edits = () => [...seededEdits(), textEditCut()];
+const edits = () => [
+  ...seededEdits(),
+  textEditCut(),
+  ...seededEdits(119, 10, "o", overlapping.durationFrames),
+];
 
 const typescriptGroups = () => {
   const transcripts = new Map([
     ["cam", entry],
     ["b", entry],
+    ["o", overlapping],
   ]);
   return edits().map((edit) =>
     mapCaptionWords(edit, transcripts).map((group) =>
@@ -170,7 +246,11 @@ const enginesGroups = () =>
   pythonGroups(
     edits().map((edit) => ({
       edit,
-      transcripts: { cam: { media: "cam", ...entry }, b: { media: "b", ...entry } },
+      transcripts: {
+        cam: { media: "cam", ...entry },
+        b: { media: "b", ...entry },
+        o: { media: "o", ...overlapping },
+      },
     })),
   );
 

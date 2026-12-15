@@ -64,6 +64,7 @@ import {
 import { isElectron } from "~/env";
 import type { DesktopPreviewOverlay } from "~/previewStateStore";
 import type { RightPanelSurface } from "~/rightPanelStore";
+import { handBackEditorKeys, keepEditorKeysOnStripPress } from "~/lib/editorKeys";
 import { cn } from "~/lib/utils";
 import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
 import { readLocalApi } from "~/localApi";
@@ -1294,7 +1295,12 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     event.stopPropagation();
     props.onCloseSurface(surface);
   };
-  const onActivateTab = useStableCallback(props.onActivate);
+  // s7video (S7V-123): a press on the tab of the surface already shown hands its keys back.
+  const surfaceContentRef = useRef<HTMLDivElement | null>(null);
+  const onActivateTab = useStableCallback((surface: RightPanelSurface) => {
+    if (surface.id === props.activeSurfaceId) handBackEditorKeys(surfaceContentRef.current);
+    props.onActivate(surface);
+  });
   const onCloseTab = useStableCallback(props.onCloseSurface);
   const onTabAuxClick = useStableCallback(handleTabAuxClick);
   const onTabContextMenu = useStableCallback(
@@ -1375,6 +1381,8 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
           props.mode === "inline" && props.maximized && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
         )}
         data-right-panel-tabbar
+        // s7video (S7V-123): an empty part of the strip does not take the Editor's keys.
+        onMouseDown={keepEditorKeysOnStripPress}
       >
         <ScrollArea
           radius="none"
@@ -1556,7 +1564,11 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
           />
         ) : null}
       </div>
-      <div className="flex min-h-0 flex-1 flex-col" data-right-panel-surface-content>
+      <div
+        ref={surfaceContentRef}
+        className="flex min-h-0 flex-1 flex-col"
+        data-right-panel-surface-content
+      >
         {props.activeSurfaceId === null ? (
           <RightPanelEmptyState
             onAddBrowser={props.onAddBrowser}

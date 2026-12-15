@@ -33,6 +33,7 @@ import {
 
 import { type ComposerImageAttachment, useComposerDraftStore } from "../composerDraftStore";
 import { removeInlineContextReference } from "../lib/composerContextReferences";
+import type { ExtraContextPlacement } from "../lib/extraContexts";
 import { randomUUID } from "../lib/utils";
 
 export const isVideoCommentRecord = (
@@ -88,9 +89,30 @@ export function commentIdsInChat(
 }
 
 /**
- * Tags the comment in the chat box of `threadRef`. The tag goes at the end of what is typed and
- * the chat box is not asked for its caret, so focus stays where it is (the note, or the player).
- * False when the comment can't be sent.
+ * Where a comment's tag goes in the message (S7V-124): among the comment tags already there, in
+ * the order of the video. Before the first tag whose moment plays later, otherwise right after the
+ * last one; typed words stay where they are. Null, the end, when the message has no comment tag.
+ */
+const commentTagPlace: ExtraContextPlacement = (prompt, record, held) => {
+  if (!isVideoCommentRecord(record)) return null;
+  const frames = new Map<string, number>();
+  for (const entry of held) {
+    if (isVideoCommentRecord(entry) && entry.projectId === record.projectId) {
+      frames.set(entry.contextId, entry.timelineFrame);
+    }
+  }
+  const tags = collectComposerContextReferences(prompt).filter((occurrence) =>
+    frames.has(occurrence.contextId),
+  );
+  const later = tags.find((occurrence) => frames.get(occurrence.contextId)! > record.timelineFrame);
+  if (later !== undefined) return later.start;
+  return tags.at(-1)?.end ?? null;
+};
+
+/**
+ * Tags the comment in the chat box of `threadRef`, among its other comment tags in the order of
+ * the video. The chat box is not asked for its caret, so focus stays where it is (the note, or the
+ * player). False when the comment can't be sent.
  */
 export function addCommentToChat(
   threadRef: ScopedThreadRef,
@@ -99,7 +121,10 @@ export function addCommentToChat(
 ): boolean {
   const record = videoCommentRecord(projectId, view);
   if (record === null) return false;
-  useComposerDraftStore.getState().addExtraContexts(threadRef, [record], { insertAtCaret: false });
+  useComposerDraftStore.getState().addExtraContexts(threadRef, [record], {
+    insertAtCaret: false,
+    placeReference: commentTagPlace,
+  });
   return true;
 }
 

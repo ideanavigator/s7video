@@ -310,6 +310,11 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
 
+      # The test configs launch Chromium from PLAYWRIGHT_BROWSERS_PATH when set, else from s7video's
+      # own folder (S7V-125). Keep CI on the folder the steps below install into and cache.
+      - name: Use the cached Playwright folder
+        run: echo "PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright" >> "$GITHUB_ENV"
+
       - name: Resolve Playwright version
         id: playwright_version
         run: echo "version=$(node -p "require('./apps/web/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
@@ -365,6 +370,11 @@ jobs:
 
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
+
+      # The test configs launch Chromium from PLAYWRIGHT_BROWSERS_PATH when set, else from s7video's
+      # own folder (S7V-125). Keep CI on the folder the steps below install into and cache.
+      - name: Use the cached Playwright folder
+        run: echo "PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright" >> "$GITHUB_ENV"
 
       # No Electron setup here: `t3` (apps/server) has no Electron dependency
       # and none of its tests touch the runtime. Only the non-server `test`

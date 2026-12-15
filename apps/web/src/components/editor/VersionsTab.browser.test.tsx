@@ -98,10 +98,13 @@ const setReady = (versions: ReadonlyArray<EditVersion>) => {
   };
 };
 
-const renderTab = (handlers: { onPreview?: () => void; onShowCurrent?: () => void } = {}) => {
+const renderTab = (
+  handlers: { onPreview?: () => void; onShowCurrent?: () => void } = {},
+  width = 420,
+) => {
   const container = window.document.createElement("div");
   container.style.height = "600px";
-  container.style.width = "420px";
+  container.style.width = `${width}px`;
   return render(
     <VersionsTab
       projectRef={{ environmentId, projectId }}
@@ -154,6 +157,75 @@ describe("VersionsTab", () => {
       .element(rows[0]!.getByRole("link", { name: "Open chat" }))
       .toHaveAttribute("href", "/env-1/thread-b");
     expect(rows[1]!.getByRole("link", { name: "Open chat" }).query()).toBeNull();
+  });
+
+  // S7V-122 AC-8: the tab room shows whole 62 px rows, so every row, its buttons included, fits
+  // one: the Editor's width less its padding at 1180x760 (539 px) and 1440x900 (695 px).
+  it.each([539, 695])(
+    "fits every row, buttons included, in one 62 px row at %i px",
+    async (width) => {
+      await page.viewport(1440, 900);
+      setReady([
+        version(6, { current: true, author: "assistant", threadId: ThreadId.make("thread-b") }),
+        version(5, {
+          tag: "tight cut",
+          author: "assistant",
+          threadId: ThreadId.make("thread-b"),
+          changes: ["Removed 14.2 s of silence in 26 cuts", "Added captions", "Trimmed the ending"],
+        }),
+        version(4, { tag: "a much longer version name" }),
+        version(3),
+      ]);
+      await using screen = await renderTab({}, width);
+      const rows = screen.getByRole("listitem").elements();
+      expect(rows).toHaveLength(4);
+      for (const row of rows) {
+        const box = row.getBoundingClientRect();
+        expect(box.height, row.getAttribute("aria-label") ?? "").toBeLessThanOrEqual(60);
+        for (const control of row.querySelectorAll("button, a")) {
+          const inner = control.getBoundingClientRect();
+          expect(inner.bottom).toBeLessThanOrEqual(box.bottom + 0.5);
+          expect(inner.right).toBeLessThanOrEqual(box.right + 0.5);
+        }
+      }
+    },
+  );
+
+  // S7V-122: a cut summary shows whole on hover or while keyboard focus is in its row; one that
+  // fits shows no tooltip.
+  it("shows a cut summary whole on keyboard focus, and no tooltip for one that fits", async () => {
+    await page.viewport(1440, 900);
+    const long = [
+      "Split 2 items",
+      "Trimmed an item",
+      "Added a track",
+      "Changed the markers",
+      "Changed an item",
+    ];
+    setReady([
+      version(2, { current: true, changes: ["Deleted from the timeline"] }),
+      version(1, { changes: long }),
+    ]);
+    await using screen = await renderTab({}, 539);
+    const tooltip = () =>
+      window.document.querySelector("[data-slot=tooltip-popup]")?.textContent ?? null;
+    const summaries = screen.getByTestId("version-summary").elements();
+    expect(summaries[1]!.scrollWidth).toBeGreaterThan(summaries[1]!.clientWidth);
+    await userEvent.hover(summaries[1]!);
+    await expect.poll(tooltip).toBe(long.join("; "));
+    await userEvent.unhover(summaries[1]!);
+    await expect.poll(tooltip).toBeNull();
+    // From the keyboard: from the first row's last button, Tab into the second row.
+    screen.getByRole("button", { name: "Name…" }).elements()[0]!.focus();
+    await userEvent.tab();
+    await expect.element(screen.getByRole("button", { name: "Preview" })).toHaveFocus();
+    await expect.poll(tooltip).toBe(long.join("; "));
+    await userEvent.tab();
+    await expect.poll(tooltip).toBe(long.join("; "));
+    // Back in the first row, whose summary fits, nothing shows.
+    await userEvent.keyboard("{Shift>}{Tab}{Tab}{/Shift}");
+    await expect.element(screen.getByRole("button", { name: "Name…" }).first()).toHaveFocus();
+    await expect.poll(tooltip).toBeNull();
   });
 
   it("should show the empty state before the first version", async () => {

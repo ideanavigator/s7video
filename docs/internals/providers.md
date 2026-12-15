@@ -137,3 +137,32 @@ The logger filters those notifications before traversal when an older provider s
 
 Model classification has its own [manifest constraints](./model-manifest.md). Assistant-reference
 handling is documented under [citations](./assistant-citations.md).
+
+## Codex in a dev home
+
+In a dev shell, `codex` on `PATH` is usually not a Codex the video tools can use, so the stock
+**Codex** instance (Binary path `codex`, "Use existing CLI") fails in a dev home with "Missing
+optional dependency @openai/codex-darwin-arm64":
+
+- `~/.vite-plus/bin/codex` comes first on `PATH`. It is Vite+'s shim for a Codex 0.147.0 npm
+  install made without its platform package (`@openai/codex-darwin-arm64`), so it can't start.
+- An older `/usr/local/bin/codex` may follow it; on the build Mac it is 0.137.0.
+- Both are below 0.159.0, the oldest Codex the video tools accept (`CODEX_VIDEO_TOOLS_RANGE` in
+  [CodexProvider.ts](../../apps/server/src/provider/CodexProvider.ts)), so even a working one would
+  refuse video turns.
+
+Use the app's managed Codex instead, as a user does (S7V-113). It is pinned to 0.170.0 in
+[CodexInstallation.ts](../../apps/server/src/provider/CodexInstallation.ts) and lives inside the
+dev home, not in `~/.codex` or on `PATH`:
+
+1. Start the dev server from the worktree: `vp run dev --no-seed --home-dir "$PWD/.t3"`.
+2. Open **Settings → Providers** (or the onboarding screen) and choose **Continue with ChatGPT**.
+   The app downloads Codex 0.170.0 (about 170 MB) into `.t3/tools/codex/0.170.0/`, checks it, and
+   opens OpenAI's sign-in page. Its Codex state goes in the dev home too
+   (`.t3/userdata/providers/codex-home`).
+3. A new thread still starts on `Replay (dev)`. Pick the ChatGPT Codex in the model picker only for
+   the check that needs it: every message sent to it is a paid model turn, so agents ask the PO
+   first, even to open Codex's `/` menu.
+
+Leave the global installs alone: fixing the Vite+ shim or upgrading `/usr/local/bin/codex` changes
+the developer's own tools, and needs their say-so.

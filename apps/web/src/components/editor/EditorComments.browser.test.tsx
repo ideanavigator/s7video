@@ -27,6 +27,7 @@ import { act, render } from "../../../test/render";
 import type { ProjectCommentsState } from "../../editor/commentStore";
 import {
   type ProjectEditState,
+  type ProjectVersionsState,
   rememberPlayerFrame,
   requestPlayerSeek,
   subscribePlayerSeek,
@@ -38,6 +39,7 @@ const state = vi.hoisted(() => ({
   edit: { _tag: "loading" } as ProjectEditState,
   library: { _tag: "loading" } as MediaLibraryState,
   comments: { _tag: "loading" } as ProjectCommentsState,
+  versions: { _tag: "loading" } as ProjectVersionsState,
   speech: null as TranscribeModelsStatus | null,
   /** The chat's thread as the Editor reads it (S7V-084): its runs and messages. */
   thread: null as unknown,
@@ -55,6 +57,7 @@ const commands = vi.hoisted(() => ({
   remove: vi.fn(),
   reopen: vi.fn(),
   dismiss: vi.fn(),
+  apply: vi.fn(async () => ({ _tag: "Success", value: { revision: 8 } })),
 }));
 const toasts = vi.hoisted(() => ({ add: vi.fn() }));
 const confirm = vi.hoisted(() => ({ request: vi.fn(async () => true) }));
@@ -73,7 +76,7 @@ vi.mock(import("../../editor/editStore"), async (importOriginal) => ({
   useProjectExport: () => ({ job: null, status: null }),
   useMediaTranscript: () => ({ _tag: "loading" }) as never,
   useTranscriptionJobs: () => ({ transcribe: null, download: null }),
-  useProjectVersions: () => ({ _tag: "loading" }) as never,
+  useProjectVersions: () => state.versions,
   useCaptionStills: () => ({ _tag: "none" }) as never,
   useSpeechModelStatus: () => state.speech,
 }));
@@ -128,8 +131,10 @@ vi.mock(import("../../state/use-atom-command"), () => ({
                 ? commands.reopen
                 : label.endsWith("comments:dismiss")
                   ? commands.dismiss
-                  : // A split or an undo from the timeline's keys: applied, nothing to show.
-                    vi.fn(async () => ({ _tag: "Success", value: { revision: 8 } }));
+                  : label.endsWith("edit:apply")
+                    ? commands.apply
+                    : // A split or an undo from the timeline's keys: applied, nothing to show.
+                      vi.fn(async () => ({ _tag: "Success", value: { revision: 8 } }));
   }) as never,
 }));
 vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
@@ -145,13 +150,15 @@ import { commentIdsInChat, videoCommentRecord } from "../../editor/commentChips"
 import { useCommentCommand } from "../../editor/commentCommand";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { shouldTypeToFocusComposer } from "../chat/composerFocusRedirect";
+import { EDITOR_KEYS_FOCUS_EVENT } from "../../lib/editorKeys";
 import { NOTE_PLACEHOLDER } from "./CommentBar";
 import { STILL_FAILED_TEXT, STILL_LOADING_TEXT } from "./CommentLayer";
 import { NO_CLIP_TEXT, NO_CLIP_TITLE, SAVED_WITHOUT_PICTURE } from "./commentMode";
 import { COMMENTS_DAMAGED_TEXT, COMMENTS_EMPTY_TEXT } from "./CommentsTab";
 import EditorPanel, { COMMENT_OFF_TEXT } from "./EditorPanel";
 import { VideoCommentChip } from "./VideoCommentChip";
-import { applyThemePalette } from "../../themePalette";
+import { applyThemePalette, brandThemeTokenVariables } from "../../themePalette";
+import { BROWSER_ADD_MEDIA_HINT } from "./addMediaHint";
 import { ComposerContextActionsContext } from "../composerContextPresentation";
 import { SPEECH_MODEL_FOLDED, SPEECH_MODEL_PROMPT } from "./SpeechModelPrompt";
 
@@ -286,6 +293,8 @@ const view = (
     readonly picture?: boolean;
     /** Resolved by the assistant; `version` is the one its reply made, when it made one. */
     readonly fixed?: { readonly version?: number; readonly note: string };
+    /** Sent, and the assistant could not do it: its reason (S7V-123). */
+    readonly leftOpen?: string;
   } = {},
 ): CommentView => {
   made += 1;
@@ -312,6 +321,9 @@ const view = (
         : {
             resolution: { by: "assistant", at: 1_800_000_100_000, note: overrides.fixed.note },
           }),
+      ...(overrides.leftOpen === undefined
+        ? {}
+        : { leftOpen: { at: 1_800_000_100_000, note: overrides.leftOpen } }),
       ...(overrides.picture === false ? {} : { stillPath: commentStillPath(id) }),
     },
     place:
@@ -337,12 +349,18 @@ const setComments = (comments: ReadonlyArray<CommentView>, warning?: string) => 
 };
 
 const reset = (canvas?: Canvas) => {
+  // The running app sets the brand tokens from its theme files; the marks' colour is one.
+  document.documentElement.style.setProperty(
+    "--comment-mark",
+    brandThemeTokenVariables("light")["--comment-mark"]!,
+  );
   rememberPlayerFrame(projectKey, 0);
   for (const command of Object.values(commands)) command.mockReset();
   toasts.add.mockReset();
   confirm.request.mockClear();
   setEdit(canvas);
   setComments([]);
+  state.versions = { _tag: "loading" };
   state.speech = null;
   state.thread = null;
   useComposerDraftStore.setState({ draftsByThreadKey: {} });
@@ -370,6 +388,8 @@ const maximized = (thread: ScopedThreadRef) =>
  */
 function Stage(props: {
   readonly thread?: ScopedThreadRef | undefined;
+  /** The right panel's width; 60% of the room beside the sidebar when not given. */
+  readonly panelPx?: number | undefined;
   readonly children: ReactNode;
 }) {
   const { thread } = props;
@@ -389,7 +409,10 @@ function Stage(props: {
             Chat column (stand-in)
           </div>
         )}
-        <div className="flex h-full flex-col" style={{ width: wide ? "100%" : "60%" }}>
+        <div
+          className="flex h-full flex-col"
+          style={{ width: wide ? "100%" : props.panelPx !== undefined ? props.panelPx : "60%" }}
+        >
           <div className="flex h-[52px] shrink-0 items-center border-b px-3 text-sm text-muted-foreground">
             Panel tabs (stand-in)
           </div>
@@ -401,8 +424,8 @@ function Stage(props: {
 }
 
 /** A new panel element each time, so a rerender reads the mocked stores again. */
-const stage = (thread?: ScopedThreadRef) => (
-  <Stage thread={thread}>
+const stage = (thread?: ScopedThreadRef, panelPx?: number) => (
+  <Stage thread={thread} panelPx={panelPx}>
     <EditorPanel environmentId={environmentId} projectId={projectId} threadRef={thread} />
   </Stage>
 );
@@ -725,11 +748,13 @@ describe("Editor comments", () => {
     expect([edge.width, edge.height]).toEqual([540, 960]);
     expect([inside.r, inside.g, inside.b]).toEqual([40, 60, 90]);
     expect([edge.r, edge.g, edge.b]).not.toEqual([40, 60, 90]);
-    const shown = getComputedStyle(document.documentElement).getPropertyValue("--warning");
+    // The marks' own token (S7V-123), still today's orange, so saved pictures don't change.
+    const shown = getComputedStyle(document.documentElement).getPropertyValue("--comment-mark");
     const probe = document.createElement("canvas").getContext("2d")!;
     probe.fillStyle = shown;
     probe.fillRect(0, 0, 1, 1);
     const [r, g, b] = probe.getImageData(0, 0, 1, 1).data;
+    expect([r, g, b]).toEqual([254, 154, 0]);
     expect([edge.r, edge.g, edge.b]).toEqual([r, g, b]);
     // A dark edge runs along both sides of the colour, darker than the frame it is on.
     const down = await brightnessDown(input.stillPng, 0.4, 0.1, 12);
@@ -1111,7 +1136,7 @@ describe("Editor comments", () => {
       // One seek, to the comment: the press did not also scrub the ruler under the pin.
       expect(seeks).toEqual([360]);
       await expect
-        .element(screen.getByRole("tab", { name: "Comments (2)" }))
+        .element(screen.getByRole("tab", { name: "Comments, 2 waiting" }))
         .toHaveAttribute("aria-selected", "true");
       await expect
         .element(
@@ -1155,7 +1180,7 @@ describe("Editor comments", () => {
       command.mockResolvedValue(success(early));
     }
     await using screen = await layout();
-    await screen.getByRole("tab", { name: "Comments (2)" }).click();
+    await screen.getByRole("tab", { name: "Comments, 2 waiting" }).click();
     /** The store's answer arrives as a new list. */
     const listBecomes = async (comments: ReadonlyArray<CommentView>) => {
       setComments(comments);
@@ -1198,7 +1223,7 @@ describe("Editor comments", () => {
     await listBecomes([late]);
     expect(document.activeElement).toBe(mainOf(late));
     await cStartsAComment();
-    await screen.getByRole("tab", { name: "Comments (1)" }).click();
+    await screen.getByRole("tab", { name: "Comments, 1 waiting" }).click();
     await screen.getByRole("button", { name: "Delete comment at 0:12" }).click();
     await vi.waitFor(() => expect(commands.remove).toHaveBeenCalledTimes(2));
     await listBecomes([]);
@@ -1390,7 +1415,7 @@ describe("Editor comments", () => {
       setComments([saved]);
       await screen.rerender(stage());
       await expect
-        .element(screen.getByRole("tab", { name: "Comments (1)" }))
+        .element(screen.getByRole("tab", { name: "Comments, 1 waiting" }))
         .toHaveAttribute("aria-selected", "true");
       await expect.poll(() => within(commentRow(saved), tabRoom())).toBe(true);
       await expect.element(folded).toBeVisible();
@@ -1428,7 +1453,7 @@ describe("Editor comments", () => {
       command.mockResolvedValue(success(open));
     }
     await using screen = await layout();
-    await screen.getByRole("tab", { name: "Comments (3)" }).click();
+    await screen.getByRole("tab", { name: "Comments, 3 waiting" }).click();
     const list = screen.getByRole("list", { name: "Comments" });
     const rows = () => list.getByRole("listitem").elements();
     await expect.poll(() => rows().length).toBe(5);
@@ -1568,13 +1593,13 @@ describe("Editor comments", () => {
       expect(box.bottom).toBeLessThanOrEqual(room.bottom);
     }
     await page.viewport(1440, 900);
-    // Four tabs fit the panel on one line, with a two-digit count.
+    // Four tabs fit the panel on one line, with the count at its cap.
     setComments(Array.from({ length: 120 }, (_, index) => view({ frame: index * 5 })));
     await using crowded = await layout();
     const tabs = crowded.getByRole("tablist", { name: "Editor views" }).getByRole("tab").elements();
     expect(tabs.map((tab) => tab.textContent)).toEqual([
       "Versions",
-      "Comments (99+)",
+      "Comments · 99+ waiting",
       "Transcript",
       "Media",
     ]);
@@ -1914,7 +1939,7 @@ describe("Comment tags in the chat box", () => {
         .addExtraContexts(threadA, [videoCommentRecord(projectId, entry)!]);
     }
     await using screen = await layout(threadA);
-    await screen.getByRole("tab", { name: "Comments (2)" }).click();
+    await screen.getByRole("tab", { name: "Comments, 2 waiting" }).click();
     expect(stateOf(first)).toContain("In your message");
     expect(
       screen.getByRole("button", { name: "Add the comment at 0:03 to chat" }).query(),
@@ -1970,7 +1995,7 @@ describe("Comment tags in the chat box", () => {
       `[0:03 cut the whole look-away](t3-context://v1/video-comment/video-comment_${kept.comment.id})`,
     );
     // A cut comment is not offered to the chat until its moment plays again.
-    await screen.getByRole("tab", { name: "Comments (1)" }).click();
+    await screen.getByRole("tab", { name: "Comments, 1 waiting" }).click();
     expect(screen.getByRole("button", { name: /Add the cut comment/ }).query()).toBeNull();
   });
 
@@ -1993,7 +2018,7 @@ describe("Comment tags in the chat box", () => {
       },
     };
     await using screen = await layout(threadA);
-    await screen.getByRole("tab", { name: "Comments (2)" }).click();
+    await screen.getByRole("tab", { name: "Comments, 2 waiting" }).click();
     expect(stateOf(waiting)).toContain("Waiting to send");
     expect(
       screen.getByRole("button", { name: "Add the comment at 0:03 to chat" }).query(),
@@ -2010,7 +2035,7 @@ describe("Comment tags in the chat box", () => {
     const only = view({ frame: 90 });
     setComments([only]);
     await using screen = await layout();
-    await screen.getByRole("tab", { name: "Comments (1)" }).click();
+    await screen.getByRole("tab", { name: "Comments, 1 waiting" }).click();
     expect(stateOf(only)).toContain("Not sent");
     expect(screen.getByRole("button", { name: /to chat$/ }).query()).toBeNull();
   });
@@ -2380,5 +2405,1069 @@ describe("comments the assistant resolved", () => {
       await expect.element(rowOf(noVersion).getByText("Not sent", { exact: true })).toBeVisible();
       await page.screenshot({ path: `${SHOTS_085}/04-row-reopened-${name}-${w}.png` });
     });
+  });
+
+  /**
+   * S7V-122: Comments, Versions and Media show several whole rows. The timeline folds to its
+   * toolbar and ruler while the open list has more rows than show beside its tracks, and the
+   * player keeps its share.
+   */
+  describe("rows for a list (S7V-122)", () => {
+    const ROWS_SHOTS = "../../../../../test-results/S7V-122-ux/after";
+    const TRACKS_KEY = "editor-timeline-tracks:v1";
+    const NOTES = [
+      "cut this look-away",
+      "this caption is too small",
+      "tighten this pause",
+      "drop this beat",
+      "is this ending OK?",
+    ];
+    const fiveComments = () => NOTES.map((note, index) => view({ frame: 60 + index * 150, note }));
+    const at = (minute: number) => Date.UTC(2026, 11, 10, 10, minute);
+    const versionsOf = (count: number): ProjectVersionsState => ({
+      _tag: "ready",
+      versions: Array.from({ length: count }, (_, index) => {
+        const n = count - index;
+        return {
+          n,
+          revision: n + 1,
+          at: at(n),
+          author: n % 2 === 0 ? ("you" as const) : ("assistant" as const),
+          changes: [n === 1 ? "Added captions" : `Removed ${n} s of pauses`],
+          current: index === 0,
+        };
+      }),
+    });
+    const withClips = (count: number) => {
+      state.library = {
+        _tag: "ready",
+        snapshot: {
+          projectId,
+          fps: FPS,
+          items: Array.from({ length: count }, (_, index) => asset(`clip-${index}`)),
+          importing: [],
+        },
+      };
+    };
+    const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+    const timeline = () => document.querySelector<HTMLElement>("[data-testid=editor-timeline]")!;
+    /** The open list's rows wholly inside its tab's room. */
+    const wholeRows = (tab: string) => {
+      const panel = document.getElementById(`editor-tabpanel-${tab}`)!;
+      const room = panel.getBoundingClientRect();
+      return [...panel.querySelectorAll("[role=listitem]")].filter((row) => {
+        const rect = row.getBoundingClientRect();
+        return rect.height > 0 && rect.top >= room.top - 0.5 && rect.bottom <= room.bottom + 0.5;
+      });
+    };
+    const tabNamed = { comments: /^Comments/u, versions: "Versions", media: "Media" } as const;
+    const open = async (tab: keyof typeof tabNamed) => {
+      await page.getByRole("tab", { name: tabNamed[tab] }).click();
+      await expect
+        .element(page.getByRole("tab", { name: tabNamed[tab] }))
+        .toHaveAttribute("aria-selected", "true");
+    };
+    const fiveOfEach = () => {
+      setComments(fiveComments());
+      state.versions = versionsOf(5);
+      withClips(5);
+    };
+    /** The app's own colours for the theme, as the running app sets them from its theme files. */
+    const appTheme = (name: "dark" | "light") => {
+      applyThemePalette("system", name);
+      document.documentElement.classList.toggle("dark", name === "dark");
+      return {
+        [Symbol.dispose]: () => {
+          applyThemePalette("system", "light");
+          document.documentElement.classList.remove("dark");
+        },
+      };
+    };
+    const tracksStorage = () => ({
+      [Symbol.dispose]: () => localStorage.removeItem(TRACKS_KEY),
+    });
+
+    it.each([
+      [1180, 760, 2],
+      [1440, 900, 3],
+      [1440, 1500, 4],
+    ] as const)(
+      "shows at least %ix%i's rows of five comments, versions and clips with the timeline folded",
+      async (w, h, least) => {
+        await page.viewport(w, h);
+        using _tracks = tracksStorage();
+        reset();
+        fiveOfEach();
+        await using screen = await layout();
+        await expect.element(commentButton()).toBeVisible();
+        for (const tab of ["comments", "versions", "media"] as const) {
+          await open(tab);
+          await expect.poll(() => timeline().getBoundingClientRect().height).toBe(56);
+          await expect.poll(() => wholeRows(tab).length).toBeGreaterThanOrEqual(least);
+          for (const name of ["light", "dark"] as const) {
+            using _theme = appTheme(name);
+            await page.screenshot({ path: `${ROWS_SHOTS}/${tab}-${w}x${h}-${name}.png` });
+          }
+          // The player keeps its share (UX guide rule 3); nothing overlaps.
+          const editor = box("[data-testid=editor-panel]");
+          expect(picture().height).toBeGreaterThanOrEqual(0.45 * editor.height - 0.5);
+          expect(box("[data-testid=editor-player-area]").bottom).toBeLessThanOrEqual(
+            box("[role=tablist]").top + 0.5,
+          );
+          expect(box("[data-testid=editor-tab-room]").bottom).toBeLessThanOrEqual(
+            timeline().getBoundingClientRect().top,
+          );
+          expect(timeline().getBoundingClientRect().bottom).toBeLessThanOrEqual(editor.bottom);
+          // Folded: the ruler with the pins, and the chevron that brings the tracks back.
+          const pins = screen.getByRole("group", { name: "Comments on the timeline" });
+          expect(pins.getByRole("button").elements()).toHaveLength(5);
+          const ruler = box("[data-timeline-ruler]");
+          expect(ruler.height).toBeGreaterThan(0);
+          expect(ruler.bottom).toBeLessThanOrEqual(timeline().getBoundingClientRect().bottom);
+          await expect
+            .element(screen.getByRole("button", { name: "Show the timeline's tracks" }))
+            .toBeVisible();
+        }
+      },
+    );
+
+    it("folds and unfolds the tracks with the chevron, remembers it, and still seeks on the ruler", async () => {
+      await page.viewport(1440, 900);
+      using _tracks = tracksStorage();
+      reset();
+      fiveOfEach();
+      const seeks: number[] = [];
+      const stop = subscribePlayerSeek(projectKey, (frame) => seeks.push(frame));
+      try {
+        {
+          await using screen = await layout();
+          await open("comments");
+          await expect.poll(() => timeline().getBoundingClientRect().height).toBe(56);
+          // A press on the folded ruler still seeks.
+          const ruler = document.querySelector<HTMLElement>("[data-timeline-ruler]")!;
+          const scroller = document.querySelector<HTMLElement>("[data-testid=timeline-scroller]")!;
+          const ppf = Number(scroller.dataset.pxPerFrame);
+          await userEvent.click(ruler, { position: { x: 12.5 * ppf, y: 10 } });
+          expect(seeks.at(-1)).toBe(12);
+          const rowsFolded = wholeRows("comments").length;
+          const show = screen.getByRole("button", { name: "Show the timeline's tracks" });
+          await show.hover();
+          await expect
+            .element(page.getByText("Show the timeline's tracks", { exact: true }))
+            .toBeVisible();
+          await show.click();
+          await expect.poll(() => timeline().getBoundingClientRect().height).toBeGreaterThan(150);
+          const more = screen.getByRole("button", { name: "Show more rows" });
+          await expect.element(more).toBeVisible();
+          expect(wholeRows("comments").length).toBeLessThan(rowsFolded);
+          expect(localStorage.getItem(TRACKS_KEY)).toBe("true");
+        }
+        // After a reload the tracks stay; "Show more rows" folds them again.
+        {
+          await using screen = await layout();
+          await open("comments");
+          await expect.poll(() => timeline().getBoundingClientRect().height).toBeGreaterThan(150);
+          await screen.getByRole("button", { name: "Show more rows" }).click();
+          await expect.poll(() => timeline().getBoundingClientRect().height).toBe(56);
+          expect(localStorage.getItem(TRACKS_KEY)).toBe("false");
+        }
+      } finally {
+        stop();
+      }
+    });
+
+    it("still folds and unfolds when the browser's storage is unavailable", async () => {
+      await page.viewport(1440, 900);
+      reset();
+      fiveOfEach();
+      const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+        throw new Error("blocked");
+      });
+      const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+        throw new Error("blocked");
+      });
+      try {
+        await using screen = await layout();
+        await open("versions");
+        await expect.poll(() => timeline().getBoundingClientRect().height).toBe(56);
+        await screen.getByRole("button", { name: "Show the timeline's tracks" }).click();
+        await expect.poll(() => timeline().getBoundingClientRect().height).toBeGreaterThan(150);
+      } finally {
+        read.mockRestore();
+        write.mockRestore();
+      }
+    });
+
+    it("fades the room's foot while rows wait below, and its top while rows wait above", async () => {
+      await page.viewport(1440, 900);
+      using _tracks = tracksStorage();
+      reset();
+      fiveOfEach();
+      const comments = fiveComments();
+      setComments(comments);
+      await using screen = await layout();
+      await open("comments");
+      const fade = () => document.querySelector("[data-testid=editor-rows-below]");
+      const fadeAbove = () => document.querySelector("[data-testid=editor-rows-above]");
+      await expect.poll(fade).not.toBeNull();
+      expect(fadeAbove()).toBeNull();
+      // It sits on the last whole row's lower edge, over its gutter, not its text.
+      const panel = document.getElementById("editor-tabpanel-comments")!.getBoundingClientRect();
+      const foot = fade()!.getBoundingClientRect();
+      expect(foot.bottom).toBeCloseTo(panel.bottom, 0);
+      expect(foot.height).toBeLessThanOrEqual(10);
+      await act(() => commentRow(comments.at(-1)!).scrollIntoView({ block: "end" }));
+      await expect.poll(fade).toBeNull();
+      await expect.poll(fadeAbove).not.toBeNull();
+      expect(fadeAbove()!.getBoundingClientRect().top).toBeCloseTo(panel.top, 0);
+      // Back up, the foot shows again and the top goes.
+      await act(() => commentRow(comments[0]!).scrollIntoView({ block: "start" }));
+      await expect.poll(fade).not.toBeNull();
+      await expect.poll(fadeAbove).toBeNull();
+      // All five show in a tall window: no fade.
+      await screen.unmount();
+      await page.viewport(1440, 1500);
+      await using tall = await layout();
+      await tall.getByRole("tab", { name: /^Comments/u }).click();
+      await expect.poll(() => wholeRows("comments").length).toBe(5);
+      expect(fade()).toBeNull();
+    });
+
+    it.each([
+      [1440, 900, true],
+      [1440, 900, false],
+      [1180, 760, true],
+      [1180, 760, false],
+    ] as const)(
+      "lists three clips in Media at %ix%i (desktop app: %s) and scrolls to the third",
+      async (w, h, desktop) => {
+        await page.viewport(w, h);
+        using _tracks = tracksStorage();
+        reset();
+        withClips(3);
+        const pick = vi.fn(async () => [] as string[]);
+        if (desktop) {
+          window.desktopBridge = { pickMediaFiles: pick } as unknown as NonNullable<
+            typeof window.desktopBridge
+          >;
+        }
+        try {
+          await using screen = await layout();
+          await open("media");
+          await expect.poll(() => wholeRows("media").length).toBeGreaterThanOrEqual(1);
+          const third = screen.getByRole("listitem", { name: /^clip-2\.mov/u });
+          await act(() => third.element().scrollIntoView({ block: "nearest" }));
+          await expect.poll(() => wholeRows("media").includes(third.element())).toBe(true);
+          // No title or hint line in the tab: Add media is an icon in the tab bar.
+          const tabPanel = page.elementLocator(document.getElementById("editor-tabpanel-media")!);
+          expect(tabPanel.getByText("Media", { exact: true }).query()).toBeNull();
+          expect(tabPanel.getByRole("button", { name: "Add media" }).query()).toBeNull();
+          // Beside the tab list, not in it: a tab list owns only tabs.
+          const tabList = screen.getByRole("tablist", { name: "Editor views" });
+          expect(tabList.getByRole("button", { name: "Add media" }).query()).toBeNull();
+          const add = screen
+            .getByTestId("editor-tab-bar")
+            .getByRole("button", { name: "Add media" });
+          await add.hover();
+          const tooltip = () => document.querySelector("[data-slot=tooltip-popup]")?.textContent;
+          if (desktop) {
+            await expect.element(add).not.toHaveAttribute("aria-disabled", "true");
+            await expect.poll(tooltip).toBe("Add media");
+            await add.click();
+            expect(pick).toHaveBeenCalledWith({ multiple: true });
+          } else {
+            await expect.element(add).toHaveAttribute("aria-disabled", "true");
+            await expect.element(add).toHaveAccessibleDescription(BROWSER_ADD_MEDIA_HINT);
+            // The tooltip names the action first, then says where files go instead.
+            await expect
+              .poll(tooltip)
+              .toBe("Add media: drop files into the chat, or use the desktop app for large files.");
+          }
+          // Only the Media tab offers it.
+          await open("versions");
+          expect(screen.getByRole("button", { name: "Add media" }).query()).toBeNull();
+        } finally {
+          delete window.desktopBridge;
+        }
+      },
+    );
+
+    it.each([
+      [1180, 760],
+      [1440, 900],
+    ] as const)(
+      "fades Media's foot as soon as the tab opens with clips below, at %ix%i",
+      async (w, h) => {
+        await page.viewport(w, h);
+        using _tracks = tracksStorage();
+        reset();
+        withClips(6);
+        await using _screen = await layout();
+        await open("media");
+        await expect.poll(() => timeline().getBoundingClientRect().height).toBe(56);
+        // No scroll first: the virtual list lays out its rows late, and the fade is there anyway.
+        await expect
+          .poll(() => document.querySelector("[data-testid=editor-rows-below]"))
+          .not.toBeNull();
+        await expect.poll(() => wholeRows("media").length).toBeGreaterThanOrEqual(3);
+        expect(document.querySelector("[data-testid=editor-rows-above]")).toBeNull();
+      },
+    );
+
+    it.each([
+      [1180, 680, 2],
+      [1440, 680, 2],
+      // The desktop app's smallest window: the player's share leaves room for one row.
+      [840, 620, 1],
+    ] as const)(
+      "folds the tracks for a list in a short window, %ix%i: whole rows, %i",
+      async (w, h, rows) => {
+        await page.viewport(w, h);
+        using _tracks = tracksStorage();
+        reset();
+        fiveOfEach();
+        await using screen = await layout();
+        await expect.element(commentButton()).toBeVisible();
+        // Transcript has no rows to fold for: the hint says why, on its own line, legibly.
+        await screen.getByRole("tab", { name: "Transcript" }).click();
+        const hint = () => document.querySelector<HTMLElement>("[data-testid=editor-tabs-hint]");
+        await expect.poll(hint).not.toBeNull();
+        expect(hint()!.textContent).toBe("Make the window taller to see Transcript.");
+        // At least 20 letters a line: "Comments · 5 waiting" (S7V-123) leaves the hint less room.
+        expect(hint()!.getBoundingClientRect().width).toBeGreaterThan(140);
+        expect(hint()!.scrollHeight).toBeLessThanOrEqual(hint()!.clientHeight + 1);
+        expect(hint()!.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+          timeline().getBoundingClientRect().top,
+        );
+        for (const tab of ["comments", "versions", "media"] as const) {
+          await open(tab);
+          await expect.poll(() => timeline().getBoundingClientRect().height).toBe(56);
+          await expect.poll(() => wholeRows(tab).length).toBe(rows);
+          expect(hint()).toBeNull();
+          // The chosen tab shows whole, even where the tab list scrolls sideways.
+          const list = box("[role=tablist]");
+          await expect
+            .poll(() => {
+              const chosen = box(`#editor-tab-${tab}`);
+              return chosen.left >= list.left - 0.5 && chosen.right <= list.right + 0.5;
+            })
+            .toBe(true);
+          const editor = box("[data-testid=editor-panel]");
+          expect(picture().height).toBeGreaterThanOrEqual(0.45 * editor.height - 0.5);
+          expect(box("[data-testid=editor-tab-room]").bottom).toBeLessThanOrEqual(
+            timeline().getBoundingClientRect().top,
+          );
+          expect(timeline().getBoundingClientRect().bottom).toBeLessThanOrEqual(editor.bottom);
+          await page.screenshot({ path: `${ROWS_SHOTS}/short-${tab}-${w}x${h}.png` });
+        }
+        // The tracks, when chosen, come back with the hint, which points at the arrow first and
+        // reads whole.
+        await screen.getByRole("button", { name: "Show the timeline's tracks" }).click();
+        await expect.poll(() => timeline().getBoundingClientRect().height).toBeGreaterThan(56);
+        await expect.poll(hint).not.toBeNull();
+        await expect.element(screen.getByRole("button", { name: "Show more rows" })).toBeVisible();
+        // On its own line it says where the arrow is; beside it, it needn't.
+        const ownLine = !document.querySelector("[data-testid=editor-tab-bar]")!.contains(hint());
+        expect(hint()!.textContent).toBe(
+          `Click the arrow${ownLine ? " beside the tabs" : ""} (Show more rows) to see Media.`,
+        );
+        expect(hint()!.scrollHeight).toBeLessThanOrEqual(hint()!.clientHeight + 1);
+        await page.screenshot({ path: `${ROWS_SHOTS}/short-media-tracks-${w}x${h}.png` });
+        // Beside the tabs or on its own line, it reads whole on every list tab.
+        for (const tab of ["comments", "versions"] as const) {
+          await open(tab);
+          await expect.poll(() => hint()?.textContent).toMatch(/^Click the arrow/u);
+          const shown = hint()!;
+          expect(shown.scrollHeight).toBeLessThanOrEqual(shown.clientHeight + 1);
+          expect(shown.scrollWidth).toBeLessThanOrEqual(shown.clientWidth + 1);
+          await page.screenshot({ path: `${ROWS_SHOTS}/short-${tab}-tracks-${w}x${h}.png` });
+        }
+      },
+    );
+
+    it.each([2, 6])(
+      "keeps a wide picture's timeline at its height beside the tracks (16:9, 1440x900, %i versions)",
+      async (count) => {
+        await page.viewport(1440, 900);
+        using _tracks = tracksStorage();
+        reset(LANDSCAPE);
+        state.versions = versionsOf(count);
+        await using screen = await layout();
+        await expect.element(commentButton()).toBeVisible();
+        await screen.getByRole("tab", { name: "Transcript" }).click();
+        await expect.poll(() => timeline().getBoundingClientRect().height).toBeGreaterThan(150);
+        const tracks = timeline().getBoundingClientRect().height;
+        // The five tracks show whole (S7V-033).
+        expect(tracks).toBeGreaterThanOrEqual(256);
+        // A row out of view folds the tracks. The picture already fills the width, so the list
+        // gets the rows it has and the timeline keeps the rest: no blank room under the rows.
+        await open("versions");
+        const showTracks = screen.getByRole("button", { name: "Show the timeline's tracks" });
+        await expect.element(showTracks).toBeVisible();
+        const rows = Math.min(count, 4);
+        await expect.poll(() => wholeRows("versions").length).toBe(rows);
+        const room = box("[data-testid=editor-tab-room]");
+        expect(room.height - rows * 62).toBeLessThan(62);
+        if (count === 2) expect(timeline().getBoundingClientRect().height).toBeGreaterThan(152);
+        await page.screenshot({ path: `${ROWS_SHOTS}/wide-versions-${count}-folded-1440x900.png` });
+        // The arrow brings the tracks back as tall as they were.
+        await showTracks.click();
+        await expect.poll(() => timeline().getBoundingClientRect().height).toBe(tracks);
+        await expect
+          .element(screen.getByRole("separator", { name: "Resize timeline" }))
+          .toHaveAttribute("aria-valuenow", String(tracks));
+        await page.screenshot({ path: `${ROWS_SHOTS}/wide-versions-${count}-tracks-1440x900.png` });
+        await screen.getByRole("button", { name: "Show more rows" }).click();
+        await expect.poll(() => wholeRows("versions").length).toBe(rows);
+      },
+    );
+
+    // S7V-122 re-check 2: a wide picture's fold keeps some tracks in view, so a clip there can be
+    // chosen. Once the folded timeline changes height its track may be out of sight: the choice
+    // goes, and nothing deletes a clip the creator can't see.
+    describe("a clip chosen in a partly folded timeline", () => {
+      const toolbarButton = (name: string) =>
+        page
+          .getByRole("toolbar", { name: "Timeline editing" })
+          .getByRole("button", { name, exact: true });
+      const chooseClipA = async () => {
+        const clip = document.querySelector<HTMLElement>('[data-timeline-item="a"]')!;
+        const lane = clip.getBoundingClientRect();
+        expect(lane.bottom).toBeLessThanOrEqual(timeline().getBoundingClientRect().bottom);
+        await userEvent.click(clip, { position: { x: 40, y: lane.height / 2 } });
+        await expect.poll(() => clip.dataset.selected).toBe("true");
+        await expect.element(toolbarButton("Delete")).toBeEnabled();
+      };
+      const nothingDeletes = async () => {
+        await expect
+          .poll(
+            () => document.querySelector<HTMLElement>('[data-timeline-item="a"]')?.dataset.selected,
+          )
+          .not.toBe("true");
+        await expect.element(toolbarButton("Delete")).toBeDisabled();
+        await expect.element(toolbarButton("Ripple delete")).toBeDisabled();
+        document.querySelector<HTMLElement>("[data-testid=timeline-scroller]")?.focus();
+        await userEvent.keyboard("{Delete}");
+        await userEvent.keyboard("{Shift>}{Delete}{/Shift}");
+        await userEvent.keyboard("{Backspace}");
+        expect(commands.apply).not.toHaveBeenCalled();
+      };
+
+      it("lets go of it when the window gets shorter (16:9, 1440x900 to 1440x760)", async () => {
+        await page.viewport(1440, 900);
+        using _tracks = tracksStorage();
+        reset(LANDSCAPE);
+        state.versions = versionsOf(2);
+        commands.apply.mockClear();
+        await using _screen = await layout();
+        await expect.element(commentButton()).toBeVisible();
+        await open("versions");
+        await expect.poll(() => timeline().getBoundingClientRect().height).toBeGreaterThan(152);
+        await chooseClipA();
+        await page.screenshot({ path: `${ROWS_SHOTS}/partial-chosen-1440x900.png` });
+        await page.viewport(1440, 760);
+        await expect.poll(() => timeline().getBoundingClientRect().height).toBe(56);
+        await nothingDeletes();
+        await page.screenshot({ path: `${ROWS_SHOTS}/partial-shorter-1440x760.png` });
+      });
+
+      it.each([
+        ["media", "two clips are imported"],
+        ["versions", "an outside edit adds versions"],
+      ] as const)("lets go of it in %s when %s", async (tab, _when) => {
+        await page.viewport(1440, 900);
+        using _tracks = tracksStorage();
+        reset(LANDSCAPE);
+        state.versions = versionsOf(2);
+        commands.apply.mockClear();
+        await using screen = await layout();
+        await expect.element(commentButton()).toBeVisible();
+        await open(tab);
+        await expect.poll(() => timeline().getBoundingClientRect().height).toBeGreaterThan(152);
+        await chooseClipA();
+        if (tab === "media") withClips(4);
+        else state.versions = versionsOf(6);
+        await screen.rerender(stage());
+        // The room grows to the four rows (the mocked list itself keeps its first render).
+        await expect
+          .poll(() => box("[data-testid=editor-tab-room]").height)
+          .toBeGreaterThanOrEqual(4 * 62);
+        await expect.poll(() => timeline().getBoundingClientRect().height).toBeLessThan(152);
+        await nothingDeletes();
+        await page.screenshot({ path: `${ROWS_SHOTS}/partial-${tab}-grown-1440x900.png` });
+      });
+    });
+
+    it("keeps the tracks while the divider makes them taller with a list open (16:9, 1440x1500)", async () => {
+      await page.viewport(1440, 1500);
+      using _tracks = tracksStorage();
+      localStorage.removeItem("editor-timeline-height:v1");
+      reset(LANDSCAPE);
+      state.versions = versionsOf(5);
+      try {
+        await using screen = await layout();
+        await expect.element(commentButton()).toBeVisible();
+        await open("versions");
+        // Every version shows beside the tracks: nothing folds yet.
+        await expect.poll(() => wholeRows("versions").length).toBe(5);
+        const divider = screen.getByRole("separator", { name: "Resize timeline" });
+        await expect.element(divider).toBeVisible();
+        divider.element().focus();
+        let before = Number(divider.element().getAttribute("aria-valuenow"));
+        for (let press = 0; press < 5; press++) {
+          await userEvent.keyboard("{ArrowUp}");
+          await expect
+            .poll(() => Number(divider.element().getAttribute("aria-valuenow")))
+            .toBeGreaterThan(before);
+          before = Number(divider.element().getAttribute("aria-valuenow"));
+          expect(timeline().getBoundingClientRect().height).toBe(before);
+          expect(document.activeElement).toBe(divider.element());
+        }
+        // The resize chose the tracks: the arrow offers the rows, and the choice is kept.
+        expect(
+          screen.getByRole("button", { name: "Show the timeline's tracks" }).query(),
+        ).toBeNull();
+        expect(localStorage.getItem("editor-timeline-tracks:v1")).toBe("true");
+      } finally {
+        localStorage.removeItem("editor-timeline-height:v1");
+      }
+    });
+
+    it("keeps the tracks for one row or none, and in comment mode", async () => {
+      await page.viewport(1440, 900);
+      using _tracks = tracksStorage();
+      reset();
+      state.versions = versionsOf(1);
+      {
+        await using screen = await layout();
+        await expect.element(commentButton()).toBeVisible();
+        await screen.getByRole("tab", { name: "Transcript" }).click();
+        await expect.poll(() => timeline().getBoundingClientRect().height).toBeGreaterThan(150);
+        const tracks = timeline().getBoundingClientRect().height;
+        for (const tab of ["versions", "comments"] as const) {
+          await open(tab);
+          expect(timeline().getBoundingClientRect().height).toBe(tracks);
+          expect(
+            screen.getByRole("button", { name: "Show the timeline's tracks" }).query(),
+          ).toBeNull();
+          expect(document.querySelector("[data-testid=editor-rows-below]")).toBeNull();
+        }
+      }
+      // Comment mode with five comments: the tabs step aside and the timeline keeps its floor.
+      setComments(fiveComments());
+      await using screen = await layout();
+      await open("comments");
+      await expect.poll(() => timeline().getBoundingClientRect().height).toBe(56);
+      await pressC();
+      await expect.element(screen.getByTestId("comment-still")).toBeVisible();
+      await expect
+        .poll(() => timeline().getBoundingClientRect().height)
+        .toBeGreaterThanOrEqual(152);
+      expect(screen.getByRole("button", { name: "Show the timeline's tracks" }).query()).toBeNull();
+      await userEvent.keyboard("{Escape}");
+      await expect.poll(() => timeline().getBoundingClientRect().height).toBe(56);
+    });
+  });
+});
+
+/**
+ * S7V-123: the Comments tab's rows say what happened to each comment, cut comments' actions name
+ * their note, the tab says how many wait, and the Editor keeps its keys.
+ */
+describe("comment rows, names and keys (S7V-123)", () => {
+  const ROW_SHOTS = "../../../../../test-results/S7V-123-ux/after";
+  /** The app's own colours for the theme, as the running app sets them from its theme files. */
+  const appTheme = (name: "dark" | "light") => {
+    applyThemePalette("system", name);
+    document.documentElement.classList.toggle("dark", name === "dark");
+    return {
+      [Symbol.dispose]: () => {
+        applyThemePalette("system", "light");
+        document.documentElement.classList.remove("dark");
+      },
+    };
+  };
+  /** One comment in each state the row can show, in timeline order, the cut ones last. */
+  const everyState = () => ({
+    fixed: view({
+      frame: 30,
+      note: "trim the start",
+      state: "resolved",
+      fixed: { version: 15, note: "Trimmed 2 s off the start" },
+      picture: false,
+    }),
+    notSent: view({ frame: 90, note: "cut this look-away" }),
+    inMessage: view({ frame: 150, note: "this caption is too small" }),
+    waiting: view({ frame: 210, note: "tighten this pause" }),
+    sent: view({ frame: 270, note: "too loud here", state: "sent" }),
+    leftOpen: view({
+      frame: 330,
+      note: "make this part brighter",
+      state: "sent",
+      leftOpen: "I can't make the picture brighter yet",
+    }),
+    resolved: view({
+      frame: 390,
+      note: "is this ending OK?",
+      state: "resolved",
+      fixed: { note: "Yes: it reads as natural" },
+    }),
+    dismissed: view({ frame: 450, note: "drop the shaky shot", state: "dismissed" }),
+    cut: view({ frame: { cutIn: 16 }, note: "drop this beat" }),
+    dismissedCut: view({
+      frame: { cutIn: 17 },
+      note: "this laugh is too long",
+      state: "dismissed",
+    }),
+  });
+  /** Tags one comment in the chat box and queues another, as the chat would. */
+  const inChat = (rows: ReturnType<typeof everyState>) => {
+    useComposerDraftStore
+      .getState()
+      .addExtraContexts(threadA, [videoCommentRecord(projectId, rows.inMessage)!]);
+    const record = videoCommentRecord(projectId, rows.waiting)!;
+    state.thread = {
+      projection: {
+        runs: [{ status: "queued", userMessageId: "message-queued" }],
+        messages: [
+          {
+            id: "message-queued",
+            text: `and this [${record.label}](t3-context://v1/video-comment/${record.contextId})`,
+            context: { version: 1, records: [record] },
+          },
+        ],
+      },
+    };
+  };
+  const listScrollerOf = () =>
+    document.querySelector<HTMLElement>("#editor-tabpanel-comments [role=list]")!.parentElement!;
+
+  const rowOf = (entry: CommentView) => page.elementLocator(commentRow(entry));
+  const badgeOf = (entry: CommentView) =>
+    commentRow(entry).querySelector("[data-comment-main] [data-slot=badge]")?.textContent;
+  const statusOf = (entry: CommentView) =>
+    commentRow(entry).querySelector("[data-comment-status]")?.textContent ?? null;
+  const namesIn = (entry: CommentView) =>
+    [...commentRow(entry).querySelectorAll("button")].map((button) =>
+      button.getAttribute("aria-label"),
+    );
+
+  it("should say what happened to each comment, and name a cut comment by its note", async () => {
+    await page.viewport(1440, 900);
+    reset();
+    const rows = everyState();
+    const long = view({
+      frame: "cut",
+      note: "the whole second half of this ending drags on",
+      state: "dismissed",
+    });
+    setComments([...Object.values(rows), long]);
+    inChat(rows);
+    await using screen = await layout(threadA);
+    // Open or sent on a moment that still plays: Not sent, In your message, Waiting, Sent, Left open.
+    await screen.getByRole("tab", { name: "Comments, 5 waiting" }).click();
+    await expect.element(screen.getByText("Comments · 5 waiting", { exact: true })).toBeVisible();
+
+    expect(badgeOf(rows.leftOpen)).toBe("Left open");
+    expect(statusOf(rows.leftOpen)).toBe("I can't make the picture brighter yet");
+    expect(mainOf(rows.leftOpen)!.getAttribute("aria-label")).toBe(
+      "Go to comment at 0:11: make this part brighter. Left open. I can't make the picture brighter yet",
+    );
+    // Left open, it can be reopened to change the note and send it again; a plain sent one can't.
+    expect(namesIn(rows.leftOpen).slice(1)).toEqual([
+      "Reopen comment at 0:11",
+      "Dismiss comment at 0:11",
+      "Delete comment at 0:11",
+    ]);
+    expect(badgeOf(rows.sent)).toBe("Sent");
+    expect(statusOf(rows.sent)).toBeNull();
+    expect(namesIn(rows.sent).slice(1)).toEqual([
+      "Dismiss comment at 0:09",
+      "Delete comment at 0:09",
+    ]);
+    commands.reopen.mockResolvedValue(success(withState(rows.leftOpen, "open")));
+    await rowOf(rows.leftOpen).getByRole("button", { name: "Reopen comment at 0:11" }).click();
+    expect(commands.reopen).toHaveBeenCalledWith({
+      environmentId,
+      input: { projectId, commentId: rows.leftOpen.comment.id },
+    });
+
+    // A cut comment put aside says so, and still says its moment was cut (A16).
+    expect(badgeOf(rows.cut)).toBe("Cut");
+    expect(badgeOf(rows.dismissedCut)).toBe("Dismissed");
+    expect(statusOf(rows.dismissedCut)).toBe("This moment was cut in v17");
+    expect(mainOf(rows.dismissedCut)!.getAttribute("aria-label")).toBe(
+      "Cut comment: this laugh is too long. Dismissed. This moment was cut in v17",
+    );
+    expect(badgeOf(rows.dismissed)).toBe("Dismissed");
+
+    // Two cut rows' actions name each one's note, cut to 30 letters (A15).
+    expect(namesIn(rows.cut)).toEqual([
+      "Cut comment: drop this beat. This moment was cut in v16",
+      "Edit cut comment “drop this beat”",
+      "Dismiss cut comment “drop this beat”",
+      "Delete cut comment “drop this beat”",
+    ]);
+    await act(() => commentRow(rows.cut).scrollIntoView());
+    await expect
+      .element(
+        rowOf(rows.cut).getByRole("button", {
+          name: "Show the picture of the cut comment “drop this beat” full size",
+        }),
+      )
+      .toBeVisible();
+    expect(namesIn(rows.dismissedCut).slice(-2)).toEqual([
+      "Reopen cut comment “this laugh is too long”",
+      "Delete cut comment “this laugh is too long”",
+    ]);
+    expect(namesIn(long).slice(-2)).toEqual([
+      "Reopen cut comment “the whole second half of this…”",
+      "Delete cut comment “the whole second half of this…”",
+    ]);
+    const bin = rowOf(rows.cut).getByRole("button", {
+      name: "Delete cut comment “drop this beat”",
+    });
+    await bin.hover();
+    await expect
+      .element(page.getByText("Delete cut comment “drop this beat”", { exact: true }))
+      .toBeVisible();
+
+    // Reopened, a dismissed cut comment is a cut comment again.
+    setComments([withState(rows.dismissedCut, "open")]);
+    await screen.rerender(stage(threadA));
+    await vi.waitFor(() => expect(badgeOf(rows.dismissedCut)).toBe("Cut"));
+    expect(statusOf(rows.dismissedCut)).toBe("This moment was cut in v17");
+    // A cut comment does not count: the tab has no number.
+    await expect
+      .element(screen.getByRole("tab", { name: "Comments", exact: true }))
+      .toHaveTextContent("Comments");
+  });
+
+  it("should show the comment when its row's bottom edge is pressed, and clear its ring", async () => {
+    await page.viewport(1440, 900);
+    reset();
+    const first = view({ frame: 90, note: "one line", state: "sent", picture: false });
+    const second = view({ frame: 360, note: "another line", picture: false });
+    setComments([first, second]);
+    await using screen = await layout();
+    await screen.getByRole("tab", { name: /^Comments/u }).click();
+    await expect.element(rowOf(second)).toBeVisible();
+    // 2 px above the row's bottom edge, under the one line of text (A8).
+    const row = commentRow(second).getBoundingClientRect();
+    const main = mainOf(second)!.getBoundingClientRect();
+    expect(main.bottom).toBeCloseTo(row.bottom, 0);
+    await rowOf(second).click({ position: { x: main.left - row.left + 20, y: row.height - 2 } });
+    await expect
+      .element(page.elementLocator(mainOf(second)!))
+      .toHaveAttribute("aria-current", "true");
+
+    // The ring is 2 px inside the button; its text starts 4 px in, so 2 px clear (A9).
+    await act(() => {
+      listScrollerOf().scrollTop = 0;
+    });
+    await userEvent.keyboard("{Shift}");
+    await act(() => mainOf(first)!.focus());
+    const button = mainOf(first)!;
+    expect(button.matches(":focus-visible")).toBe(true);
+    const outer = button.getBoundingClientRect();
+    const text = button.firstElementChild!.getBoundingClientRect();
+    expect(text.top - outer.top).toBeGreaterThanOrEqual(4);
+    expect(text.left - outer.left).toBeGreaterThanOrEqual(4);
+    expect(getComputedStyle(button).boxShadow).toContain("inset");
+    // The first row's ring shows whole: the button lies wholly inside the list's view.
+    const view_ = listScrollerOf().getBoundingClientRect();
+    expect(outer.top).toBeGreaterThanOrEqual(view_.top + 2);
+    expect(outer.bottom).toBeLessThanOrEqual(view_.bottom);
+  });
+
+  it("should fit the tab's label whole beside the arrow at 1180x760 and in the narrowest panel, up to 99+", async () => {
+    await page.viewport(1180, 760);
+    reset();
+    // The default panel says "waiting"; the narrowest (359 px, the panel's least width) drops the
+    // word so the Media tab stays in sight. The tab's name keeps it either way.
+    for (const [panelPx, count, text] of [
+      [undefined, 5, "Comments · 5 waiting"],
+      [undefined, 120, "Comments · 99+ waiting"],
+      [359, 4, "Comments · 4"],
+      [359, 120, "Comments · 99+"],
+    ] as const) {
+      setComments(Array.from({ length: count }, (_, index) => view({ frame: index * 5 })));
+      await using screen = await render(stage(undefined, panelPx), { router: false });
+      const tab = screen.getByRole("tab", {
+        name: count > 99 ? "Comments, 99+ waiting" : `Comments, ${count} waiting`,
+      });
+      await tab.click();
+      await expect
+        .element(screen.getByRole("button", { name: "Show the timeline's tracks" }))
+        .toBeVisible();
+      await expect.poll(() => (tab.element() as HTMLElement).innerText).toBe(text);
+      const list = document.querySelector<HTMLElement>("[role=tablist]")!;
+      expect(list.scrollWidth).toBeLessThanOrEqual(list.clientWidth);
+      const box = list.getBoundingClientRect();
+      for (const each of list.querySelectorAll<HTMLElement>("[role=tab]")) {
+        expect(each.scrollWidth).toBeLessThanOrEqual(each.clientWidth);
+        expect(each.getBoundingClientRect().right).toBeLessThanOrEqual(box.right + 0.5);
+      }
+    }
+    // Between the two, every width settles on one form with no tab pushed out of sight. The choice
+    // is measured as if "waiting" showed, so showing or hiding it can't change the answer.
+    setComments(Array.from({ length: 120 }, (_, index) => view({ frame: index * 5 })));
+    for (let panelPx = 359; panelPx <= 479; panelPx += 8) {
+      await using screen = await render(stage(undefined, panelPx), { router: false });
+      await screen.getByRole("tab", { name: "Comments, 99+ waiting" }).click();
+      const list = document.querySelector<HTMLElement>("[role=tablist]")!;
+      await expect
+        .poll(() => list.scrollWidth - list.clientWidth, { message: `${panelPx} px` })
+        .toBeLessThanOrEqual(0);
+    }
+  });
+
+  it.each([
+    ["the clock-driven player", false],
+    ["the single-clip player", true],
+  ] as const)("should open comment mode with C after a scrub-bar seek (%s)", async (_, single) => {
+    await page.viewport(1440, 900);
+    reset();
+    if (single) {
+      const ready = state.edit as Extract<ProjectEditState, { _tag: "ready" }>;
+      const [track] = ready.snapshot.document.tracks;
+      state.edit = {
+        ...ready,
+        snapshot: {
+          ...ready.snapshot,
+          document: {
+            ...ready.snapshot.document,
+            tracks: [
+              { ...track!, items: [track!.items[0]!] },
+            ] as typeof ready.snapshot.document.tracks,
+          },
+        },
+      };
+    }
+    await using screen = await layout();
+    const slider = screen.getByRole("slider", { name: "Position in the edit" });
+    await slider.click();
+    await expect.element(slider).toHaveFocus();
+    const seen: Array<readonly [string, boolean]> = [];
+    const listen = (event: KeyboardEvent) =>
+      seen.push([event.key, shouldTypeToFocusComposer(event)]);
+    window.addEventListener("keydown", listen, true);
+    try {
+      await userEvent.keyboard("c");
+    } finally {
+      window.removeEventListener("keydown", listen, true);
+    }
+    await expect.element(note()).toHaveFocus();
+    expect(seen).toEqual([["c", false]]);
+  });
+
+  it("should take the keys back when the panel's tab hands them over", async () => {
+    await page.viewport(1440, 900);
+    reset();
+    const first = view({ frame: 90, note: "cut this look-away", picture: false });
+    setComments([first]);
+    await using screen = await layout();
+    const panel = document.querySelector<HTMLElement>("[data-testid=editor-panel]")!;
+    const handBack = () =>
+      act(() => !panel.dispatchEvent(new Event(EDITOR_KEYS_FOCUS_EVENT, { cancelable: true })));
+    // Nothing had the keys here yet: the timeline takes them, so S would split.
+    expect(await handBack()).toBe(true);
+    expect(document.activeElement).toBe(screen.getByTestId("timeline-scroller").element());
+    // What had them last gets them back: a comment's row.
+    await screen.getByRole("tab", { name: /^Comments/u }).click();
+    await act(() => mainOf(first)!.focus());
+    await act(() => (document.activeElement as HTMLElement).blur());
+    expect(await handBack()).toBe(true);
+    expect(document.activeElement).toBe(mainOf(first));
+    // While a comment is written, the note.
+    await userEvent.keyboard("c");
+    await expect.element(note()).toHaveFocus();
+    await act(() => (document.activeElement as HTMLElement).blur());
+    expect(await handBack()).toBe(true);
+    await expect.element(note()).toHaveFocus();
+    await userEvent.keyboard("x{Escape}");
+    expect(document.querySelector("[data-testid=comment-bar]")).toBeNull();
+  });
+
+  // A13: what can be checked without VoiceOver itself (the hand run is in the ticket's results).
+  it("should give the review flow's controls the names, roles and order a screen reader reads", async () => {
+    await page.viewport(1440, 900);
+    reset();
+    const rows = everyState();
+    setComments(Object.values(rows));
+    await using screen = await layout(threadA);
+    const nameOf = (element: Element) =>
+      (
+        element.getAttribute("aria-label") ??
+        (element instanceof HTMLTextAreaElement ? element.labels?.[0]?.textContent : null) ??
+        element.textContent ??
+        ""
+      ).trim();
+    const unnamed = (root: Element) =>
+      [...root.querySelectorAll("button, [role=button], textarea, input")].filter(
+        (element) => nameOf(element) === "" && element.getAttribute("aria-labelledby") === null,
+      );
+
+    // The pins: one named group, a named button for each comment that still plays.
+    const pins = document.querySelector("[role=group][aria-label='Comments on the timeline']")!;
+    expect(unnamed(pins)).toEqual([]);
+    expect([...pins.querySelectorAll("button")].map(nameOf)).toContain(
+      "Comment at 0:11: make this part brighter",
+    );
+
+    // Comment mode from C: the note has the keys, is named, and says which moment it is for.
+    await act(() => requestPlayerSeek(projectKey, 90));
+    await pressC();
+    await expect.element(note()).toHaveFocus();
+    const described = (note().element().getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .map((id) => document.getElementById(id)?.textContent);
+    expect(described).toEqual(["Comment at 0:03"]);
+    const bar = document.querySelector("[data-testid=comment-bar]")!;
+    expect(unnamed(bar)).toEqual([]);
+    const tools = bar.querySelector("[role=toolbar][aria-label=Marks]")!;
+    expect(
+      [...tools.querySelectorAll("button")].map((tool) => [
+        nameOf(tool),
+        tool.getAttribute("aria-pressed"),
+      ]),
+    ).toEqual([
+      [BOX, "true"],
+      [ARROW, "false"],
+      [PEN, "false"],
+      ["Undo last mark", null],
+      ["Clear marks", null],
+    ]);
+    // In page order: the tools, Cancel and Save, then the note last (Shift+Tab from the note
+    // reaches Save; Tab leaves the bar).
+    expect([...bar.querySelectorAll("button, textarea")].map(nameOf)).toEqual([
+      BOX,
+      ARROW,
+      PEN,
+      "Undo last mark",
+      "Clear marks",
+      "Cancel",
+      "Save comment",
+      "Comment",
+    ]);
+    await userEvent.keyboard("{Escape}");
+
+    // The Comments tab: a named list of rows, one Tab stop, every action named.
+    await screen.getByRole("tab", { name: "Comments, 5 waiting" }).click();
+    const list = document.querySelector("[role=list][aria-label=Comments]")!;
+    expect(list.querySelectorAll("[role=listitem]")).toHaveLength(10);
+    expect(unnamed(list)).toEqual([]);
+    expect(
+      [...list.querySelectorAll<HTMLElement>("[data-comment-main]")].filter(
+        (main) => main.tabIndex === 0,
+      ),
+    ).toHaveLength(1);
+    // Each row's main button says its moment, its note and its state.
+    expect(mainOf(rows.fixed)!.getAttribute("aria-label")).toBe(
+      "Go to comment at 0:01: trim the start. Fixed in v15. Trimmed 2 s off the start",
+    );
+    expect(mainOf(rows.dismissed)!.getAttribute("aria-label")).toBe(
+      "Go to comment at 0:15: drop the shaky shot. Dismissed",
+    );
+  });
+
+  it("should draw the marks in their own token, not the theme's warning colour", async () => {
+    await page.viewport(1440, 900);
+    reset();
+    await using _screen = await layout();
+    await pressC();
+    await expect.element(page.getByTestId("comment-still")).toBeVisible();
+    await dragOnPicture([0.3, 0.25], [0.7, 0.7]);
+    const marks = () => getComputedStyle(document.querySelector("[data-comment-marks]")!).color;
+    expect(marks()).toBe("rgb(254, 154, 0)");
+    document.documentElement.style.setProperty("--warning", "rgb(10, 200, 10)");
+    try {
+      expect(marks()).toBe("rgb(254, 154, 0)");
+    } finally {
+      document.documentElement.style.removeProperty("--warning");
+    }
+    await userEvent.keyboard("{Escape}");
+  });
+
+  describe("screenshots", () => {
+    const sizes = [
+      ["dark", 1440, 900],
+      ["light", 1440, 900],
+      ["dark", 1180, 760],
+      ["light", 1180, 760],
+    ] as const;
+
+    it.each(sizes)(
+      "every row state, the focus ring and two cut rows (%s, %i)",
+      async (name, w, h) => {
+        await page.viewport(w, h);
+        using _theme = appTheme(name);
+        reset();
+        const rows = everyState();
+        setComments(Object.values(rows));
+        inChat(rows);
+        await using screen = await layout(threadA);
+        await screen.getByRole("tab", { name: /^Comments/u }).click();
+        await expect.element(screen.getByText("trim the start")).toBeVisible();
+        await page.screenshot({
+          path: `${ROW_SHOTS}/01-rows-fixed-notsent-inmessage-${name}-${w}.png`,
+        });
+        const scrollTo = (entry: CommentView) =>
+          act(() => {
+            listScrollerOf().scrollTop = commentRow(entry).offsetTop - listScrollerOf().offsetTop;
+          });
+        await scrollTo(rows.waiting);
+        await page.screenshot({
+          path: `${ROW_SHOTS}/02-rows-waiting-sent-leftopen-${name}-${w}.png`,
+        });
+        await scrollTo(rows.resolved);
+        await page.screenshot({
+          path: `${ROW_SHOTS}/03-rows-resolved-dismissed-cut-${name}-${w}.png`,
+        });
+        await act(() => {
+          listScrollerOf().scrollTop = listScrollerOf().scrollHeight;
+        });
+        await page.screenshot({ path: `${ROW_SHOTS}/04-rows-cut-dismissedcut-${name}-${w}.png` });
+
+        // The second cut row's bin, pointed at.
+        const binOfLast = commentRow(rows.dismissedCut).querySelector<HTMLElement>(
+          "[aria-label^=Delete]",
+        )!;
+        await page.elementLocator(binOfLast).hover();
+        await expect
+          .element(page.getByText(binOfLast.getAttribute("aria-label")!, { exact: true }))
+          .toBeVisible();
+        await page.screenshot({ path: `${ROW_SHOTS}/05-cut-row-bin-tooltip-${name}-${w}.png` });
+        await page.getByText("Panel tabs (stand-in)").hover();
+
+        // The first row's main button with keyboard focus, the list at its top.
+        await act(() => {
+          listScrollerOf().scrollTop = 0;
+        });
+        await userEvent.keyboard("{Shift}");
+        await act(() => mainOf(rows.fixed)!.focus());
+        await page.screenshot({ path: `${ROW_SHOTS}/06-first-row-focus-ring-${name}-${w}.png` });
+      },
+    );
+
+    it.each(sizes.filter(([, w]) => w === 1180))(
+      "the tab's label in the narrowest panel, with 4 and 99+ waiting (%s, %i)",
+      async (name, w, h) => {
+        await page.viewport(w, h);
+        using _theme = appTheme(name);
+        reset();
+        for (const count of [4, 120]) {
+          setComments(Array.from({ length: count }, (_, index) => view({ frame: index * 5 })));
+          await using screen = await render(stage(threadA, 359), { router: false });
+          await screen.getByRole("tab", { name: /^Comments/u }).click();
+          await expect
+            .element(screen.getByRole("tab", { name: count > 99 ? /99\+ waiting/u : /4 waiting/u }))
+            .toBeVisible();
+          await page.screenshot({
+            path: `${ROW_SHOTS}/07-narrowest-panel-${count > 99 ? "99plus" : count}-${name}-359.png`,
+          });
+        }
+      },
+    );
   });
 });

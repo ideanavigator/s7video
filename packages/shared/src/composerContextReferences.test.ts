@@ -9,6 +9,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
+  composerContextReferencesAsWords,
   formatComposerContextHref,
   isImageReferencesOnly,
   parseComposerContextHref,
@@ -84,6 +85,39 @@ describe("labels and reference links", () => {
     expect(isImageReferencesOnly(file)).toBe(false);
     expect(isImageReferencesOnly(`${image} ${file}`)).toBe(false);
     expect(isImageReferencesOnly("  ")).toBe(false);
+  });
+});
+
+// s7video (S7V-124): the conversation minimap reads a message's links as words.
+describe("context links as words", () => {
+  const link = (label: string, id: string) => `[${label}](t3-context://v1/video-comment/${id})`;
+
+  it.each([
+    ["well-formed", `${link("0:02 cut", "video-comment_a")} fix`, "0:02 cut fix"],
+    [
+      "nested in a label",
+      `[outer ${link("inner", "x")} more](t3-context://v1/video-comment/y)`,
+      "outer inner more",
+    ],
+    ["opening its own label", `[${link("x", "a")}](t3-context://v1/video-comment/b) ok`, "x ok"],
+    ["nested in a target", `[a](t3-context://v1/video-comment/${link("b", "x")}) ok`, "a ok"],
+    ["with a space in its target", "[cut](t3-context://v1/Bad Kind/x) ok", "cut ok"],
+    ["with no closing bracket", "[cut](t3-context://v1/video-comment/x ok", "cut ok"],
+    [
+      "with no label",
+      "see (t3-context://v1/video-comment/x) and t3-context:// too",
+      "see  and  too",
+    ],
+    ["an image", "![shot](t3-context://v1/image/image_1) ok", "shot ok"],
+  ])("leaves no link markup of a link %s", (_case, text, words) => {
+    const read = composerContextReferencesAsWords(text);
+    expect(read).toBe(words);
+    expect(read).not.toMatch(/t3-context|[[\]()]/);
+  });
+
+  it("leaves text without a context link as it is, brackets and all", () => {
+    const text = "keep [this](https://example.com) and (that)";
+    expect(composerContextReferencesAsWords(text)).toBe(text);
   });
 });
 

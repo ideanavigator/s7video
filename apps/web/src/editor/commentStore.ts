@@ -128,6 +128,24 @@ export const waitingCommentCount = (comments: ReadonlyArray<CommentView>): numbe
       (view.comment.state === "open" || view.comment.state === "sent") &&
       commentFrame(view) !== null,
   ).length;
+/** The tab counts to this; past it, "99+". */
+const WAITING_SHOWN_MAX = 99;
+
+/**
+ * The Comments tab's label (S7V-123): what the count means, on screen and to a screen reader.
+ * "Comments · 2 waiting", named "Comments, 2 waiting"; with none waiting, "Comments". Where the
+ * tabs don't all fit, the tab drops the word `waiting` ("Comments · 2"); its name keeps it.
+ */
+export function commentsTabLabel(waiting: number): {
+  readonly text: string;
+  readonly waiting: string;
+  readonly name: string;
+} {
+  if (waiting <= 0) return { text: "Comments", waiting: "", name: "Comments" };
+  const count = waiting > WAITING_SHOWN_MAX ? `${WAITING_SHOWN_MAX}+` : String(waiting);
+  return { text: `Comments · ${count}`, waiting: " waiting", name: `Comments, ${count} waiting` };
+}
+
 const projectCommentsAtom = Atom.family((key: string) => {
   const ref = parseScopedProjectKey(key);
   return Atom.make((get): ProjectCommentsState => {

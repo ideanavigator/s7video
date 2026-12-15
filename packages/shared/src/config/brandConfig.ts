@@ -55,6 +55,8 @@ export const BrandTheme = Schema.Struct({
     overlay: HexColor,
   }),
   diff: Schema.Struct({ add: HexColor, remove: HexColor }),
+  /** Review comments' marks, on screen and burned into their pictures (S7V-123). */
+  comment: Schema.Struct({ mark: HexColor }),
   radius: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(32)),
 });
 export type BrandTheme = typeof BrandTheme.Type;

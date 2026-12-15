@@ -85,22 +85,39 @@ picture is sent: `video_comment_picture` answers with its text only.
 
 `expect.comments` grades them: per comment, the call that fixes it (`fix`, matched like `calls`,
 but only a call that went through counts) and a `video_comment_resolve` naming it with a note;
-`minFixed` is the target. A comment with no `fix` must stay open, with `reason` in the reply.
-Resolving a comment without its fix, or one the user did not send, fails the sample. `mayDelete`
-lists the only items a delete may name: asking to delete any other fails the sample, even when
-the call was refused. An amount is held in a range with `"N..M"` (`VID-12`: one second off the
-start is frame 27 to 33, half a second off the end 582 to 588, the ding one second later 627 to
-633). `run.test.ts` runs the grader on scripted turns.
+`minFixed` is the target. A fix counts only if it still holds at the end: the grader applies every
+`video_edit_items` op that went through, in order, and the fixed item's net trim edge, start, gain,
+mute or caption text must still match (trim and move frames are edit frames, so two trims that end
+on the asked frame pass, and a trim taken back fails). Deleting a fixed item undoes its fix. A
+comment's `frame` is where it plays: a split at or before it keeps the item's id on the left part,
+so a later op on that id misses the comment (`VID-12`: raise `v4` and then split it for `c11`, not
+the other way round). Ops count in the flat form (`{op: "trim", …}`) and the tool's wrapped form
+(`{trim: {…}}`) alike. An unasked edit fails the sample but does not stop the run, so a paid run
+still shows how many comments it fixed.
+
+A comment with no `fix` must stay open, with `reason` in the reply or in the note of its
+`video_comment_resolve` call with `open: true`, which leaves a comment open and is never a
+resolve. With `open: true` in the case, that call is required (`VID-12`'s "brighter" comment).
+The mock `video_comment_resolve:open` answers those calls as T3 does. Resolving a comment without
+its fix, or one the user did not send, fails the sample. `mayEdit` lists the only items any op may
+name, and `mayDelete` the only items a delete may name: an op on any other item (or with no item)
+fails the sample, even when the call was refused. In `VID-12`, `mayEdit` is the items the fixes
+name; an item a split makes is not on it, and the authored edit gives no way to learn its id.
+An amount is held in a range with `"N..M"` (`VID-12`: one second off the start is frame 27 to 33,
+half a second off the end 582 to 588, the ding one second later 627 to 633). `run.test.ts` runs
+the grader on scripted turns, and replays one `VID-12` turn through the runner with a scripted
+model in place of the API.
 
 ```sh
-pnpm mcp-tool-use --dry-run --model claude-haiku-5-5 --case VID-12,VID-13
-pnpm mcp-tool-use --model claude-haiku-5-5 --samples 1 --concurrency 1 --out runs/s7v-085-fix --case VID-12
-pnpm mcp-tool-use --model claude-haiku-5-5 --samples 1 --concurrency 1 --out runs/s7v-085-review --case VID-13
+pnpm mcp-tool-use --dry-run --model claude-haiku-5-5 --case VID-10,VID-11,VID-12,VID-13
+pnpm mcp-tool-use --model claude-haiku-5-5 --samples 1 --concurrency 1 --out runs/s7v-126-fix --case VID-12
+pnpm mcp-tool-use --model claude-haiku-5-5 --samples 1 --concurrency 1 --out runs/s7v-126-review --case VID-13
 ```
 
 One sample is one paid turn (about 15 to 40 model calls on Haiku, a few cents). `--samples 1`
 keeps it to one: the default of 2 adds a third when the first two disagree. Each paid turn needs
-the PO's approval first; record its cost in the ticket.
+the PO's approval first; record its cost in the ticket. The key comes from `ANTHROPIC_API_KEY` in
+the environment or the repo root `.env`; without it a paid command stops before any model call.
 
 ## Device manager cases
 

@@ -89,8 +89,9 @@ async function mount(
     },
   });
   const actions = editing(7).actions;
-  const ui = (document: EditDocument, revision: number) => (
+  const ui = (document: EditDocument, revision: number, foldedPx?: number) => (
     <Timeline
+      foldedPx={foldedPx}
       projectKey="env-1:project-edit"
       document={document}
       playheadVisible
@@ -320,6 +321,46 @@ describe("Timeline editing (S7V-034)", () => {
     expect(view.harness.undo).toHaveBeenCalledTimes(1);
     await view.key("z", { metaKey: true, shiftKey: true });
     expect(view.harness.redo).toHaveBeenCalledTimes(1);
+  });
+
+  // S7V-122: folding the tracks for a list hides the chosen clip, so it lets go of it.
+  it("lets go of the chosen clip when the tracks fold, so Delete removes nothing out of sight", async () => {
+    const view = await mount();
+    await using _screen = view.screen;
+    const choose = async (id: string, frame: number) => {
+      view.pointer("pointerdown", view.block(id), view.xOf(frame), view.yOf(id));
+      view.pointer("pointerup", window.document, view.xOf(frame), view.yOf(id));
+      await act(async () => {});
+      expect(view.block(id).dataset.selected).toBe("true");
+    };
+    const deleteButton = view.screen.getByRole("button", { name: "Delete", exact: true });
+    const rippleButton = view.screen.getByRole("button", { name: "Ripple delete" });
+    const nothingDeletes = async (id: string) => {
+      expect(view.block(id).dataset.selected).toBe("false");
+      await expect.element(deleteButton).toBeDisabled();
+      await expect.element(rippleButton).toBeDisabled();
+      await view.key("Delete");
+      await view.key("Delete", { shiftKey: true });
+      await view.key("Backspace");
+      expect(view.harness.apply).not.toHaveBeenCalled();
+    };
+    await choose("v3", 350);
+    await expect.element(deleteButton).toBeEnabled();
+    // Folding to the toolbar and ruler lets go of it.
+    await view.screen.rerender(view.ui(edit, 7, 56));
+    await nothingDeletes("v3");
+    // A partial fold (a wide picture, S7V-122) shows some tracks, and a clip there can be
+    // chosen; once the folded timeline changes height, its track may be out of sight, so the
+    // choice goes.
+    await view.screen.rerender(view.ui(edit, 7, 189));
+    await choose("v1", 50);
+    await expect.element(deleteButton).toBeEnabled();
+    await view.screen.rerender(view.ui(edit, 7, 66));
+    await nothingDeletes("v1");
+    // Unfolded again, nothing comes back chosen.
+    await view.screen.rerender(view.ui(edit, 7));
+    expect(view.block("v1").dataset.selected).toBe("false");
+    expect(view.block("v3").dataset.selected).toBe("false");
   });
 
   // S7V-101: "click a clip, press S" splits where the click was; S off every clip says why.

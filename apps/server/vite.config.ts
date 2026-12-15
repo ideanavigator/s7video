@@ -3,6 +3,7 @@ import { defineConfig, mergeConfig } from "vite-plus";
 
 import baseConfig from "../../vite.config.ts";
 import { brandConfigPlugin, loadBrandConfig } from "../../scripts/lib/brand-config.ts";
+import { useTestBrowsers } from "../../scripts/lib/playwright-browsers.ts";
 import rootPackageJson from "../../package.json" with { type: "json" };
 import packageJson from "./package.json" with { type: "json" };
 import { WeightedShardSequencer } from "./src/testUtils/weightedShardSequencer.ts";
@@ -16,6 +17,7 @@ import {
 export { shouldBundleCliDependency };
 
 const brand = (await loadBrandConfig()).config;
+useTestBrowsers(new URL("./package.json", import.meta.url).pathname, "playwright-core");
 
 const cliBuildChannel = /^[^-+]+-(?:nightly|preview)\./.test(packageJson.version)
   ? "nightly"

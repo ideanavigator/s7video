@@ -82,10 +82,14 @@ export const deriveProviderInstanceConfigMap = (
 };
 
 export const DEV_REPLAY_INSTANCE_ID = ProviderInstanceId.make("devReplay");
+/** The replay agent's first scenario (`scripts/dev-replay-agent.ts`). */
+export const DEV_REPLAY_DEFAULT_MODEL = "showcase";
 
 /**
  * Dev servers run from source keep a free ACP agent that replays recorded turns, so UI checks
  * need no paid model. Bundled servers, such as desktop dev, have no agent script and skip it.
+ * A dev home with no default model gets the replay agent as its default (S7V-125): otherwise a
+ * new thread takes the first provider, a paid one, and Enter sends to it.
  */
 export const seedDevReplayInstance = Effect.fn(
   "ProviderInstanceRegistryHydration.seedDevReplayInstance",
@@ -99,13 +103,26 @@ export const seedDevReplayInstance = Effect.fn(
   if (!(yield* (yield* FileSystem.FileSystem).exists(agentPath))) return;
   const commandPath = yield* HostProcess.ExecutablePath;
   const serverSettings = yield* Settings.ServerSettingsService;
-  const existing = (yield* serverSettings.getSettings).providerInstances[DEV_REPLAY_INSTANCE_ID];
+  const settings = yield* serverSettings.getSettings;
+  const existing = settings.providerInstances[DEV_REPLAY_INSTANCE_ID];
   const existingConfig = existing?.config as Record<string, unknown> | undefined;
+  // A default the developer chose stays, and so does a replay provider they turned off.
+  const defaultPatch =
+    settings.defaultModelSelection === null &&
+    (existing === undefined || resolveProviderInstanceEnabled(existing))
+      ? {
+          defaultModelSelection: {
+            instanceId: DEV_REPLAY_INSTANCE_ID,
+            model: DEV_REPLAY_DEFAULT_MODEL,
+          },
+        }
+      : undefined;
   // Rewritten only when stale: the node and checkout paths can move.
   if (
     existingConfig?.commandPath === commandPath &&
     (existingConfig.commandArgs as ReadonlyArray<unknown> | undefined)?.[0] === agentPath
   ) {
+    if (defaultPatch !== undefined) yield* serverSettings.updateSettings(defaultPatch);
     return;
   }
   // Keeps user edits, such as turning the provider off.
@@ -115,11 +132,10 @@ export const seedDevReplayInstance = Effect.fn(
     driver: ProviderDriverKind.make("acpRegistry"),
     config: { ...existingConfig, source: "local", commandPath, commandArgs: [agentPath] },
   };
-  yield* serverSettings.updateProviderInstance({
-    operation: "upsert",
-    instanceId: DEV_REPLAY_INSTANCE_ID,
-    instance,
-  });
+  yield* serverSettings.updateProviderInstance(
+    { operation: "upsert", instanceId: DEV_REPLAY_INSTANCE_ID, instance },
+    defaultPatch,
+  );
 });
 
 const layerSettingsWatcher = (settingsChanges: Stream.Stream<ServerSettings>) =>

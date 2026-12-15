@@ -159,6 +159,28 @@ from; the per-ticket entries and how this file is compiled are in
   FFmpeg, signs in to ChatGPT for Codex, and no longer opens Apple's "install developer tools"
   window. The installer is not signed yet; the signed one comes with the first shared build.
   (S7V-110)
+- For developers: comment and caption tests fail fast instead of hanging, golden tests load on a
+  cold cache, browser tests use their own Playwright folder (`pnpm test:browsers:install`), a fresh
+  dev home starts on Replay (dev), and `docs/internals/providers.md` says how to run Codex in a dev
+  home. (S7V-125)
+- The Media tab lists your clips, with "Add media" as a plus button beside the tabs. Comments,
+  Versions and Media show several rows at once: the timeline folds to its ruler while one of them
+  is open, and an arrow beside the tabs brings the tracks back. (S7V-122)
+- The Comments tab says what happened to each comment: one the assistant could not do says "Left
+  open" with its reason, and you can reopen it to ask again; a cut comment you dismissed says
+  "Dismissed". Cut comments' buttons name their note, and the tab says how many comments are
+  waiting ("Comments · 2 waiting", or "Comments · 2" in a narrow Editor). After a click on the bar
+  above the Editor, on the Editor's own tab or on the player's position slider, your keys still
+  work in the Editor. (S7V-123)
+- A comment tag added to the chat box goes in the order of your video, wherever you add it from.
+  Tags stay lined up after you delete one, and with any prompt font, monospace too. (S7V-124)
+- For developers: the comment fix eval fails a run that changes an item no comment is about or
+  takes back its own fix, and counts a comment the assistant leaves open with a reason as left
+  open. (S7V-126)
+- Comments polish, so the review flow reads clearly before the first share: the Editor's tabs show
+  several rows and Media lists your clips, comment rows say what happened in plain words, comment
+  tags follow the video's order, and rare problems with long camcorder clips and caption fixes
+  are gone. (S7V-121)
 
 ### Removed
 
@@ -243,6 +265,14 @@ from; the per-ticket entries and how this file is compiled are in
   providers were removed. (S7V-111)
 - On a Mac without Apple's coding tools, chatting no longer opens a window asking to install
   them. (S7V-114)
+- A comment picture you take out of a message stays out, even if the chat can't be read or you
+  dismiss and reopen the comment before it goes. (S7V-120)
+- A caption fix reads exactly as asked, even where the speech model timed two words onto one
+  instant. A neighbouring word could, rarely, vanish or stay. (S7V-119)
+- A comment far into a long camcorder clip gets its picture in a few seconds. The picture used to
+  time out after 14 minutes into such a clip. (S7V-117)
+- Muting a camcorder clip no longer shifts its picture by a frame in the export. The picture
+  should not depend on whether the sound is on. (S7V-118)
 
 ### Security
 

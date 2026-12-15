@@ -53,7 +53,6 @@ const renderList = (overrides: Partial<AssetsListProps>) => {
     state: ready([]),
     renderThumbnail: () => <span>thumb</span>,
     canAddFiles: true,
-    onAddMedia: vi.fn(),
     onDropFiles: vi.fn(),
     onOpen: vi.fn(),
     onRelink: vi.fn(),
@@ -74,52 +73,43 @@ const pressFooterButton = async (label: string) => {
 
 describe("AssetsTab", () => {
   it("explains how to add clips when the project has none", async () => {
-    const { props, screen: rendering } = renderList({});
+    const { screen: rendering } = renderList({});
     await using screen = await rendering;
     await expect
       .element(screen.getByText("Drop clips here or Add media.", { exact: false }))
       .toBeVisible();
-    await screen.getByRole("button", { name: "Add media" }).click();
-    expect(props.onAddMedia).toHaveBeenCalledOnce();
+    expect(screen.getByText(BROWSER_ADD_MEDIA_HINT).query()).toBeNull();
+    // "Add media" is the Editor's, in its tab bar (S7V-122).
+    expect(screen.getByRole("button", { name: "Add media" }).query()).toBeNull();
   });
 
-  it("explains a disabled Add media without the desktop app", async () => {
+  it("says the browser hint once, and offers no drop, without the desktop app", async () => {
     const { screen: rendering } = renderList({ canAddFiles: false });
     await using screen = await rendering;
-    const button = screen.getByRole("button", { name: "Add media" });
-    await expect.element(button).toBeDisabled();
-    await expect.element(button).toHaveAccessibleDescription(BROWSER_ADD_MEDIA_HINT);
-    // One copy: the empty list's text is the hint, so the header line hides; no drop offered.
     await expect.element(screen.getByText(BROWSER_ADD_MEDIA_HINT)).toBeVisible();
     expect(screen.getByText(BROWSER_ADD_MEDIA_HINT).elements()).toHaveLength(1);
     expect(screen.getByText("Drop clips here", { exact: false }).query()).toBeNull();
   });
 
-  it("shows no hint in the desktop app", async () => {
-    const { screen: rendering } = renderList({});
-    await using screen = await rendering;
-    await expect.element(screen.getByRole("button", { name: "Add media" })).toBeEnabled();
-    await expect
-      .element(screen.getByText("Drop clips here or Add media.", { exact: false }))
-      .toBeVisible();
-    expect(screen.getByText(BROWSER_ADD_MEDIA_HINT).query()).toBeNull();
-    expect(
-      screen.getByRole("button", { name: "Add media" }).element().hasAttribute("aria-describedby"),
-    ).toBe(false);
-  });
-
-  it("keeps the hint above a list of clips without the desktop app", async () => {
-    const { screen: rendering } = renderList({
-      canAddFiles: false,
-      state: ready([asset({ id: "cam" })]),
-    });
-    await using screen = await rendering;
-    await expect.element(screen.getByRole("listitem", { name: /^cam\.mp4/u })).toBeVisible();
-    await expect.element(screen.getByText(BROWSER_ADD_MEDIA_HINT)).toBeVisible();
-    await expect
-      .element(screen.getByRole("button", { name: "Add media" }))
-      .toHaveAccessibleDescription(BROWSER_ADD_MEDIA_HINT);
-  });
+  // S7V-122: no title, button or hint line over the clips, and no padding above them, so the
+  // first row starts at the top of the tab's room, in the browser and in the desktop app.
+  it.each([true, false])(
+    "gives the clips the whole room (files allowed: %s)",
+    async (canAddFiles) => {
+      const { screen: rendering } = renderList({
+        canAddFiles,
+        state: ready([asset({ id: "cam" }), asset({ id: "phone" })]),
+      });
+      await using screen = await rendering;
+      const first = screen.getByRole("listitem", { name: /^cam\.mp4/u });
+      await expect.element(first).toBeVisible();
+      expect(screen.getByText(BROWSER_ADD_MEDIA_HINT).query()).toBeNull();
+      expect(screen.getByText("Media", { exact: true }).query()).toBeNull();
+      expect(screen.getByRole("button", { name: "Add media" }).query()).toBeNull();
+      const top = screen.container.getBoundingClientRect().top;
+      expect(first.element().getBoundingClientRect().top).toBeCloseTo(top, 0);
+    },
+  );
 
   it("lists each clip with its length, resolution, size and how it is kept", async () => {
     const { screen: rendering } = renderList({

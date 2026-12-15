@@ -769,6 +769,49 @@ code is in `apps/server/src/comments/AgentComments.ts` and `pngCheck.ts`, the vi
 - `apps/web/src/components/chat/ComposerCommandMenu.browser.test.tsx`: one test and its
   screenshots.
 
+### Comment rows, names and keys (S7V-123)
+
+`video_comment_resolve` takes `open: true` to leave a comment open with why
+([how](internals/comments.md#the-assistants-tools)); the rows, the tab's label and the marks'
+colour are s7video code. Upstream files changed, each with a small, additive edit:
+
+- `apps/web/src/components/RightPanelTabs.tsx`: a press on the empty tab strip keeps focus in the
+  Editor (`keepEditorKeysOnStripPress`), and pressing the active Editor tab hands its keys back
+  (`handBackEditorKeys`), both from `lib/editorKeys.ts`. Tested in
+  `RightPanelTabs.focus.browser.test.tsx`.
+- `apps/web/src/index.css`: `--color-comment-mark`, so the marks have their own theme token.
+- `apps/web/src/themePalette.ts` and `themePalette.test.ts`: `--comment-mark` from the theme's
+  `comment.mark`.
+- `apps/server/src/provider/agentContextBudget.json`: the measured sizes (+74 bytes each for the
+  full and video tool lists).
+
+### Comment tags in order and lined up (S7V-124)
+
+A tag added to the chat box goes in the order of the video, and a deleted tag takes one of its
+spaces with it ([how](internals/comments.md#in-the-chat)). The placement is in
+`apps/web/src/editor/commentChips.ts` and `apps/web/src/lib/extraContexts.ts`, the spacing in
+`apps/web/src/editor/commentTagSpacing.ts`. Upstream files changed, each with a small, additive
+edit:
+
+- `apps/web/src/composerDraftStore.ts`: `placeReference` in `ComposerContextAddOptions`, passed
+  on to `addExtraContexts`.
+- `apps/web/src/components/ComposerPromptEditorTiptap.tsx`: `CommentTagSpacingExtension` in the
+  editor's extensions.
+- `apps/web/src/index.css`: a tag's line keeps `1ch` for the space after it, so it holds in any
+  prompt font.
+- `packages/shared/src/composerContextReferences.ts`: `composerContextReferencesAsWords`, which
+  also turns a broken or nested context link into its words. `composerContextReferences.test.ts`:
+  its tests.
+- `apps/web/src/components/chat/timelineMinimapItems.ts`: the minimap uses it.
+  `timelineMinimapItems.test.ts`: one test.
+
+### Comment fix eval, stricter (S7V-126)
+
+- `evals/mcp-tool-use/run.ts`: `expect.comments` gains `mayEdit`, the net-effect fix check (with
+  each comment's `frame` for splits, and the tool's wrapped op form) and the `open` flag; a `<tool>:open` mock answers calls with `open: true`; `runSample` is exported for
+  `run.test.ts`, which replays a turn with a scripted model.
+- `evals/mcp-tool-use/run.test.ts` and `README.md`: the tests and the rules.
+
 ## Media data assets (S7V-035)
 
 The timeline's waveform peaks and filmstrip tiles are files the media service writes per clip. They
@@ -850,6 +893,27 @@ main checkout keeps the shared `s7video-dev` profile, and packaged builds ignore
 - `app/DesktopConfig.ts` reads it and `app/DesktopEnvironment.ts` exposes `devProfileDirectory`.
 - `app/DesktopUserData.ts`: `resolveUserDataPath` uses that folder for an unpackaged dev app, and
   the branded profile folder otherwise.
+
+## Dev and test tooling (S7V-125)
+
+A dev home starts on the free replay provider, and the tests that could hang or reload fail fast.
+
+- `apps/server/src/provider/ProviderInstanceRegistryHydration.ts`: **this changes upstream
+  behaviour in dev servers.** `seedDevReplayInstance` also makes `Replay (dev)` the default model
+  when the home has none and Replay is on, so a new thread no longer takes the first (paid)
+  provider. Packaged and desktop builds, which have no dev URL, are unchanged. Its test file gains
+  the cases.
+- `apps/web/vite.config.ts` and `apps/server/vite.config.ts`: a Vitest run points Playwright at
+  s7video's own browsers folder (`scripts/lib/playwright-browsers.ts`, filled by
+  `pnpm test:browsers:install`); the web browser project also pre-bundles the 27 packages the
+  dependency scanner misses, so a cold cache optimizes once. `apps/web/tsconfig.json` lists the
+  helper, and the root `package.json` gains the script.
+- `.github/workflows/ci.yml` (`test_web`, `test_server`) and `.github/workflows/release.yml` (the
+  web and server test jobs): a step sets `PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright`, the
+  folder their existing steps install into and cache, which the helper honours. The upstream install,
+  cache and system-dependency steps are unchanged.
+- `docs/internals/testing.md` and `docs/internals/providers.md`: the wait limits, the browsers
+  folder, the Replay default and Codex in a dev home.
 
 ## Packaged builds after the strip (S7V-111)
 

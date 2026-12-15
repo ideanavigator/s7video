@@ -13,7 +13,7 @@ import { burnMarks, markEdgeWidth, pngDataUrl } from "../../editor/commentMarks"
 
 const WIDTH = 540;
 const HEIGHT = 960;
-/** The marks' colour in both themes (`--warning`), fixed here so the reference is too. */
+/** The marks' colour in both themes (`--comment-mark`), fixed here so the reference is too. */
 const MARK_COLOUR = "rgb(254, 154, 0)";
 const MEAN_TOLERANCE = 2;
 

@@ -6,14 +6,18 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import type { DeepPartial } from "@t3tools/shared/Struct";
 import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { describe, expect, it } from "vite-plus/test";
 
+import { SCENARIOS } from "../../scripts/dev-replay-agent.ts";
+
 import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
+  DEV_REPLAY_DEFAULT_MODEL,
   DEV_REPLAY_INSTANCE_ID,
   deriveProviderInstanceConfigMap,
   seedDevReplayInstance,
@@ -94,49 +98,94 @@ describe("deriveProviderInstanceConfigMap", () => {
 });
 
 describe("seedDevReplayInstance", () => {
-  const seed = (devUrl: URL | undefined) =>
+  const dev = new URL("http://localhost:5733");
+  const myReplay = {
+    driver: ProviderDriverKind.make("acpRegistry"),
+    displayName: "My replay",
+    enabled: false,
+    config: { source: "local", commandPath: "/old/node" },
+  };
+  const replayDefault = { instanceId: DEV_REPLAY_INSTANCE_ID, model: DEV_REPLAY_DEFAULT_MODEL };
+
+  /** Seeds a home holding `home` twice, as two server starts would, and reads what it holds. */
+  const seed = (devUrl: URL | undefined, home: DeepPartial<ServerSettings>) =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
-      yield* seedDevReplayInstance().pipe(
+      const start = seedDevReplayInstance().pipe(
         Effect.provideService(ServerConfig.ServerConfig, { ...config, devUrl }),
       );
-      const settings = yield* ServerSettingsService;
-      return (yield* settings.getSettings).providerInstances[DEV_REPLAY_INSTANCE_ID];
+      yield* start;
+      yield* start;
+      const settings = yield* (yield* ServerSettingsService).getSettings;
+      return {
+        instance: settings.providerInstances[DEV_REPLAY_INSTANCE_ID],
+        defaultModelSelection: settings.defaultModelSelection,
+      };
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
           ServerConfig.layerTest(process.cwd(), { prefix: "t3-dev-replay-seed-" }),
-          ServerSettingsService.layerTest({
-            providerInstances: {
-              [DEV_REPLAY_INSTANCE_ID]: {
-                driver: ProviderDriverKind.make("acpRegistry"),
-                displayName: "My replay",
-                enabled: false,
-                config: { source: "local", commandPath: "/old/node" },
-              },
-            },
-          }),
+          ServerSettingsService.layerTest(home),
         ).pipe(Layer.provideMerge(NodeServices.layer)),
       ),
     );
 
-  effectIt.effect("leaves settings alone outside dev", () =>
-    seed(undefined).pipe(
-      Effect.map((instance) =>
-        expect(instance?.config).toEqual({ source: "local", commandPath: "/old/node" }),
-      ),
+  it("defaults to a scenario the replay agent plays", () => {
+    expect(SCENARIOS[0].id).toBe(DEV_REPLAY_DEFAULT_MODEL);
+  });
+
+  effectIt.effect("should not seed Replay in a packaged start", () =>
+    Effect.gen(function* () {
+      expect(yield* seed(undefined, {})).toEqual({
+        instance: undefined,
+        defaultModelSelection: null,
+      });
+      const kept = yield* seed(undefined, {
+        providerInstances: { [DEV_REPLAY_INSTANCE_ID]: myReplay },
+      });
+      expect(kept.instance?.config).toEqual({ source: "local", commandPath: "/old/node" });
+    }),
+  );
+
+  effectIt.effect("should make Replay the default in a fresh dev home", () =>
+    seed(dev, {}).pipe(
+      Effect.map(({ instance, defaultModelSelection }) => {
+        expect(instance?.displayName).toBe("Replay (dev)");
+        expect(defaultModelSelection).toEqual(replayDefault);
+      }),
+    ),
+  );
+
+  effectIt.effect("makes Replay the default in an older dev home already holding it", () =>
+    Effect.gen(function* () {
+      const fresh = yield* seed(dev, {});
+      const older = yield* seed(dev, {
+        providerInstances: { [DEV_REPLAY_INSTANCE_ID]: fresh.instance },
+      });
+      expect(older.defaultModelSelection).toEqual(replayDefault);
+    }),
+  );
+
+  effectIt.effect("should keep a dev home's own default model", () =>
+    seed(dev, { defaultModelSelection: { instanceId, model: "gpt-5.5" } }).pipe(
+      Effect.map(({ instance, defaultModelSelection }) => {
+        expect(instance?.displayName).toBe("Replay (dev)");
+        expect(defaultModelSelection).toEqual({ instanceId, model: "gpt-5.5" });
+      }),
     ),
   );
 
   effectIt.effect("points a dev server at the replay agent and keeps user edits", () =>
-    seed(new URL("http://localhost:5733")).pipe(
-      Effect.map((instance) => {
+    seed(dev, { providerInstances: { [DEV_REPLAY_INSTANCE_ID]: myReplay } }).pipe(
+      Effect.map(({ instance, defaultModelSelection }) => {
         expect(instance?.displayName).toBe("My replay");
         expect(instance?.enabled).toBe(false);
         expect(instance?.config).toMatchObject({
           source: "local",
           commandArgs: [expect.stringMatching(/scripts[/\\]dev-replay-agent\.ts$/)],
         });
+        // Turned off, so it is no default either.
+        expect(defaultModelSelection).toBeNull();
       }),
     ),
   );

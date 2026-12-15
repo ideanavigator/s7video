@@ -58,6 +58,7 @@ export function CommentBar(props: {
   const note = useRef<HTMLTextAreaElement | null>(null);
   const noteId = useId();
   const messageId = useId();
+  const momentId = useId();
   const trimmed = props.note.trim();
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
@@ -107,7 +108,10 @@ export function CommentBar(props: {
             <EraserIcon aria-hidden />
           </IconAction>
         </div>
-        <span className="ms-1 min-w-0 truncate text-xs text-muted-foreground tabular-nums">
+        <span
+          id={momentId}
+          className="ms-1 min-w-0 truncate text-xs text-muted-foreground tabular-nums"
+        >
           {props.marks >= COMMENT_MARKS_MAX
             ? `Comment at ${props.timecode} · ${props.marks} of ${COMMENT_MARKS_MAX} marks`
             : `Comment at ${props.timecode}`}
@@ -143,7 +147,8 @@ export function CommentBar(props: {
           rows={1}
           autoFocus
           placeholder={NOTE_PLACEHOLDER}
-          aria-describedby={props.message === null ? undefined : messageId}
+          // A screen reader says which moment the note is for (S7V-123 VoiceOver pass).
+          aria-describedby={props.message === null ? momentId : `${momentId} ${messageId}`}
           className="block max-h-20 min-h-8 w-full resize-none rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground outline-none [field-sizing:content] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-inset dark:bg-input/32"
           onChange={(event) => props.onNote(event.target.value)}
           onKeyDown={onKeyDown}

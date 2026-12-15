@@ -33,6 +33,13 @@ def tool_path(tool: str) -> str:
 QUICK_TOOL_TIMEOUT = 25.0
 
 
+class ToolTimedOut(RpcError):
+    """A tool run stopped at its time limit; ``MEDIA_ERROR`` "<tool> took too long" on the wire."""
+
+    def __init__(self, tool: str) -> None:
+        super().__init__(MEDIA_ERROR, f"{tool} took too long")
+
+
 def run_tool(
     tool: str, args: list[str], job: JobContext, timeout: float = QUICK_TOOL_TIMEOUT, cwd: str | None = None
 ) -> bytes:
@@ -59,7 +66,7 @@ def run_tool_output(
     except subprocess.TimeoutExpired:
         process.kill()
         process.communicate()
-        raise RpcError(MEDIA_ERROR, f"{tool} took too long") from None
+        raise ToolTimedOut(tool) from None
     finally:
         job.remove_on_cancel(stop)
     if job.cancelled:

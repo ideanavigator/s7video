@@ -25,17 +25,20 @@ import {
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import { runsTheProviderTook } from "./AgentComments.ts";
 import * as SentComments from "./SentComments.ts";
 
 const driver = ProviderDriverKind.make("codex");
@@ -71,9 +74,18 @@ const withComment = (commentId: string, words: string) => {
   };
 };
 
-const scenario = (name: string, options: { readonly failStart?: boolean } = {}) =>
+const scenario = (
+  name: string,
+  options: {
+    readonly failStart?: boolean;
+    /** Claude's order (S7V-124): the first turn is announced, then queuing its message fails. */
+    readonly failAfterTurn?: boolean;
+  } = {},
+) =>
   Effect.gen(function* () {
     const cwd = yield* checkpointWorkspace(name);
+    /** Completed once the announced turn is recorded; the start fails after it. */
+    const announced = yield* Deferred.make<void>();
     const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
     const started: ProviderAdapter.ProviderAdapterV2TurnInput[] = [];
     const steered: string[] = [];
@@ -156,6 +168,16 @@ const scenario = (name: string, options: { readonly failStart?: boolean } = {}) 
                     completedAt: null,
                   },
                 });
+                if (options.failAfterTurn === true && started.length === 1) {
+                  yield* Deferred.await(announced);
+                  return yield* new ProviderAdapter.ProviderAdapterTurnStartError({
+                    driver,
+                    threadId: turn.threadId,
+                    providerThreadId: turn.providerThread.id,
+                    runId: turn.runId,
+                    cause: "the prompt queue was shut before the message went in",
+                  });
+                }
               }),
             steerTurn: (turn) => Effect.sync(() => void steered.push(turn.message.text)),
             interruptTurn: () => Effect.void,
@@ -189,7 +211,7 @@ const scenario = (name: string, options: { readonly failStart?: boolean } = {}) 
         }),
       ),
     );
-    return { cwd, events, started, steered, layer, reported };
+    return { cwd, events, started, steered, layer, reported, announced };
   });
 
 const threadId = ThreadId.make("thread:sent-comments");
@@ -215,7 +237,10 @@ const createThread = (cwd: string) =>
 
 const send = (
   id: string,
-  message: ReturnType<typeof withComment>,
+  message: {
+    readonly text: string;
+    readonly context?: ReturnType<typeof withComment>["context"];
+  },
   dispatchMode:
     | { readonly type: "start_immediately" }
     | { readonly type: "queue_after_active" }
@@ -236,14 +261,25 @@ const send = (
     });
   });
 
-const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
+/**
+ * Starts watching for an event now; the returned effect waits for it. A wiring that never emits
+ * it fails in 10 s of real time, naming the event, not at the runner's two-minute limit (S7V-125).
+ */
+const watch = (what: string, predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
-    return yield* orchestrator.streamDomainEvents.pipe(
+    const fiber = yield* orchestrator.streamDomainEvents.pipe(
       Stream.filter(predicate),
       Stream.take(1),
       Stream.runDrain,
       Effect.forkScoped,
+    );
+    return Fiber.join(fiber).pipe(
+      Effect.timeoutOrElse({
+        duration: "10 seconds",
+        orElse: () => Effect.die(`no ${what} event within 10 s`),
+      }),
+      TestClock.withLive,
     );
   });
 
@@ -258,11 +294,12 @@ it.effect(
           const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
           yield* createThread(cwd);
           const running = yield* watch(
+            "running provider turn",
             (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
           );
           yield* send("first", withComment("c-first", "cut this"), { type: "start_immediately" });
           yield* worker.drain();
-          yield* Fiber.join(running);
+          yield* running;
           assert.deepEqual(yield* reported, [
             { messageId: "message:first", commentIds: ["c-first"] },
           ]);
@@ -277,6 +314,7 @@ it.effect(
 
           const first = started[0]!;
           const waiting = yield* watch(
+            "waiting run",
             (event) =>
               event.type === "run.updated" &&
               event.payload.id === first.runId &&
@@ -298,7 +336,7 @@ it.effect(
             failure: null,
             threadDisposition: "reusable",
           });
-          yield* Fiber.join(waiting);
+          yield* waiting;
           yield* worker.drain();
           yield* orchestrator.resumeQueuedRuns;
           yield* worker.drain();
@@ -320,6 +358,7 @@ it.effect("reports a steered message's comments once the provider took it", () =
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         yield* createThread(cwd);
         const running = yield* watch(
+          "running provider turn",
           (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
         );
         yield* send(
@@ -330,7 +369,7 @@ it.effect("reports a steered message's comments once the provider took it", () =
           },
         );
         yield* worker.drain();
-        yield* Fiber.join(running);
+        yield* running;
         assert.deepEqual(yield* reported, []);
 
         yield* send("steer", withComment("c-steer", "and this"), {
@@ -358,14 +397,75 @@ it.effect("reports nothing for a turn the provider refused to start", () =>
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         yield* createThread(cwd);
         const failed = yield* watch(
+          "failed run",
           (event) => event.type === "run.updated" && event.payload.status === "failed",
         );
         yield* send("refused", withComment("c-refused", "cut this"), {
           type: "start_immediately",
         });
         yield* worker.drain();
-        yield* Fiber.join(failed);
+        yield* failed;
         assert.lengthOf(started, 0);
+        assert.deepEqual(yield* reported, []);
+      }).pipe(Effect.provide(layer));
+    }),
+  ),
+);
+
+// S7V-124 (C7): the narrow Claude case the same-chat fallback used to count as delivered, and
+// the creator's next send, whose start settles the abandoned turn `interrupted`.
+it.effect("counts no delivery for a start that failed after its turn was announced", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { cwd, started, layer, reported, announced } = yield* scenario(
+        "sent-comments-announced",
+        { failAfterTurn: true },
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        yield* createThread(cwd);
+        const running = yield* watch(
+          "running provider turn",
+          (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+        );
+        const failed = yield* watch(
+          "failed run",
+          (event) => event.type === "run.updated" && event.payload.status === "failed",
+        );
+        yield* send("announced", withComment("c-announced", "cut this"), {
+          type: "start_immediately",
+        });
+        const draining = yield* worker.drain().pipe(Effect.forkScoped);
+        yield* running;
+        yield* Deferred.succeed(announced, undefined);
+        yield* Fiber.join(draining);
+        yield* failed;
+        yield* worker.drain();
+
+        assert.lengthOf(started, 1);
+        assert.deepEqual(yield* reported, []);
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        const run = projection.runs.find((entry) => entry.id === started[0]!.runId)!;
+        assert.strictEqual(run.status, "failed");
+        assert.isNotNull(run.startedAt);
+        // The run has a provider turn, left as the start announced it.
+        const attempt = projection.attempts.find((entry) => entry.runId === run.id)!;
+        const turn = projection.providerTurns.find((entry) => entry.runAttemptId === attempt.id);
+        assert.strictEqual(turn?.status, "running");
+        assert.isFalse(runsTheProviderTook(projection).has(run.id));
+
+        // A minute later the creator sends again; that start settles the turn the failure left.
+        yield* TestClock.adjust("1 minute");
+        yield* send("again", { text: "try again" }, { type: "start_immediately" });
+        yield* worker.drain();
+        assert.lengthOf(started, 2);
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        const repaired = after.providerTurns.find((entry) => entry.id === turn!.id);
+        assert.strictEqual(repaired?.status, "interrupted");
+        const took = runsTheProviderTook(after);
+        assert.isFalse(took.has(run.id));
+        assert.isTrue(took.has(started[1]!.runId));
         assert.deepEqual(yield* reported, []);
       }).pipe(Effect.provide(layer));
     }),

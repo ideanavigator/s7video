@@ -41,10 +41,10 @@ interface FrameSize {
 }
 
 /**
- * The marks in one bright colour: the theme's warning orange, which both themes keep bright (the
- * accent is darkened for white pages), so a saved picture looks the same whichever theme made
- * it. Under it each mark has a dark edge, as the saved picture has, so it shows on light and
- * yellow footage. `data-comment-marks` lets the save read the colour off the page.
+ * The marks in one bright colour, the `comment-mark` token (S7V-123): the same orange in both
+ * themes, and its own token, so a saved picture looks the same whichever theme made it. Each mark
+ * has a dark edge under it, as the saved picture has, so it shows on light and yellow footage.
+ * `data-comment-marks` lets the save read the colour off the page.
  */
 export function CommentMarks(props: {
   readonly shapes: ReadonlyArray<CommentShape>;
@@ -61,7 +61,7 @@ export function CommentMarks(props: {
       aria-hidden={props.label === undefined}
       viewBox={`0 0 ${size.width} ${size.height}`}
       preserveAspectRatio="none"
-      className="pointer-events-none absolute inset-0 size-full text-warning"
+      className="pointer-events-none absolute inset-0 size-full text-comment-mark"
       fill="none"
       stroke="currentColor"
       strokeWidth={markStrokeWidth(size)}

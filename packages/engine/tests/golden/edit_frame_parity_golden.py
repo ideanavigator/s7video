@@ -23,9 +23,22 @@ through the place where a source frame falls exactly between two frames of the e
 
 **MPEG-TS and MPEG-PS.** Synthetic MPEG-2 clips with MP2 sound that starts 0.31 s before the
 picture, at 25 fps in a 30 fps edit with a cut back in the source. FFmpeg times these files from
-the earliest stream it reads and re-bases them after a seek, so ``edit.frame`` reads them from the
-start with their sound, as the export does: **every** frame is bit for bit the export graph's, and
-sampled frames match the H.264 export loosely.
+the earliest stream it reads and re-bases them after a plain seek, so ``edit.frame`` seeks them on
+their own timestamps with the export's origin (below): **every** frame is bit for bit the export
+graph's, and sampled frames match the H.264 export loosely.
+
+**Long camcorder clips (S7V-117).** ``edit.frame`` seeks MPEG-TS and MPEG-PS files on their own
+timestamps (``-copyts``) and subtracts the export's time origin. Synthetic MPEG-TS clips with a
+keyframe every 6.25 s, with 33-bit timestamps that wrap before the frame, and with a 60 s jump in
+their timestamps (read from the start, as the export reads it): **every** frame bit for bit the
+export graph's; a small step back in the sound keeps the seek; H.264 and MPEG-2 captures cut
+mid-GOP, two recordings joined whose second clock steps back (just after the frames, or 2 minutes
+after them), and H.264 intra-refresh recordings (whole, and cut at a recovery point) are read from
+the start; interlaced MPEG-2 and H.264 are seeked (no H.264 comparison: the MPEG-2 sources are too
+soft for its 0.95). Opt-in, ``S7VIDEO_GOLDEN_LONG=1``: a 20-minute 1080p H.264 MPEG-TS at 23.976 fps with its
+sound 0.71 s before the picture (made once by the developer's FFmpeg into the test-media cache,
+1.3 GB), sampled 19:50 in, heard and muted, bit for bit, every picture under 5 s, the first one
+with the packet scan.
 
 **HDR.** A synthetic HLG clip: the still is the export graph's tone-mapped frame.
 
@@ -63,6 +76,10 @@ RAMP_ZOOM = (6, {"scale": 2.0, "anchorX": 0.5, "anchorY": 0.35, "rampFrames": 6}
 CANVASES = [(1080, 1920, "track"), (1080, 1080, "track"), (1920, 1080, "transcript")]
 LOOSE_SSIM = 0.95
 MAX_SECONDS = 1.0
+#: S7V-117 AC-1: a picture 20 minutes into a long 1080p MPEG-TS clip.
+LONG = os.environ.get("S7VIDEO_GOLDEN_LONG") == "1"
+LONG_RECIPE = 1
+LONG_MAX_SECONDS = 5.0
 
 
 @pytest.fixture(autouse=True)
@@ -270,3 +287,174 @@ def test_hdr_source_is_tone_mapped_as_the_export_does(tmp_path: Path, capsys: py
     assert [frame for frame in frames if still_pixels(stills[frame]) != reference[frame]] == []
     scores = _assert_loose(stills, _exported_frames(edit, frames, tmp_path))
     _say(capsys, f"HDR: {len(frames)} frames bit-exact", scores)
+
+
+def _joined(path: Path, width: int, height: int) -> Path:
+    """Two recordings in one MPEG-TS file, the second 60 s later on the file's clock."""
+    parts = [
+        _synthetic(path.with_name(f"part-{index}.ts"), f"testsrc2=s={width // 2}x{height // 2}:r=25:d=6,scale={width}:{height}",
+                   ["-c:v", "mpeg2video", "-q:v", "4", "-g", "15", "-bf", "2", "-c:a", "mp2", *extra], offset="0.31", seconds=6)
+        for index, extra in enumerate([[], ["-output_ts_offset", "60"]])
+    ]
+    path.write_bytes(b"".join(part.read_bytes() for part in parts))
+    return path
+
+
+def _x264() -> str | None:
+    """An FFmpeg with libx264 to make an H.264 clip: the one under test or the developer's."""
+    for tool in (harness._tool("ffmpeg"), "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"):
+        if Path(tool).exists() and b"libx264" in subprocess.run([tool, "-hide_banner", "-encoders"], capture_output=True).stdout:
+            return tool
+    return None
+
+
+def _cut(source: Path, out: Path, share: float) -> Path:
+    """A capture that starts mid-GOP: the bytes from ``share`` of the way in, on a 188-byte packet."""
+    data = source.read_bytes()
+    out.write_bytes(data[int(len(data) * share) // 188 * 188 :])
+    return out
+
+
+def _stepped_back(path: Path, width: int, height: int) -> Path:
+    """Two recordings joined, the second's sound starting 26 ms before the first's ends."""
+    parts = [
+        _synthetic(path.with_name(f"step-{index}.ts"), f"testsrc2=s={width // 2}x{height // 2}:r=25:d=6,scale={width}:{height}",
+                   ["-c:v", "mpeg2video", "-q:v", "4", "-g", "15", "-bf", "2", "-c:a", "mp2", *extra], offset=offset, seconds=6)
+        for index, (offset, extra) in enumerate([("0.71", []), ("0.76", ["-output_ts_offset", "5.95"])])
+    ]
+    path.write_bytes(b"".join(part.read_bytes() for part in parts))
+    return path
+
+
+def _restarted(path: Path, width: int, height: int, seconds: tuple[int, int], start: str | None) -> Path:
+    """Two recordings joined, the second (its pictures negated) with its clock at ``start``: back
+    to before the first's end."""
+    parts = [
+        _synthetic(path.with_name(f"rec-{index}.ts"), f"testsrc2=s={width // 2}x{height // 2}:r=25:d={length},scale={width}:{height}",
+                   ["-c:v", "mpeg2video", "-q:v", "4", "-g", "15", "-bf", "2", "-c:a", "mp2", *extra], offset="0.71", seconds=length)
+        for index, (length, extra) in enumerate(
+            [(seconds[0], []), (seconds[1], ["-vf", "negate", *(["-output_ts_offset", start] if start else [])])]
+        )
+    ]
+    path.write_bytes(b"".join(part.read_bytes() for part in parts))
+    return path
+
+
+INTRA_REFRESH = ["-c:v", "libx264", "-preset", "veryfast", "-x264-params", "intra-refresh=1:keyint=48", "-bf", "0", "-c:a", "aac"]
+INTERLACED = {
+    "interlaced-mpeg2": ["-c:v", "mpeg2video", "-q:v", "4", "-g", "15", "-bf", "2", "-flags", "+ildct+ilme", "-vf", "setfield=tff", "-c:a", "mp2"],
+    "interlaced-h264": ["-c:v", "libx264", "-preset", "veryfast", "-g", "24", "-bf", "2", "-flags", "+ildct+ilme", "-x264-params", "tff=1", "-c:a", "aac"],
+}
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["keyframe-gap", "wrap", "jump", "step-back", "mid-gop-mpeg2", "mid-gop-h264", "restart-near", "restart-far", "intra-refresh",
+     "intra-refresh-cut", "interlaced-mpeg2", "interlaced-h264"],
+)
+def test_every_frame_of_awkward_transport_streams(tmp_path: Path, capsys: pytest.CaptureFixture[str], case: str) -> None:
+    width, height = 540, 960
+    video = f"testsrc2=s={width // 2}x{height // 2}:r=25:d=20,scale={width}:{height}"
+    mpeg2 = ["-c:v", "mpeg2video", "-q:v", "4", "-bf", "2", "-c:a", "mp2"]
+    if case == "jump":
+        source, ranges = _joined(tmp_path / "joined.ts", width, height), [(150, 170), (200, 240)]
+    elif case == "step-back":
+        # FFmpeg mends only steps back over 0.1 s: the seek is kept and must agree.
+        source, ranges = _stepped_back(tmp_path / "stepped.ts", width, height), [(150, 170), (200, 240)]
+    elif case.startswith("restart"):
+        # The second recording's clock steps back past the frames: just after them (6.5 s back),
+        # or restarting 2 minutes after them. Read from the start.
+        if case.endswith("near"):
+            source, ranges = _restarted(tmp_path / "restart.ts", width, height, (10, 10), "3.5"), [(255, 275), (280, 295)]
+        else:
+            source, ranges = _restarted(tmp_path / "restart.ts", width, height, (175, 60), None), [(1500, 1510), (1600, 1610)]
+    elif case.startswith(("intra-refresh", "interlaced")):
+        # H.264 intra refresh: every keyframe after the first is a recovery point, and a capture
+        # cut at one decodes its first picture 0.75 s later. Interlaced: HDV and AVCHD pictures.
+        tool = harness._tool("ffmpeg") if case == "interlaced-mpeg2" else _x264()
+        if tool is None:
+            pytest.skip("no ffmpeg here can make an H.264 clip")
+        whole = tmp_path / "whole.ts"
+        subprocess.run(
+            [tool, "-v", "error", "-y", "-itsoffset", "0.71", "-f", "lavfi", "-i", video, "-f", "lavfi", "-i", "sine=r=48000:d=20",
+             *INTERLACED.get(case, INTRA_REFRESH), str(whole)],
+            check=True,
+        )
+        source, ranges = whole, [(300, 330), (420, 440)]
+        if case == "intra-refresh-cut":
+            source = tmp_path / "capture.ts"
+            subprocess.run([tool, "-v", "error", "-y", "-ss", "8", "-i", str(whole), "-map", "0", "-c", "copy", str(source)], check=True)
+            ranges = [(120, 150), (200, 220)]
+    elif case.startswith("mid-gop"):
+        # The export counts from the first decoded frame: read from the start.
+        codecs = ["-c:v", "libx264", "-preset", "veryfast", "-g", "48", "-bf", "2", "-c:a", "aac"] if case.endswith("h264") else [*mpeg2, "-g", "15"]
+        tool = _x264() if case.endswith("h264") else harness._tool("ffmpeg")
+        if tool is None:
+            pytest.skip("no ffmpeg here can make an H.264 clip")
+        whole = tmp_path / "whole.ts"
+        subprocess.run(
+            [tool, "-v", "error", "-y", "-itsoffset", "0.71", "-f", "lavfi", "-i", video, "-f", "lavfi", "-i", "sine=r=48000:d=20",
+             *codecs, str(whole)],
+            check=True,
+        )
+        source, ranges = _cut(whole, tmp_path / "capture.ts", 0.33), [(120, 160), (200, 220)]
+    elif case == "wrap":
+        # The 33-bit timestamps wrap about 10.7 s in.
+        source = _synthetic(tmp_path / "wrap.ts", video, [*mpeg2, "-g", "15", "-output_ts_offset", "95433"], offset="0.31", seconds=20)
+        ranges = [(300, 340), (360, 380)]
+    else:
+        # A keyframe every 6 s: a one-second head start alone lands on the next one.
+        source = _synthetic(tmp_path / "gop.ts", video, [*mpeg2, "-g", "150", "-sc_threshold", "1000000000"], offset="0.31", seconds=20)
+        ranges = [(300, 340), (420, 440)]
+    edit = make_edit(source=source, ranges=ranges, fps=Fraction(30), duration_frames=10_000, width=width, height=height)
+    total = sum(end - start for start, end in ranges)
+    reference = reference_stills(edit, list(range(total)), tmp_path)
+    stills = {frame: _still(edit, frame, tmp_path, maxSide=edit_frame.MAX_SIDE)[0] for frame in range(total)}
+    assert [frame for frame, path in stills.items() if still_pixels(path) != reference[frame]] == []
+    with capsys.disabled():
+        print(f"\nedit-frame-parity MPEG-TS {case}, 25 in 30: {total} frames bit-exact")
+
+
+def _long_camcorder() -> Path:
+    """The 20-minute clip, made once into the test-media cache (never the repo)."""
+    path = harness.media_dir() / "synth" / f"long-camcorder-v{LONG_RECIPE}.ts"
+    if path.is_file():
+        return path
+    ffmpeg = harness._tool("ffmpeg")
+    if b"libx264" not in subprocess.run([ffmpeg, "-hide_banner", "-encoders"], capture_output=True, check=True).stdout:
+        pytest.skip("making the long clip needs an FFmpeg with libx264 (the developer's)")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_name(f"{path.stem}.part.ts")
+    subprocess.run(
+        [ffmpeg, "-v", "error", "-y", "-itsoffset", "0.71", "-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=24000/1001:d=1200",
+         "-f", "lavfi", "-i", "sine=r=48000:d=1201", "-c:v", "libx264", "-preset", "veryfast", "-b:v", "8M", "-g", "12", "-bf", "2",
+         "-c:a", "aac", "-b:a", "128k", str(partial)],
+        check=True,
+    )
+    os.replace(partial, path)
+    return path
+
+
+@pytest.mark.skipif(not LONG, reason="opt-in (S7VIDEO_GOLDEN_LONG=1): makes and caches a 20-minute 1080p clip, 1.3 GB")
+@pytest.mark.parametrize("muted", [False, True], ids=["heard", "muted"])
+def test_a_picture_20_minutes_into_a_camcorder_clip(tmp_path: Path, capsys: pytest.CaptureFixture[str], muted: bool) -> None:
+    source = _long_camcorder()
+    width, height = 1920, 1080
+    # 19:50 into the clip, in a 30 fps edit.
+    edit = make_edit(source=source, ranges=[(35_700, 35_760)], fps=Fraction(30), duration_frames=36_000, width=width, height=height)
+    for item in edit["tracks"][0]["items"]:
+        item["muted"] = muted
+    frames = list(range(0, 60, 5))
+    reference = reference_stills(edit, frames, tmp_path)
+    # The first picture scans the file; the next ones reuse the scan.
+    edit_frame._SCANS.clear()
+    seconds: list[float] = []
+    for frame in frames:
+        still, took = _still(edit, frame, tmp_path, maxSide=edit_frame.MAX_SIDE)
+        assert still_pixels(still) == reference[frame], frame
+        seconds.append(took)
+    median = statistics.median(seconds)
+    with capsys.disabled():
+        print(f"\nedit-frame-parity long camcorder ({'muted' if muted else 'heard'}): {len(frames)} frames 19:50 in bit-exact; "
+              f"first picture {seconds[0]:.2f} s (with the scan), then median {statistics.median(seconds[1:]):.2f} s")
+    assert max(seconds) < LONG_MAX_SECONDS and median < LONG_MAX_SECONDS, seconds

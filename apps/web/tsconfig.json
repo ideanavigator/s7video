@@ -37,6 +37,7 @@
     "../../scripts/lib/third-party-licenses.ts",
     "../../scripts/lib/brand-config.ts",
     "../../scripts/lib/test-media.ts",
+    "../../scripts/lib/playwright-browsers.ts",
     "../../fixtures/media/synth.ts"
   ]
 }

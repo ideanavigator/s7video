@@ -72,9 +72,16 @@ whole uncut run and is rebuilt after every cut, so the fix can't live on the ite
   run's first frame or ends at its last is marked `cutStart` or `cutEnd`, and then the word
   holding the stretch's first or last frame goes whole, however little of it showed. So after a
   fix the caption reads exactly the new text, for one word or many, and still does once the clip
-  is longer (`itemEdits.test.ts`: 12,000 seeded calls). This holds for transcripts whose words
-  don't overlap, as ours don't; where two words share frames at a stretch's end, the half rule
-  decides and can take or leave the neighbour.
+  is longer (`itemEdits.test.ts`: 12,000 seeded calls). This needs words that don't overlap,
+  which the next point keeps true.
+- **Transcript words never share a frame** (S7V-119). Every word gets at least one frame, so an
+  aligner word with no length could share its frame with the next word, and the half rule would
+  then take or leave the neighbour. `transcript_words.apart` makes each word start at or after
+  the end of the word before it: the earlier word ends where a later-starting word starts, else
+  the later word starts where the earlier ends, else (wholly inside it) the two become one word
+  ("a b"). `words_to_frames` applies it when a transcript is made; `map_words` and its port in
+  `captionWords.ts` apply it when saved words are read, so older transcripts read the same way
+  with no re-transcription (`captionWordsParity.test.ts` keeps them equal).
 - **Cut speech:** the fix's words are clipped by a cut like any word. Partly cut, the words with
   frames left stay; wholly cut, nothing shows; put back (a trim outwards, a restore), the fix is
   there again. It is never dropped from the track.

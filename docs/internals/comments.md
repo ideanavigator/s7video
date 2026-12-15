@@ -90,14 +90,16 @@ Each version's placements are cached by its object id, which never changes: 100 
 - **A comment never waits on its picture.** Bytes that are not a PNG, are over 4 MB or can't be
   written are left out, and the comment is saved with no `stillPath`. The Editor does the same
   from its side: the frame is asked for once per attempt, and a slow or failed one (far into an
-  MPEG-TS or MPEG-PS clip `edit.frame` can take 25 s and then fail, holding the render slot) saves
-  the note alone and says so. Nothing retries in a loop.
+  MPEG-TS or MPEG-PS clip whose timestamps jump, `edit.frame` reads from the start and can take
+  25 s and then fail, holding the render slot) saves the note alone and says so. Nothing retries in a loop.
 - **`comments.still` reads it back** as base64, from the real path with `openMediaFile` (no link
   followed) and only if it is a PNG; otherwise `no-picture`. The path comes from the id, never
   from the stored text.
-- **One colour, the same in both themes, over a dark edge.** The marks are drawn in the theme's
-  `--warning` orange (the accent is darkened for white pages), so a saved picture does not depend
-  on the theme that made it. Orange alone is about 2:1 on white and less on yellow, so each mark is
+- **One colour, the same in both themes, over a dark edge.** The marks are drawn in their own
+  brand token, `comment.mark` in `themes/s7video-*.json` (`--comment-mark`, S7V-123), today the
+  same orange as `--warning` in both themes. A token of its own means a theme that changes
+  "warning" does not recolour marks, and a saved picture does not depend on the theme that made
+  it. Orange alone is about 2:1 on white and less on yellow, so each mark is
   first stroked wider in 60% black (`MARK_EDGE_COLOUR`, `markEdgeWidth`), on screen and in the
   picture alike. Shapes are stored as shares of the frame; one SVG path per mark draws it on
   screen and into the picture (`apps/web/src/editor/commentMarks.ts`). Golden
@@ -156,11 +158,19 @@ Each version's placements are cached by its object id, which never changes: 100 
   creator gets "Couldn't check your comments" and the draft stays as it was.
 - **Tags alone are a message.** A draft with a comment tag and no words can be sent, by the button
   and by Enter alike (`deriveComposerSendState`'s `extraContextCount`).
-- **A tag has its line.** In the chat box the tag's wrapper fills the line but for the one space
-  that follows every tag (`index.css`); in a sent message the tag's own outer span does. A block
-  would turn the space between two tags into a blank line. Only the tag's words are pressed, not
-  the line. Tags in the chat box are no Tab stops; a click selects one for Backspace, the arrow
-  keys reach one as text, and the Comments rows have the named actions.
+- **A tag has its line.** In the chat box the tag's wrapper fills the line but for `1ch`, room for
+  the one space that follows every tag in any prompt font, monospace included (`index.css`); in a
+  sent message the tag's own outer span does. A block would turn the space between two tags into
+  a blank line. Only the tag's words are pressed, not the line. Tags in the chat box are no Tab
+  stops; a click selects one for Backspace, the arrow keys reach one as text, and the Comments
+  rows have the named actions. The text editor deletes a selected tag but not the spaces around
+  it, so `CommentTagSpacingExtension` (`editor/commentTagSpacing.ts`) drops the space after it
+  when a space or the line's start is before it; otherwise the next line starts a space in.
+- **Tags go in the order of the video.** A new comment, or one added back from its row, goes
+  before the first comment tag whose moment plays later, else right after the last tag
+  (`commentTagPlace`, through `addExtraContexts`' `placeReference`). Typed words stay where they
+  are, and a message with no tag gets it at the end. A tag whose comment later moves keeps its
+  place; the pictures follow the order of the tags in the message.
 - **The picture is made, not passed on.** The store checks only a saved picture's PNG signature.
   The browser decodes the bytes from `comments.still` and draws them again as a JPEG, 960 px on
   the long side (`commentPicture.ts`); bytes that do not decode, a side over 8192 px or a result
@@ -211,6 +221,11 @@ Each version's placements are cached by its object id, which never changes: 100 
 Three video tools (S7V-085) call `apps/server/src/comments/AgentComments.ts` and nothing else:
 `video_comments` (list), `video_comment_picture` (one comment's picture) and
 `video_comment_resolve`. The first two read and work in plan mode; resolve refuses plan mode.
+With `open: true` (S7V-123) resolve instead leaves the comment `sent` with a `leftOpen` record:
+the assistant's one-line reason and the reply that gave it. It passes the same checks as a
+resolve. The comment still counts as waiting. The creator's reopen (the one way a `sent`
+comment can be reopened; a plain `sent` one is refused), a resolve, a dismiss, or a send in a
+message other than the one it was last sent in removes the record.
 
 - **Only what the creator sent, and only in the calling chat.** A comment that was never sent in
   the chat whose assistant calls, or was dismissed, is not listed, shown or resolved, and the
@@ -222,19 +237,32 @@ Three video tools (S7V-085) call `apps/server/src/comments/AgentComments.ts` and
   (`sent.threadId`) is best-effort and holds only the last chat a comment went to, so a comment
   also counts when a user message of the calling chat tags it and the provider took that message.
   Resolving a comment the store still lists as `open` first marks it sent in that message. The
-  chat's messages are read only when some comment is not already marked for it.
+  chat's messages are read only when some comment is not already marked for it, or was reopened.
 - **A comment sent in two chats is both chats'.** That needs no second mark: `markSent` only
-  marks an `open` comment, so the mark names one chat and the other chat is found through its own
-  message. In the app this happens when a comment waits in chat A's queue while chat B sends it.
+  marks an `open` comment (or a `sent` one left open, sent again), so the mark names one chat and
+  the other chat is found through its own message. In the app this happens when a comment waits in chat A's queue while chat B sends it.
 - **"The provider took the message"** means its run is past `queued` and `starting` and has a
   start time. A run that ended `failed`, `cancelled` or `rolled_back` counts only with an
-  assistant message or a provider turn of its own: a start the provider refused is written
+  assistant message or a provider turn of its own that had settled by the time the run ended
+  (its `completedAt` is not later than the run's): a start the provider refused is written
   `running` first and ends `failed` with its start time kept, and a refused start delivered
-  nothing (S7V-084's rule).
+  nothing (S7V-084's rule). Claude announces its turn just before it queues the message, so a
+  start that fails between the two ends the run with that turn still `running`. The next start in
+  that chat then settles the turn `interrupted` (`ProviderTurnStartService`), but later than the
+  run's end, so it still does not count (`runsTheProviderTook`, S7V-124). A provider failure that
+  settles the turn as the run ends, a failed event ingestion and restart recovery all write the
+  turn's end no later than the run's, so those runs count. A turn that settles only after its run
+  ended reads as not delivered; the store's sent mark still covers the comment.
 - **A reopened comment must be sent again.** Reopening stamps `reopenedAt`; a message from before
-  it no longer counts, and neither does a sent mark older than it. So the assistant cannot tick
-  off again what the creator just reopened, and a reopened comment the creator changed and then
-  resolved by hand is not listed with its new note or shown with its new picture.
+  it no longer counts, and neither does a sent mark older than it or made by such a message. A
+  message queued before the reopen is marked when its turn starts, after it, but it carried the
+  comment as it was (S7V-120). So the assistant cannot tick off again what the creator just
+  reopened, and a reopened comment the creator changed, then resolved by hand or left waiting
+  while that older queued message started, is not listed with its new note or shown with its new
+  picture. The Comments tab still shows that comment as sent. One exception remains: Steer on
+  that queued message rewrites it under the same id with the time of the Steer
+  (`appendSteeringMessage`), so the message counts as newer than the reopen and the new note is
+  listed. Both gaps wait on the message's queue time reaching the comment code.
 - **A resolution names the reply, not a version.** It stores `{threadId, runId}`. "Fixed in vN" is
   looked up on every read (`CommentView.fixedInVersion`): the newest version that reply made. The
   edit's newest version would be wrong when the reply changed nothing, when the creator edited
@@ -250,14 +278,19 @@ Three video tools (S7V-085) call `apps/server/src/comments/AgentComments.ts` and
   the pixel data: the store checks only the signature, and a picture a provider cannot decode
   fails the whole reply. A comment with no sound picture gets its frame drawn through
   [`edit.frame`](edit-frame.md) at the moment it plays now, and the result says the marks are not
-  on it. That is one attempt: far into an MPEG-TS or MPEG-PS clip it can take 25 s and fail, and
-  the failure tells the assistant to go on from the note.
+  on it. That is one attempt: far into an MPEG-TS or MPEG-PS clip whose timestamps jump it can
+  take 25 s and fail, and the failure tells the assistant to go on from the note.
 - **The tool serves pictures the message went without, but not one the creator removed.** A
   picture past the tenth comment, or for an assistant that takes no pictures with a message, can
   be fetched. When the newest message of the calling chat that carried the comment has
   `stillRemoved` on its record, the tool refuses and draws no frame in its place; sending the
-  comment again with its picture lifts that. `video_frame` can still show the bare frame of any
-  moment: only the saved picture with the marks is held back.
+  comment again with its picture lifts that. The flag is read from that message even when it is
+  older than a reopen, for a mark whose own message the chat's records don't hold (S7V-120). When
+  the chat's messages can't be read, the tool refuses every picture rather than guess, and a
+  comment the store's mark doesn't name for this chat gets "can't tell" rather than "not sent";
+  listing and resolving fall back on the store's mark.
+  `video_frame` can still show the bare frame of any moment: only the saved picture with the marks
+  is held back.
 - **The picture reaches the model as MCP image content**, through the same registration as
   `video_frame`. Claude Code and Codex are the MCP clients and pass it on themselves. Antigravity
   and ACP agents get the same tools; whether their model sees an image from a tool depends on the
@@ -281,8 +314,10 @@ tools and the one sentence in the video edit line, and the creator's own words d
 ## States
 
 `open` → `sent` (`markSent`, server-side only, when a turn starts) → `resolved`, or `dismissed`.
+A `sent` comment may carry `leftOpen` (above); the file's version stays 1, as the key is
+optional and an older app drops it when it reads the file.
 Only an open comment's note and drawing can change. The assistant can resolve only a comment the
-creator sent (above). Reopening makes it `open` again. It is not tagged again by itself: the creator uses Add to chat, and it goes out when that message is sent.
+creator sent (above). Reopening makes a resolved, dismissed or left-open comment `open` again. It is not tagged again by itself: the creator uses Add to chat, and it goes out when that message is sent.
 
 `comments.subscribe` sends the list again after every change to the comments **or to the edit**,
 since an edit changes the places.
