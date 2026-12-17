@@ -431,6 +431,37 @@ it("lets readers follow the media library but only operators import or relink", 
   }
 });
 
+it("lets readers see libraries and links but only operators change them (S7V-150)", () => {
+  for (const method of [
+    WS_METHODS.libraryList,
+    WS_METHODS.libraryGet,
+    WS_METHODS.libraryLinkedProjects,
+    WS_METHODS.libraryProjectLink,
+  ]) {
+    expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
+    expect(clientRpcRequiredScopes(method, undefined)).toEqual([]);
+  }
+  for (const method of [
+    WS_METHODS.libraryCreate,
+    WS_METHODS.libraryRename,
+    WS_METHODS.libraryDelete,
+    WS_METHODS.libraryRemoveItem,
+    WS_METHODS.librarySetBrandColours,
+    WS_METHODS.libraryLinkProject,
+  ]) {
+    expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+    expect(clientRpcRequiredScopes(method, undefined)).toEqual([AuthOrchestrationOperateScope]);
+  }
+  // Adding and relinking read files at host paths, so filesystem read is required as well.
+  for (const method of [WS_METHODS.libraryAddFiles, WS_METHODS.libraryRelink]) {
+    expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+    expect(clientRpcRequiredScopes(method, undefined)).toEqual([
+      AuthOrchestrationOperateScope,
+      AuthFilesystemReadScope,
+    ]);
+  }
+});
+
 it("lets readers load and follow an edit but only operators change or undo it", () => {
   for (const method of [WS_METHODS.editGet, WS_METHODS.editSubscribe]) {
     expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);

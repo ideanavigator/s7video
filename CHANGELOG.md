@@ -124,6 +124,8 @@ from; the per-ticket entries and how this file is compiled are in
   and free replayed turns, a network log of the browser and the server's Node processes that fails
   on T3, Clerk or analytics hosts, and dark and light screenshots at both window sizes in
   `test-results/ux/`. (S7V-019)
+- Keep a library per client or brand (logos, colours, fonts, templates, music); link one to each
+  project and the assistant uses it. (S7V-150)
 
 ### Changed
 

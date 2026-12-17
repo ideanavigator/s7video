@@ -87,7 +87,9 @@ const withLibraries = <A, E>(
   ) => Effect.Effect<
     A,
     E,
-    LibraryService.LibraryService | ManagedProjectFolders.ManagedProjectFolders
+    | LibraryService.LibraryService
+    | ManagedProjectFolders.ManagedProjectFolders
+    | EditDocumentService.EditDocumentService
   >,
 ) =>
   Effect.suspend(() => {
