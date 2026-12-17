@@ -17,6 +17,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import * as EditDocumentService from "../edit/EditDocumentService.ts";
 import { layerEditTest } from "../edit/editHarness.testkit.ts";
 import * as EditProjectLayout from "../edit/EditProjectLayout.ts";
 import * as EngineService from "../engine/EngineService.ts";
@@ -281,6 +282,32 @@ describe("LibraryService", () => {
         expect(yield* libraries.linkedProjects(acme.id)).toEqual([]);
         yield* libraries.linkProject({ projectId: project.projectId, libraryId: null });
         expect(projectJson(project.workspaceRoot)).toEqual(before);
+      }),
+    ),
+  );
+
+  // Every edit writes a new revision into project.json; the link must ride along (AC-3).
+  it.effect("keeps the link through edits, undo and redo", () =>
+    withLibraries(() =>
+      Effect.gen(function* () {
+        const libraries = yield* LibraryService.LibraryService;
+        const edits = yield* EditDocumentService.EditDocumentService;
+        const acme = yield* libraries.create({ name: "Acme Studio" });
+        const project = yield* newProject("Acme reel");
+        yield* libraries.linkProject({ projectId: project.projectId, libraryId: acme.id });
+        const opened = yield* edits.read(project.projectId);
+        const changed = yield* edits.apply(
+          project.projectId,
+          [{ _tag: "addTrack", track: { kind: "music", id: "M1", items: [] } }],
+          { origin: "agent", baseRevision: opened.revision },
+        );
+        expect(changed.revision).toBeGreaterThan(opened.revision);
+        yield* edits.undo(project.projectId);
+        yield* edits.redo(project.projectId);
+        const after = projectJson(project.workspaceRoot);
+        expect(after.libraryIds).toEqual([acme.id]);
+        expect(after.revision).toBeGreaterThan(changed.revision);
+        expect(yield* libraries.linkedProjects(acme.id)).toEqual([project.projectId]);
       }),
     ),
   );

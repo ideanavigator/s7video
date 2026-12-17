@@ -42,13 +42,11 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
-import type * as EditDocumentService from "../edit/EditDocumentService.ts";
+import * as EditDocumentService from "../edit/EditDocumentService.ts";
 import {
   isVideoProjectFolder,
   LIBRARY_COPIES_DIR,
   linkedLibraryIds,
-  PROJECT_FILE,
-  projectFileWithLibrary,
 } from "../edit/EditProjectLayout.ts";
 import * as EngineService from "../engine/EngineService.ts";
 import * as MediaLibraryService from "../media/MediaLibraryService.ts";
@@ -145,6 +143,7 @@ const make = Effect.gen(function* () {
   const crypto = yield* Crypto.Crypto;
   const config = yield* ServerConfig.ServerConfig;
   const projects = yield* ProjectService.ProjectService;
+  const edits = yield* EditDocumentService.EditDocumentService;
   const media = yield* MediaLibraryService.MediaLibraryService;
   const engine = yield* EngineService.EngineService;
   const locks = yield* KeyedLock.make<string>();
@@ -298,24 +297,13 @@ const make = Effect.gen(function* () {
     return root;
   });
 
-  /** Rewrites `project.json`'s `libraryIds`, keeping every other field as it was. */
-  const writeLink = (root: string, libraryId: string | null) =>
-    locks.withLock(
-      `project:${root}`,
-      Effect.gen(function* () {
-        const file = path.join(root, PROJECT_FILE);
-        const text = yield* fileSystem
-          .readFileString(file)
-          .pipe(
-            Effect.mapError(() => fail("unreadable", "The project's project.json is missing.")),
-          );
-        const next = projectFileWithLibrary(text, libraryId);
-        if (next === undefined) {
-          return yield* fail("unreadable", "The project's project.json could not be read.");
-        }
-        yield* writeAtomic(file, next);
-      }),
-    );
+  /** Through the edit service's project lock, so an edit at the same moment keeps the link. */
+  const writeLink = (projectId: ProjectId, libraryId: string | null) =>
+    edits
+      .setLibraryIds(projectId, libraryId === null ? [] : [libraryId])
+      .pipe(
+        Effect.mapError(() => fail("write-failed", "The project's library could not be saved.")),
+      );
 
   const linkedProjects: LibraryService["Service"]["linkedProjects"] = Effect.fn(
     "LibraryService.linkedProjects",
@@ -328,10 +316,7 @@ const make = Effect.gen(function* () {
       yield* readFile(input.id);
       const linked = yield* linkedProjects(input.id);
       if (input.confirm !== true) return { deleted: false, linkedProjects: linked };
-      for (const [projectId, root] of yield* projectRoots) {
-        if (!linked.includes(projectId)) continue;
-        yield* writeLink(root, null);
-      }
+      for (const projectId of linked) yield* writeLink(projectId, null);
       yield* locks.withLock(
         `library:${input.id}`,
         fileSystem
@@ -347,9 +332,9 @@ const make = Effect.gen(function* () {
   const linkProject: LibraryService["Service"]["linkProject"] = Effect.fn(
     "LibraryService.linkProject",
   )(function* (input) {
-    const root = yield* projectRoot(input.projectId);
+    yield* projectRoot(input.projectId);
     if (input.libraryId !== null) yield* readFile(input.libraryId);
-    yield* writeLink(root, input.libraryId);
+    yield* writeLink(input.projectId, input.libraryId);
     return { libraryId: input.libraryId };
   });
 

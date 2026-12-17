@@ -76,8 +76,18 @@ export const EditProjectFile = Schema.Struct({
 });
 export type EditProjectFile = typeof EditProjectFile.Type;
 
-export const projectFileContents = (revision: number) =>
-  `${JSON.stringify({ format: "edit-project", version: EDIT_DOCUMENT_VERSION, revision } satisfies EditProjectFile, null, 2)}\n`;
+/** `libraryIds` is carried over by every write, so a new revision never drops the link (S7V-150). */
+export const projectFileContents = (revision: number, libraryIds?: ReadonlyArray<string>) =>
+  `${JSON.stringify(
+    {
+      format: "edit-project",
+      version: EDIT_DOCUMENT_VERSION,
+      revision,
+      ...(libraryIds === undefined || libraryIds.length === 0 ? {} : { libraryIds }),
+    } satisfies EditProjectFile,
+    null,
+    2,
+  )}\n`;
 
 export const editFileContents = (document: unknown) => `${JSON.stringify(document, null, 2)}\n`;
 
@@ -137,18 +147,6 @@ export const linkedLibraryIds =
       ),
       Effect.orElseSucceed((): ReadonlyArray<string> => []),
     );
-
-const decodeProjectObject = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
-);
-
-/** `project.json` with `libraryIds` set to `[libraryId]`, or removed for `null`; other fields kept. */
-export const projectFileWithLibrary = (text: string, libraryId: string | null) =>
-  Option.match(decodeProjectObject(text), {
-    onNone: () => undefined,
-    onSome: ({ libraryIds: _previous, ...rest }) =>
-      `${JSON.stringify(libraryId === null ? rest : { ...rest, libraryIds: [libraryId] }, null, 2)}\n`,
-  });
 
 /**
  * Whether `cwd` is a video project, which gets the video tools and only them (S7V-072). Other tools

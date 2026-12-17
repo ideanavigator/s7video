@@ -1,5 +1,5 @@
 import * as NetAddress from "effect/net/NetAddress";
-import { projectFileContents, projectFileWithLibrary } from "../edit/EditProjectLayout.ts";
+import { projectFileContents } from "../edit/EditProjectLayout.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { AgentScope } from "@t3tools/shared/AgentScope";
@@ -3869,7 +3869,7 @@ it.effect(
       yield* fileSystem.writeFileString(`${linked}/edit.json`, "{}");
       yield* fileSystem.writeFileString(
         `${linked}/project.json`,
-        projectFileWithLibrary(projectFileContents(0), "acme-studio-1a2b3c")!,
+        projectFileContents(0, ["acme-studio-1a2b3c"]),
       );
       const none = yield* fileSystem.makeTempDirectoryScoped({ prefix: "s7v-library-none-" });
       yield* fileSystem.writeFileString(`${none}/edit.json`, "{}");

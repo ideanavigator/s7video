@@ -18,6 +18,7 @@ import * as EditDocumentService from "../../../edit/EditDocumentService.ts";
 import { layerEditTest } from "../../../edit/editHarness.testkit.ts";
 import * as EngineService from "../../../engine/EngineService.ts";
 import * as ExportService from "../../../export/ExportService.ts";
+import * as LibraryService from "../../../library/LibraryService.ts";
 import * as MediaLibraryService from "../../../media/MediaLibraryService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
@@ -93,6 +94,7 @@ describe.runIf(ENABLED)("video_edit_read timing", () => {
           Layer.provide(Layer.mock(ClipPlacementService.ClipPlacementService)({})),
           Layer.provide(Layer.mock(ZoomService.ZoomService)({})),
           Layer.provide(Layer.mock(MediaLibraryService.MediaLibraryService)({})),
+          Layer.provide(Layer.mock(LibraryService.LibraryService)({})),
         );
         const durations: number[] = [];
         yield* Effect.gen(function* () {
