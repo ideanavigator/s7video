@@ -187,6 +187,14 @@ export class EditDocumentService extends Context.Service<
      * export has finished, so cleanup keeps it (S7V-050). Never fails; a removed version is skipped.
      */
     readonly markExported: (projectId: ProjectId, n: number) => Effect.Effect<void>;
+    /**
+     * S7V-150: sets the libraries `project.json` links, under the project lock so an edit landing
+     * at the same moment keeps the link. The edit and its revision are unchanged.
+     */
+    readonly setLibraryIds: (
+      projectId: ProjectId,
+      libraryIds: ReadonlyArray<string>,
+    ) => Effect.Effect<void, EditUnavailableError>;
   }
 >()("t3/edit/EditDocumentService") {}
 
@@ -359,6 +367,18 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.ignore);
   });
 
+  /** The next `project.json` at `revision`, keeping the library link the file has now. */
+  const projectFileAt = (root: string, revision: number) =>
+    fileSystem.readFileString(path.join(root, EditProjectLayout.PROJECT_FILE)).pipe(
+      Effect.map((text) =>
+        EditProjectLayout.projectFileContents(
+          revision,
+          Option.getOrUndefined(decodeProjectFile(text))?.libraryIds,
+        ),
+      ),
+      Effect.orElseSucceed(() => EditProjectLayout.projectFileContents(revision)),
+    );
+
   const historyError = (projectId: ProjectId) => (error: EditHistoryService.EditHistoryError) =>
     unavailable(
       projectId,
@@ -463,7 +483,7 @@ const make = Effect.gen(function* () {
       const revision = Math.max(current.revision, highestRevision) + 1;
       yield* writeAtomic(
         path.join(root, EditProjectLayout.PROJECT_FILE),
-        EditProjectLayout.projectFileContents(revision),
+        yield* projectFileAt(root, revision),
       ).pipe(
         Effect.mapError(() =>
           unavailable(projectId, "write-failed", "Could not save the edit revision."),
@@ -503,7 +523,7 @@ const make = Effect.gen(function* () {
     yield* writeAtomic(editFile, editText).pipe(Effect.mapError(writeFailed));
     yield* writeAtomic(
       path.join(root, EditProjectLayout.PROJECT_FILE),
-      EditProjectLayout.projectFileContents(revision),
+      yield* projectFileAt(root, revision),
     ).pipe(
       Effect.tapError(() => writeAtomic(editFile, previousEdit).pipe(Effect.ignore)),
       Effect.mapError(writeFailed),
@@ -969,8 +989,28 @@ const make = Effect.gen(function* () {
     (effect) => Effect.ignore(effect),
   );
 
+  const setLibraryIds: EditDocumentService["Service"]["setLibraryIds"] = Effect.fn(
+    "EditDocumentService.setLibraryIds",
+  )(function* (projectId, libraryIds) {
+    const root = yield* resolveRoot(projectId);
+    yield* lockFor(root).withPermit(
+      Effect.gen(function* () {
+        const { revision } = yield* readFiles(projectId, root);
+        yield* writeAtomic(
+          path.join(root, EditProjectLayout.PROJECT_FILE),
+          EditProjectLayout.projectFileContents(revision, libraryIds),
+        ).pipe(
+          Effect.mapError(() =>
+            unavailable(projectId, "write-failed", "Could not save the project's library."),
+          ),
+        );
+      }),
+    );
+  });
+
   return EditDocumentService.of({
     read,
+    setLibraryIds,
     cleanHistory,
     dismissCleanup,
     markExported,

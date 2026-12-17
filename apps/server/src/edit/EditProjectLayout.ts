@@ -5,6 +5,7 @@ import {
   type EditCanvas,
   type EditRational,
   emptyEditDocument,
+  LibraryId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -23,6 +24,11 @@ export const CACHE_DIR = ".s7cache";
 const EXPORTS_DIR = "exports";
 /** The edit history's own store (S7V-051); `/*` in the whitelist keeps it out of git. */
 export const HISTORY_DIR = ".s7history";
+/**
+ * Logos, fonts and templates brought in from the linked library (S7V-150): a plain copy outside
+ * Media, mirroring the library's kind folders. `/*` in the whitelist keeps it out of git.
+ */
+export const LIBRARY_COPIES_DIR = "library";
 /** Review comments and their pictures (S7V-081): outside git and outside the history store. */
 export const COMMENTS_DIR = ".s7comments";
 
@@ -66,11 +72,23 @@ export const EditProjectFile = Schema.Struct({
   format: Schema.Literal("edit-project"),
   version: Schema.Literal(EDIT_DOCUMENT_VERSION),
   revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  /** The linked library (S7V-150, ADR-009): a list of at most one id, so several can come later. */
+  libraryIds: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type EditProjectFile = typeof EditProjectFile.Type;
 
-export const projectFileContents = (revision: number) =>
-  `${JSON.stringify({ format: "edit-project", version: EDIT_DOCUMENT_VERSION, revision } satisfies EditProjectFile, null, 2)}\n`;
+/** `libraryIds` is carried over by every write, so a new revision never drops the link (S7V-150). */
+export const projectFileContents = (revision: number, libraryIds?: ReadonlyArray<string>) =>
+  `${JSON.stringify(
+    {
+      format: "edit-project",
+      version: EDIT_DOCUMENT_VERSION,
+      revision,
+      ...(libraryIds === undefined || libraryIds.length === 0 ? {} : { libraryIds }),
+    } satisfies EditProjectFile,
+    null,
+    2,
+  )}\n`;
 
 export const editFileContents = (document: unknown) => `${JSON.stringify(document, null, 2)}\n`;
 
@@ -105,6 +123,35 @@ const decodeProjectFormat = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ format: Schema.Literal("edit-project") })),
 );
 
+const isLibraryId = Schema.is(LibraryId);
+
+const decodeLibraryIds = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      format: Schema.Literal("edit-project"),
+      libraryIds: Schema.optionalKey(Schema.Array(Schema.String)),
+    }),
+  ),
+);
+
+/**
+ * The libraries a video project links in its `project.json` (S7V-150); empty for an older project,
+ * a project with none, or a folder that is not a video project.
+ */
+export const linkedLibraryIds =
+  (fileSystem: FileSystem.FileSystem) =>
+  (cwd: string): Effect.Effect<ReadonlyArray<string>> =>
+    fileSystem.readFileString(`${cwd}/${PROJECT_FILE}`).pipe(
+      Effect.map((text) =>
+        Option.match(decodeLibraryIds(text), {
+          onNone: () => [],
+          // Only well-formed ids: a hand-edited `../x` never becomes a folder path.
+          onSome: (file) => (file.libraryIds ?? []).filter(isLibraryId),
+        }),
+      ),
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    );
+
 /**
  * Whether `cwd` is a video project, which gets the video tools and only them (S7V-072). Other tools
  * use a root `project.json` too, so it must also say `"format": "edit-project"`.
@@ -122,6 +169,36 @@ export const isVideoProjectFolder =
       ),
       Effect.orElseSucceed(() => false),
     );
+
+const decodeProjectFile = Schema.decodeUnknownOption(Schema.fromJsonString(EditProjectFile));
+
+/**
+ * Runs `restore` (a turn checkpoint restore, which brings back an older `project.json`) and then
+ * puts the library link back as it was (S7V-150): a link is set on purpose, never by going back
+ * to an earlier turn. Other folders and failures are left alone.
+ */
+export const keepingLibraryLink =
+  (fileSystem: FileSystem.FileSystem) =>
+  <A, E, R>(cwd: string, restore: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+    Effect.gen(function* () {
+      if (!(yield* isVideoProjectFolder(fileSystem)(cwd))) return yield* restore;
+      const before = yield* linkedLibraryIds(fileSystem)(cwd);
+      const result = yield* restore;
+      const after = yield* linkedLibraryIds(fileSystem)(cwd);
+      if (after.join("\n") === before.join("\n")) return result;
+      const file = `${cwd}/${PROJECT_FILE}`;
+      yield* fileSystem.readFileString(file).pipe(
+        Effect.flatMap((text) =>
+          Option.match(decodeProjectFile(text), {
+            onNone: () => Effect.void,
+            onSome: (restored) =>
+              fileSystem.writeFileString(file, projectFileContents(restored.revision, before)),
+          }),
+        ),
+        Effect.ignore,
+      );
+      return result;
+    });
 
 export class EditProjectLayout extends Context.Service<
   EditProjectLayout,

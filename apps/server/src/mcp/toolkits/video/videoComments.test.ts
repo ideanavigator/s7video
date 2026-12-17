@@ -47,6 +47,7 @@ import * as ZoomService from "../../../edit/ZoomService.ts";
 import * as EngineService from "../../../engine/EngineService.ts";
 import * as EditFrameService from "../../../export/EditFrameService.ts";
 import * as ExportService from "../../../export/ExportService.ts";
+import * as LibraryService from "../../../library/LibraryService.ts";
 import * as MediaLibraryService from "../../../media/MediaLibraryService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
@@ -266,6 +267,7 @@ const withProject = <A, E>(body: (harness: Harness) => Effect.Effect<A, E>) =>
       }),
       Layer.mock(ExportService.ExportService)({}),
       Layer.mock(MediaLibraryService.MediaLibraryService)({}),
+      Layer.mock(LibraryService.LibraryService)({}),
       Layer.mock(CaptionTrackService.CaptionTrackService)({}),
       Layer.mock(ClipPlacementService.ClipPlacementService)({}),
       Layer.mock(EngineService.EngineService)({}),

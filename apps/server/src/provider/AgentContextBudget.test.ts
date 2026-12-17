@@ -10,7 +10,7 @@ import { McpSchema, McpServer } from "effect/ai";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { toolHandlerServices } from "../mcp/McpTools.testkit.ts";
-import { VIDEO_PROJECT_TOOL_NAMES } from "../mcp/toolkits/video/tools.ts";
+import { LIBRARY_TOOL_NAMES, VIDEO_PROJECT_TOOL_NAMES } from "../mcp/toolkits/video/tools.ts";
 import {
   CLAUDE_PROVIDER,
   makeClaudeQueryOptions,
@@ -46,7 +46,16 @@ const videoThreadScope: McpInvocationContext.McpInvocationScope = {
   issuedAt: 1,
   linkedEnvironments: false,
 };
+// S7V-150: the same thread in a project that linked a library when the chat started.
+const videoLibraryThreadScope: McpInvocationContext.McpInvocationScope = {
+  ...videoThreadScope,
+  capabilities: new Set([...videoThreadScope.capabilities, "library"]),
+  libraryId: "acme-studio-1a2b3c",
+};
 const clientProfile = { protocolVersion: "2025-06-18", capabilities: {} };
+
+// Approved by the PO on 2026-12-17 for Sprint 09 (with a library linked).
+const CEILING = { full: 56_000, video: 8_500, skills: 850 };
 
 const claudeSystemAppend = (videoToolsAvailable = false) => {
   const { systemPrompt } = makeClaudeQueryOptions({
@@ -98,12 +107,17 @@ it.effect("agent context matches the committed budget", () =>
     const mcp = yield* McpServer.McpServer;
     const skills = yield* builtInSkills;
     const toolList = JSON.stringify(mcp.tools.map(({ tool }) => tool));
-    const videoTools = yield* Effect.sync(() =>
-      mcp.tools.filter(({ annotations }) => {
-        const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
-        return enabledWhen === undefined || enabledWhen(clientProfile);
-      }),
-    ).pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, videoThreadScope));
+    const visibleTo = (scope: McpInvocationContext.McpInvocationScope) =>
+      Effect.sync(() =>
+        mcp.tools.filter(({ annotations }) => {
+          const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
+          return enabledWhen === undefined || enabledWhen(clientProfile);
+        }),
+      ).pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, scope));
+    const videoTools = yield* visibleTo(videoThreadScope);
+    const videoLibraryTools = yield* visibleTo(videoLibraryThreadScope);
+    // With no library linked the library tools are never sent, so the totals are today's.
+    const withoutLibrary = mcp.tools.filter(({ tool }) => !LIBRARY_TOOL_NAMES.has(tool.name));
     for (const { body } of skills) {
       for (const context of [claudeSystemAppend(), codexAdditionalContext(), toolList]) {
         expect(context.includes(body.slice(0, 80))).toBe(false);
@@ -116,13 +130,22 @@ it.effect("agent context matches the committed budget", () =>
       // s7video: a video project's thread also gets the video edit line (S7V-041).
       claudeSystemAppendVideoBytes: utf8Bytes(claudeSystemAppend(true)),
       codexAdditionalContextVideoBytes: utf8Bytes(codexAdditionalContext(true)),
-      mcpToolListJsonBytes: utf8Bytes(toolListJson(mcp.tools)),
+      mcpToolListJsonBytes: utf8Bytes(toolListJson(withoutLibrary)),
       // s7video (S7V-072): the tool-adding cards build against this number.
       mcpToolListVideoJsonBytes: utf8Bytes(toolListJson(videoTools)),
+      // s7video (S7V-150): the same lists when the project links a library.
+      mcpToolListLibraryJsonBytes: utf8Bytes(toolListJson(mcp.tools)),
+      mcpToolListVideoLibraryJsonBytes: utf8Bytes(toolListJson(videoLibraryTools)),
     };
     expect(videoTools.map(({ tool }) => tool.name).toSorted()).toEqual(
+      [...VIDEO_PROJECT_TOOL_NAMES].filter((name) => !LIBRARY_TOOL_NAMES.has(name)).toSorted(),
+    );
+    expect(videoLibraryTools.map(({ tool }) => tool.name).toSorted()).toEqual(
       [...VIDEO_PROJECT_TOOL_NAMES].toSorted(),
     );
+    expect(measured.mcpToolListLibraryJsonBytes).toBeLessThanOrEqual(CEILING.full);
+    expect(measured.mcpToolListVideoLibraryJsonBytes).toBeLessThanOrEqual(CEILING.video);
+    expect(measured.builtInSkillListingBytes).toBeLessThanOrEqual(CEILING.skills);
     expect(measured.mcpToolListVideoJsonBytes).toBeLessThanOrEqual(
       measured.mcpToolListJsonBytes * 0.3,
     );

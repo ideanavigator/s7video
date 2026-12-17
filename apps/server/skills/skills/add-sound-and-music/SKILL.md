@@ -8,7 +8,9 @@ description: Add sound and music - place the user's own. Use only if the user as
 The user asked for their own sound effects or music in the video. Use only sounds they shared;
 never find, make or download one. Do it with the video tools:
 
-1. Find the sounds. Call `video_edit_read`: the user's sounds are its `audio` media, by `id` and
+1. Find the sounds. If the project has a library, check `video_library_list` for brand colours,
+   logos and music first; its music and sounds are the user's own, and `video_library_use` brings
+   one into Media. Call `video_edit_read`: the user's sounds are its `audio` media, by `id` and
    `label`. A sound shared as a chat attachment that is not listed yet: call `video_import` with
    its path first. If you can't tell which sound the user means, ask.
 2. Place each one with `video_place_audio` and its media id:

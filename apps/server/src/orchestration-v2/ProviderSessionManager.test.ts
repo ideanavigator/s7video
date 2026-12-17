@@ -1,4 +1,5 @@
 import * as NetAddress from "effect/net/NetAddress";
+import * as ServerConfig from "../config.ts";
 import { projectFileContents } from "../edit/EditProjectLayout.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -3857,6 +3858,70 @@ it.effect("ProviderSessionManagerV2 grants video tools only to threads of an edi
     const gone = yield* runBrowserAccessScenario({ ...scenario, projectExists: false });
     assert.isFalse(gone?.capabilities?.has("video"));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+// S7V-150: the library tools follow the project's link as the session opens (PO, 2026-12-18).
+it.effect(
+  "ProviderSessionManagerV2 grants library tools only when the project links a library",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "s7v-library-base-" });
+      yield* fileSystem.makeDirectory(`${baseDir}/libraries/acme-studio-1a2b3c`, {
+        recursive: true,
+      });
+      yield* fileSystem.writeFileString(
+        `${baseDir}/libraries/acme-studio-1a2b3c/library.json`,
+        "{}",
+      );
+      // Session opening reads the library folder through the server config's base folder.
+      const scenarioIn = (options: Parameters<typeof runBrowserAccessScenario>[0]) =>
+        runBrowserAccessScenario(options).pipe(
+          Effect.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
+        );
+      const linked = yield* fileSystem.makeTempDirectoryScoped({ prefix: "s7v-library-linked-" });
+      yield* fileSystem.writeFileString(`${linked}/edit.json`, "{}");
+      yield* fileSystem.writeFileString(
+        `${linked}/project.json`,
+        projectFileContents(0, ["acme-studio-1a2b3c"]),
+      );
+      const none = yield* fileSystem.makeTempDirectoryScoped({ prefix: "s7v-library-none-" });
+      yield* fileSystem.writeFileString(`${none}/edit.json`, "{}");
+      yield* fileSystem.writeFileString(`${none}/project.json`, projectFileContents(0));
+      const scenario = { enableAgentBrowserAccess: true, projectOverride: true } as const;
+      const withLibrary = yield* scenarioIn({ ...scenario, workspaceRoot: linked });
+      assert.isTrue(withLibrary?.capabilities?.has("video"));
+      assert.isTrue(withLibrary?.capabilities?.has("library"));
+      const withNone = yield* scenarioIn({ ...scenario, workspaceRoot: none });
+      assert.isTrue(withNone?.capabilities?.has("video"));
+      assert.isFalse(withNone?.capabilities?.has("library"));
+      // A link made or removed later is picked up when the next session opens, both ways.
+      const linkedLater = yield* scenarioIn({
+        ...scenario,
+        workspaceRoot: none,
+        reopenWorkspaceRoot: linked,
+      });
+      assert.isTrue(linkedLater?.capabilities?.has("library"));
+      const unlinkedLater = yield* scenarioIn({
+        ...scenario,
+        workspaceRoot: linked,
+        reopenWorkspaceRoot: none,
+      });
+      assert.isFalse(unlinkedLater?.capabilities?.has("library"));
+      // A code project never gets them, whatever its files say.
+      const plain = yield* scenarioIn(scenario);
+      assert.isFalse(plain?.capabilities?.has("library"));
+      // A link to a library whose folder was deleted in Finder grants nothing.
+      const dangling = yield* fileSystem.makeTempDirectoryScoped({ prefix: "s7v-library-gone-" });
+      yield* fileSystem.writeFileString(`${dangling}/edit.json`, "{}");
+      yield* fileSystem.writeFileString(
+        `${dangling}/project.json`,
+        projectFileContents(0, ["gone-111111"]),
+      );
+      const withGone = yield* scenarioIn({ ...scenario, workspaceRoot: dangling });
+      assert.isTrue(withGone?.capabilities?.has("video"));
+      assert.isFalse(withGone?.capabilities?.has("library"));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 // Device instructions reach delegated children only because their own sessions hold `device`.

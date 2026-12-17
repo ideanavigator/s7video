@@ -5,5 +5,7 @@
   "codexAdditionalContextBytes": 6870,
   "codexAdditionalContextVideoBytes": 1782,
   "mcpToolListJsonBytes": 53664,
-  "mcpToolListVideoJsonBytes": 6109
+  "mcpToolListLibraryJsonBytes": 54197,
+  "mcpToolListVideoJsonBytes": 6109,
+  "mcpToolListVideoLibraryJsonBytes": 6642
 }

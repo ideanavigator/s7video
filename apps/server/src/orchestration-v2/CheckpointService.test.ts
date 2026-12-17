@@ -1,6 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  CheckpointId,
+  CheckpointRef,
   CheckpointScopeId,
   NodeId,
   ProviderThreadId,
@@ -12,9 +15,11 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import { projectFileContents } from "../edit/EditProjectLayout.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 
@@ -93,4 +98,69 @@ it.effect(
         }).pipe(Effect.provide(layerTest));
       }
     }),
+);
+
+// s7video (S7V-150): going back to an earlier turn never brings back an old library link.
+it.effect("restoring a checkpoint keeps a video project's current library link", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "s7v-restore-link-" });
+    yield* fileSystem.writeFileString(`${cwd}/edit.json`, "{}");
+    yield* fileSystem.writeFileString(
+      `${cwd}/project.json`,
+      projectFileContents(7, ["northwind-1a2b3c"]),
+    );
+    const scope: OrchestrationV2CheckpointScope = {
+      id: CheckpointScopeId.make("checkpoint-scope:restore-link"),
+      threadId: ThreadId.make("thread:restore-link"),
+      runId: RunId.make("run:restore-link:1"),
+      nodeId: NodeId.make("node:restore-link:1"),
+      parentScopeId: null,
+      providerThreadId: ProviderThreadId.make("provider-thread:restore-link"),
+      kind: "root_run",
+      ordinalWithinParent: 0,
+      advancesAppRunCount: true,
+      cwd,
+      createdAt: DateTime.makeUnsafe("2026-12-18T00:00:00.000Z"),
+    };
+    const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          Layer.mock(CheckpointStore.CheckpointStore)({
+            // The turn's saved project.json: an older revision, linked to another library.
+            restoreCheckpoint: () =>
+              fileSystem
+                .writeFileString(`${cwd}/project.json`, projectFileContents(3, ["acme-1a2b3c"]))
+                .pipe(Effect.as(true), Effect.orDie),
+          }),
+        ),
+      ),
+      Layer.provideMerge(NodeCrypto.layer),
+    );
+    yield* Effect.gen(function* () {
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      yield* checkpoints.restore({
+        scope,
+        checkpoint: {
+          id: CheckpointId.make("checkpoint:restore-link:1"),
+          threadId: scope.threadId,
+          scopeId: scope.id,
+          runId: scope.runId,
+          nodeId: scope.nodeId!,
+          parentCheckpointId: null,
+          ordinalWithinScope: 1,
+          appRunOrdinal: 1,
+          ref: CheckpointRef.make("refs/t3/checkpoints/restore-link/1"),
+          status: "ready",
+          files: [],
+          capturedAt: scope.createdAt,
+        },
+      });
+    }).pipe(Effect.provide(layerTest));
+    assert.strictEqual(
+      yield* fileSystem.readFileString(`${cwd}/project.json`),
+      projectFileContents(3, ["northwind-1a2b3c"]),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

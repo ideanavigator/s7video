@@ -28,6 +28,7 @@ import * as EditDocumentService from "../../../edit/EditDocumentService.ts";
 import { historyLog, layerEditTest } from "../../../edit/editHarness.testkit.ts";
 import * as EngineService from "../../../engine/EngineService.ts";
 import * as ExportService from "../../../export/ExportService.ts";
+import * as LibraryService from "../../../library/LibraryService.ts";
 import * as MediaLibraryService from "../../../media/MediaLibraryService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
@@ -211,6 +212,7 @@ const withProject = <A, E>(
       }),
       Layer.mock(ExportService.ExportService)({}),
       Layer.mock(MediaLibraryService.MediaLibraryService)({}),
+      Layer.mock(LibraryService.LibraryService)({}),
       CaptionTrackService.layer.pipe(
         Layer.provide(Layer.mock(CaptionStillsService.CaptionStillsService)({})),
       ),

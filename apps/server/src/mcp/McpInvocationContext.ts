@@ -22,6 +22,8 @@ const ALL_MCP_CAPABILITIES = [
   "device",
   "pull-requests",
   "video",
+  // s7video (S7V-150): the thread's project linked a library when its session opened.
+  "library",
 ] as const;
 export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
 
@@ -133,6 +135,11 @@ export interface McpInvocationScope {
   readonly client: McpClientCaller | undefined;
   /** False while the Linked environments beta is off here; `/mcp` reads it per request. */
   readonly linkedEnvironments?: boolean;
+  /**
+   * s7video (S7V-150): the library the thread's project linked when its session opened. The
+   * library tools refuse once the project links another, so a changed link waits for a new chat.
+   */
+  readonly libraryId?: string | undefined;
 }
 
 /**
@@ -176,6 +183,16 @@ export const hiddenWithoutVideo = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope?.capabilities.has("video") === true;
+};
+
+/**
+ * s7video (S7V-150): `McpSchema.EnabledWhen` for the library tools: a video thread whose project
+ * linked a library when the chat's session opened. Each call still checks the current link.
+ */
+export const hiddenWithoutLibrary = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.capabilities.has("video") === true && scope.capabilities.has("library");
 };
 
 /**

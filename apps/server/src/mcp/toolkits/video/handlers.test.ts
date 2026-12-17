@@ -54,6 +54,9 @@ import { ZOOM_RANGE_FORMAT } from "../../../edit/zoomOps.ts";
 import * as EngineService from "../../../engine/EngineService.ts";
 import * as ExportService from "../../../export/ExportService.ts";
 import * as MediaLibraryService from "../../../media/MediaLibraryService.ts";
+import * as LibraryService from "../../../library/LibraryService.ts";
+import { fontFile } from "../../../library/fontFile.testkit.ts";
+import { projectFileContents } from "../../../edit/EditProjectLayout.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
@@ -70,7 +73,7 @@ import {
   KEEP_OVERLAP,
   NO_ROOM_TO_COPY,
 } from "./handlers.ts";
-import { VideoToolkit } from "./tools.ts";
+import { LIBRARY_TOOL_NAMES, VideoToolkit } from "./tools.ts";
 
 const environmentId = EnvironmentId.make("environment-video-test");
 const projectA = ProjectId.make("project-video-a");
@@ -161,6 +164,22 @@ const probeResult = (path: string): MediaProbeResult => ({
   audio: null,
 });
 
+/** A 30-second stereo WAV, so a library sorts it as music (S7V-150). */
+const audioProbeResult = (path: string): MediaProbeResult => ({
+  ...probeResult(path),
+  video: null,
+  audio: {
+    index: 0,
+    codec: "pcm_s16le",
+    sampleRate: 48_000,
+    channels: 2,
+    channelLayout: "stereo",
+    timeBase: { num: 1, den: 48_000 },
+    firstPts: 0,
+    durationSamples: 30 * 48_000,
+  },
+});
+
 interface Fixture {
   /** Real paths: macOS temp folders sit behind the /var -> /private/var symlink. */
   readonly rootA: string;
@@ -202,6 +221,11 @@ const makeFixture = (): Fixture => {
   const outside = NodePath.join(base, "Desktop");
   for (const folder of [rootA, rootB, outside]) {
     NodeFS.mkdirSync(NodePath.join(folder, "assets"), { recursive: true });
+  }
+  // Both are video projects on disk, so they can link a library (S7V-150).
+  for (const root of [rootA, rootB]) {
+    NodeFS.writeFileSync(NodePath.join(root, "edit.json"), "{}");
+    NodeFS.writeFileSync(NodePath.join(root, "project.json"), projectFileContents(0));
   }
   NodeFS.writeFileSync(NodePath.join(rootA, "assets", "clip.mp4"), "clip");
   NodeFS.writeFileSync(NodePath.join(rootB, "assets", "other.mp4"), "other");
@@ -513,6 +537,11 @@ const layerFor = (fixture: Fixture, cancelSignal: Deferred.Deferred<string>) => 
         } as never),
     }),
     Layer.mock(ProjectService.ProjectService)({
+      listShells: () =>
+        Effect.succeed([
+          { id: projectA, workspaceRoot: fixture.rootA },
+          { id: projectB, workspaceRoot: fixture.rootB },
+        ] as never),
       getById: (projectId) =>
         Effect.succeed(
           Option.fromNullishOr(roots.get(projectId)).pipe(
@@ -521,6 +550,13 @@ const layerFor = (fixture: Fixture, cancelSignal: Deferred.Deferred<string>) => 
         ),
     }),
     Layer.mock(EditDocumentService.EditDocumentService)({
+      setLibraryIds: (projectId, libraryIds) =>
+        Effect.sync(() =>
+          NodeFS.writeFileSync(
+            NodePath.join(projectId === projectA ? fixture.rootA : fixture.rootB, "project.json"),
+            projectFileContents(0, libraryIds),
+          ),
+        ),
       read: (projectId) =>
         Effect.succeed({
           revision: 7,
@@ -539,7 +575,9 @@ const layerFor = (fixture: Fixture, cancelSignal: Deferred.Deferred<string>) => 
             fixture.engine.failNextProbe = false;
             return Effect.fail(new EngineError({ reason: "crashed", method: "media.probe" }));
           }
-          return Effect.succeed(probeResult(input.path));
+          return Effect.succeed(
+            input.path.endsWith(".wav") ? audioProbeResult(input.path) : probeResult(input.path),
+          );
         }),
       frame: (input) =>
         Effect.sync(() => {
@@ -587,9 +625,12 @@ const layerFor = (fixture: Fixture, cancelSignal: Deferred.Deferred<string>) => 
   );
 };
 
-/** The real TranscriptService over the mocked project, edit and engine services. */
+/** The real TranscriptService and LibraryService over the mocked project, edit and engine services. */
 const layerWithTranscripts = (fixture: Fixture, cancelSignal: Deferred.Deferred<string>) =>
-  TranscriptService.layerWith({ totalMemoryBytes: 36 * 1024 ** 3 }).pipe(
+  Layer.merge(
+    TranscriptService.layerWith({ totalMemoryBytes: 36 * 1024 ** 3 }),
+    LibraryService.layer,
+  ).pipe(
     Layer.provideMerge(layerFor(fixture, cancelSignal)),
     // The test config, with chat attachments in the fixture's folder for video_import.
     Layer.provideMerge(
@@ -614,6 +655,7 @@ const withTools = <A, E>(
       client?: McpInvocationContext.McpThreadInvocationScope["client"],
     ) => Effect.Effect<McpSchema.CallToolResult, McpSchema.InternalError | McpSchema.InvalidParams>;
     readonly server: McpServer.McpServer["Service"];
+    readonly libraries: LibraryService.LibraryService["Service"];
   }) => Effect.Effect<A, E, McpServer.McpServer>,
 ) =>
   Effect.gen(function* () {
@@ -636,12 +678,13 @@ const withTools = <A, E>(
           }),
           Effect.provideService(McpSchema.McpServerClient, client),
         );
-      return yield* body({ fixture, call, server });
+      const libraries = yield* LibraryService.LibraryService;
+      return yield* body({ fixture, call, server, libraries });
     }).pipe(
       Effect.provide(
         McpHttpServer.layerVideoToolkit.pipe(
           Layer.provideMerge(McpServer.McpServer.layer),
-          Layer.provide(services),
+          Layer.provideMerge(services),
           Layer.provide(NodeServices.layer),
         ),
       ),
@@ -678,6 +721,8 @@ describe("video toolkit", () => {
           "video_import",
           "video_job_cancel",
           "video_job_status",
+          "video_library_list",
+          "video_library_use",
           "video_place_audio",
           "video_probe",
           "video_redo",
@@ -1810,8 +1855,12 @@ describe("video toolkit", () => {
 it.effect("should hide tools without the video capability", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const tokens = new Map([
+      const tokens = new Map<string, McpInvocationContext.McpThreadInvocationScope>([
         ["videoToken", scopeFor(threadA)],
+        [
+          "libraryToken",
+          { ...scopeFor(threadA, ["orchestration", "video", "library"]), libraryId: "acme-1a2b3c" },
+        ],
         ["plainToken", scopeFor(threadPlain, ["orchestration", "worktree", "pull-requests"])],
       ]);
       const fixture = makeFixture();
@@ -1825,6 +1874,7 @@ it.effect("should hide tools without the video capability", () =>
         ),
         Layer.provide(layerFor(fixture, cancelSignal)),
         Layer.provide(Layer.mock(TranscriptService.TranscriptService)({})),
+        Layer.provide(Layer.mock(LibraryService.LibraryService)({})),
         Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "video-tools-list-" })),
         Layer.provide(
           Layer.mock(McpSessionRegistry.McpSessionRegistry)({
@@ -1895,17 +1945,299 @@ it.effect("should hide tools without the video capability", () =>
         "video_versions",
         "video_zoom",
       ]);
+      // S7V-150: a chat whose project linked a library also lists the two library tools; without
+      // one the list above is exactly today's.
+      const videoTools = yield* listed("videoToken");
+      expect(videoTools.filter((name) => name.startsWith("video_library"))).toEqual([]);
+      expect(yield* listed("libraryToken")).toEqual(
+        [...videoTools, "video_library_list", "video_library_use"].toSorted(),
+      );
       expect(yield* listed("plainToken")).toEqual([]);
       NodeFS.rmSync(NodePath.dirname(fixture.rootA), { recursive: true, force: true });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-// Any tool added to the toolkit later must carry the same visibility check.
+// Any tool added to the toolkit later must carry the same visibility check; the library tools
+// need a linked library as well (S7V-150).
 it("marks every video tool with the video EnabledWhen check", () => {
   for (const tool of Object.values(VideoToolkit.tools)) {
     expect(Context.getOrUndefined(tool.annotations, McpSchema.EnabledWhen), tool.name).toBe(
-      McpInvocationContext.hiddenWithoutVideo,
+      LIBRARY_TOOL_NAMES.has(tool.name)
+        ? McpInvocationContext.hiddenWithoutLibrary
+        : McpInvocationContext.hiddenWithoutVideo,
     );
   }
+});
+
+describe("library tools (S7V-150)", () => {
+  /** A chat in `threadId`'s project whose session opened with `libraryId` linked. */
+  const scopeWithLibrary = (threadId: ThreadId, libraryId: string | undefined) => ({
+    ...scopeFor(threadId, [
+      "orchestration",
+      "video",
+      ...(libraryId === undefined ? [] : ["library" as const]),
+    ]),
+    ...(libraryId === undefined ? {} : { libraryId }),
+  });
+  const callIn =
+    (server: McpServer.McpServer["Service"]) =>
+    (threadId: ThreadId, libraryId: string | undefined, name: string, args: object) =>
+      server
+        .callTool({ name, arguments: args })
+        .pipe(
+          Effect.provideService(
+            McpInvocationContext.McpInvocationContext,
+            scopeWithLibrary(threadId, libraryId),
+          ),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+
+  /** Two libraries, each with a font and a logo of its own; project A links Acme, B Northwind. */
+  const twoLibraries = (fixture: Fixture, libraries: LibraryService.LibraryService["Service"]) =>
+    Effect.gen(function* () {
+      const ids: Record<string, string> = {};
+      for (const brand of ["Acme", "Northwind"]) {
+        const folder = NodePath.join(fixture.outside, `${brand} brand`);
+        NodeFS.mkdirSync(folder);
+        NodeFS.writeFileSync(
+          NodePath.join(folder, `${brand}-Sans.ttf`),
+          fontFile(`${brand} Sans`, 700),
+        );
+        NodeFS.writeFileSync(NodePath.join(folder, `${brand}-logo.png`), `logo ${brand}`);
+        NodeFS.writeFileSync(NodePath.join(folder, `${brand}-theme.wav`), `music ${brand}`);
+        const library = yield* libraries.create({ name: brand });
+        yield* Stream.runDrain(libraries.addFiles({ id: library.id, paths: [folder] }));
+        ids[brand] = library.id;
+      }
+      yield* libraries.linkProject({ projectId: projectA, libraryId: ids.Acme! });
+      yield* libraries.linkProject({ projectId: projectB, libraryId: ids.Northwind! });
+      return { acme: ids.Acme!, northwind: ids.Northwind! };
+    });
+
+  it.effect("video_library_list should return only the linked library", () =>
+    withTools(({ server, fixture, libraries }) =>
+      Effect.gen(function* () {
+        const { acme, northwind } = yield* twoLibraries(fixture, libraries);
+        const call = callIn(server);
+        const inA = yield* call(threadA, acme, "video_library_list", {});
+        expect(inA.isError).toBeFalsy();
+        expect(inA.structuredContent).toMatchObject({
+          library: "Acme",
+          fonts: [{ item: "font-acme-sans", family: "Acme Sans", weight: 700 }],
+        });
+        expect(JSON.stringify(inA.structuredContent)).not.toContain("Northwind");
+        const inB = yield* call(threadB, northwind, "video_library_list", { kind: "logo" });
+        expect(inB.structuredContent).toMatchObject({
+          library: "Northwind",
+          items: [{ id: "logo-northwind-logo", kind: "logo", name: "Northwind-logo.png" }],
+        });
+        expect(JSON.stringify(inB.structuredContent)).not.toContain("Acme");
+      }),
+    ),
+  );
+
+  it.effect("should refuse video_library_use for another library's item", () =>
+    withTools(({ server, fixture, libraries }) =>
+      Effect.gen(function* () {
+        const { acme } = yield* twoLibraries(fixture, libraries);
+        const call = callIn(server);
+        const refused = yield* call(threadA, acme, "video_library_use", {
+          itemId: "font-northwind-sans",
+        });
+        expect(refused.isError).toBe(true);
+        expect(textOf(refused).join(" ")).toContain("Acme library");
+        const used = yield* call(threadA, acme, "video_library_use", { itemId: "font-acme-sans" });
+        expect(used.structuredContent).toMatchObject({ path: "library/fonts/Acme-Sans.ttf" });
+        expect(NodeFS.existsSync(NodePath.join(fixture.rootA, "library/fonts/Acme-Sans.ttf"))).toBe(
+          true,
+        );
+        expect(NodeFS.existsSync(NodePath.join(fixture.rootB, "library"))).toBe(false);
+        expect(fixture.imports).toEqual([]);
+      }),
+    ),
+  );
+
+  // AC-9: link A, open a chat, then relink or unlink: the open chat reaches neither library.
+  it.effect("an open chat never reaches a library its project no longer links", () =>
+    withTools(({ server, fixture, libraries }) =>
+      Effect.gen(function* () {
+        const { acme, northwind } = yield* twoLibraries(fixture, libraries);
+        const call = callIn(server);
+        yield* libraries.linkProject({ projectId: projectA, libraryId: northwind });
+        for (const [name, args] of [
+          ["video_library_list", {}],
+          ["video_library_use", { itemId: "font-acme-sans" }],
+          ["video_library_use", { itemId: "font-northwind-sans" }],
+        ] as const) {
+          const result = yield* call(threadA, acme, name, args);
+          expect(result.isError, name).toBe(true);
+          expect(textOf(result).join(" ")).toContain("Start a new chat");
+        }
+        // The next new chat opens with Northwind and reaches it.
+        const fresh = yield* call(threadA, northwind, "video_library_list", {});
+        expect(fresh.structuredContent).toMatchObject({ library: "Northwind" });
+        yield* libraries.linkProject({ projectId: projectA, libraryId: null });
+        const unlinked = yield* call(threadA, northwind, "video_library_list", {});
+        expect(unlinked.isError).toBe(true);
+        expect(NodeFS.existsSync(NodePath.join(fixture.rootA, "library"))).toBe(false);
+      }),
+    ),
+  );
+
+  it.effect("should not list the library tools for a project with no library", () =>
+    withTools(({ server }) =>
+      Effect.gen(function* () {
+        const visible = (libraryId: string | undefined) =>
+          Effect.sync(() =>
+            server.tools
+              .filter(({ annotations }) => {
+                const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
+                return enabledWhen === undefined || enabledWhen(client.initializePayload);
+              })
+              .map(({ tool }) => tool.name),
+          ).pipe(
+            Effect.provideService(
+              McpInvocationContext.McpInvocationContext,
+              scopeWithLibrary(threadA, libraryId),
+            ),
+          );
+        const without = yield* visible(undefined);
+        expect(without.some((name) => LIBRARY_TOOL_NAMES.has(name))).toBe(false);
+        const withLibrary = yield* visible("acme-1a2b3c");
+        expect(withLibrary.toSorted()).toEqual([...without, ...LIBRARY_TOOL_NAMES].toSorted());
+        // A hidden tool cannot be called either.
+        const hidden = yield* callIn(server)(threadA, undefined, "video_library_list", {}).pipe(
+          Effect.flip,
+        );
+        expect(String(hidden)).toContain("video_library_list");
+      }),
+    ),
+  );
+
+  // Tier 3 (S7V-150 library-link): a provider talks to the real MCP HTTP transport from one chat
+  // in each of two projects, as Claude and Codex do, and reaches only its project's library.
+  it.effect("library-link: each chat lists and copies only its project's library over MCP", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = makeFixture();
+        const cancelSignal = yield* Deferred.make<string>();
+        const services = yield* Layer.build(
+          layerWithTranscripts(fixture, cancelSignal).pipe(Layer.provideMerge(NodeServices.layer)),
+        );
+        const libraries = Context.get(services, LibraryService.LibraryService);
+        const { acme, northwind } = yield* twoLibraries(fixture, libraries);
+        const tokens = new Map<string, McpInvocationContext.McpThreadInvocationScope>([
+          ["chatInA", scopeWithLibrary(threadA, acme)],
+          ["chatInB", scopeWithLibrary(threadB, northwind)],
+        ]);
+        const settingsContext = yield* Layer.build(ServerSettings.layerTest());
+        yield* HttpRouter.serve(
+          McpHttpServer.layerVideoToolkit.pipe(
+            Layer.provideMerge(
+              McpHttpServer.layerMcpTransport.pipe(
+                Layer.provide(Layer.succeedContext(settingsContext)),
+              ),
+            ),
+            Layer.provide(Layer.succeedContext(services)),
+            Layer.provide(
+              Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+                resolve: (presented) => Effect.succeed(tokens.get(presented)),
+              }),
+            ),
+          ),
+          { disableListenLog: true, disableLogger: true },
+        ).pipe(Layer.build);
+        const httpClient = yield* HttpClient.HttpClient;
+        const provider = (token: string) =>
+          Effect.gen(function* () {
+            const headers = {
+              accept: "application/json, text/event-stream",
+              authorization: `Bearer ${token}`,
+            };
+            const initialize = yield* httpClient.post("/mcp", {
+              headers,
+              body: HttpBody.text(
+                `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"mocked-provider","version":"1.0.0"}}}`,
+                "application/json",
+              ),
+            });
+            let id = 1;
+            return (method: string, params: object) =>
+              Effect.gen(function* () {
+                id += 1;
+                const response = yield* httpClient.post("/mcp", {
+                  headers: {
+                    ...headers,
+                    "mcp-session-id": initialize.headers["mcp-session-id"]!,
+                    "mcp-protocol-version": "2025-06-18",
+                  },
+                  body: HttpBody.jsonUnsafe({ jsonrpc: "2.0", id, method, params }),
+                });
+                return ((yield* response.json) as { result: Record<string, unknown> }).result;
+              }).pipe(Effect.orDie);
+          }).pipe(Effect.orDie);
+        const callTool = (
+          send: (method: string, params: object) => Effect.Effect<Record<string, unknown>>,
+          name: string,
+          args: object,
+        ) =>
+          send("tools/call", { name, arguments: args }) as Effect.Effect<{
+            readonly isError?: boolean;
+            readonly structuredContent?: Record<string, unknown>;
+          }>;
+
+        const inA = yield* provider("chatInA");
+        const inB = yield* provider("chatInB");
+        for (const send of [inA, inB]) {
+          const listed = (yield* send("tools/list", {})) as {
+            tools: ReadonlyArray<{ name: string }>;
+          };
+          expect(listed.tools.map((tool) => tool.name)).toEqual(
+            expect.arrayContaining(["video_library_list", "video_library_use"]),
+          );
+        }
+
+        const acmeListing = yield* callTool(inA, "video_library_list", {});
+        expect(acmeListing.structuredContent).toMatchObject({
+          library: "Acme",
+          items: expect.arrayContaining([
+            expect.objectContaining({ id: "music-acme-theme", kind: "music", seconds: 30 }),
+          ]),
+        });
+        expect(JSON.stringify(acmeListing)).not.toContain("Northwind");
+        const northwindListing = yield* callTool(inB, "video_library_list", {});
+        expect(northwindListing.structuredContent).toMatchObject({ library: "Northwind" });
+        expect(JSON.stringify(northwindListing)).not.toContain("Acme");
+
+        const music = yield* callTool(inA, "video_library_use", { itemId: "music-acme-theme" });
+        expect(music.structuredContent).toMatchObject({ media: "shared-sound" });
+        expect(fixture.imports).toEqual([
+          {
+            sourcePath: expect.stringMatching(
+              /\/libraries\/acme-[0-9a-f]{6}\/audio\/Acme-theme\.wav$/,
+            ),
+            mode: "copy",
+            origin: "agent",
+            label: "Acme-theme.wav",
+          },
+        ]);
+        const crossed = yield* callTool(inA, "video_library_use", {
+          itemId: "logo-northwind-logo",
+        });
+        expect(crossed.isError).toBe(true);
+        const logo = yield* callTool(inB, "video_library_use", { itemId: "logo-northwind-logo" });
+        expect(logo.structuredContent).toMatchObject({ path: "library/brand/Northwind-logo.png" });
+        expect(
+          NodeFS.readFileSync(
+            NodePath.join(fixture.rootB, "library/brand/Northwind-logo.png"),
+            "utf8",
+          ),
+        ).toBe("logo Northwind");
+        expect(NodeFS.existsSync(NodePath.join(fixture.rootA, "library"))).toBe(false);
+        expect(fixture.imports).toHaveLength(1);
+        NodeFS.rmSync(NodePath.dirname(fixture.rootA), { recursive: true, force: true });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
 });
