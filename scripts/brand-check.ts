@@ -161,6 +161,10 @@ const ALLOWED_PATHS: ReadonlyArray<{ readonly pattern: RegExp; readonly reason: 
     reason: "names T3 Code's folder to refuse it",
   },
   {
+    pattern: /^e2e\/(network-log\.spec|support\/(networkLog|homeGuard))\.ts$/,
+    reason: "the E2E network log denies T3's hosts; its home guard refuses T3 Code's folder",
+  },
+  {
     pattern: /^packages\/shared\/src\/(git|paletteSearch|t3McpToolPresentation)\.ts$/,
     reason: "recognizes upstream t3code/ branch names and T3 Code MCP tool names",
   },

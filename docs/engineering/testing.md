@@ -13,17 +13,54 @@ Which tests a ticket needs, where they live and how to run them. The rules for w
 
 Every ticket's Test Plan lists each tier, with `N/A - reason` where one genuinely does not apply.
 
-| Tier            | What                                                                                                                                                                                                              | Tool and location                                                                                                                                                            | Run with                        |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-| 1. Unit         | Pure logic: parsing, reducers, schema decoding, edit-document operations                                                                                                                                          | Vitest via Vite+ (`*.test.ts` next to the code); pytest for the engine once it exists                                                                                        | `vp test run <files>`           |
-| 2. Edge cases   | The failure paths the ticket names: empty, huge, odd frame rates, variable frame rate, silent or missing audio, offline, missing model, bad or revoked key, cancel mid-way, disk full, old documents and settings | Same files as Tier 1, in their own `describe`                                                                                                                                | `vp test run <files>`           |
-| 3. End to end   | A full user flow in the desktop app                                                                                                                                                                               | Playwright driving Electron (`playwright-core`, already a desktop dependency). The `e2e/` harness is built by the first ticket that needs it, as part of that ticket's scope | `pnpm e2e -- <spec>` once added |
-| 4. Golden media | A fixed input clip through the real pipeline, compared with a stored reference                                                                                                                                    | `pnpm test:golden`, built by the first ticket marked `Touches media: yes`, as part of its scope                                                                              | `pnpm test:golden -- <case>`    |
-| UX screenshots  | Every changed screen in dark and light themes at `1440x900` and the minimum `1180x760`                                                                                                                            | Playwright, attached to the PR (not committed)                                                                                                                               | per ticket                      |
+| Tier            | What                                                                                                                                                                                                              | Tool and location                                                                                                  | Run with                     |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
+| 1. Unit         | Pure logic: parsing, reducers, schema decoding, edit-document operations                                                                                                                                          | Vitest via Vite+ (`*.test.ts` next to the code); pytest for the engine once it exists                              | `vp test run <files>`        |
+| 2. Edge cases   | The failure paths the ticket names: empty, huge, odd frame rates, variable frame rate, silent or missing audio, offline, missing model, bad or revoked key, cancel mid-way, disk full, old documents and settings | Same files as Tier 1, in their own `describe`                                                                      | `vp test run <files>`        |
+| 3. End to end   | A full user flow in the running app                                                                                                                                                                               | Playwright (`playwright`) driving the web build in headless Chromium, `e2e/**/*.spec.ts`; Electron later (S7V-053) | `pnpm e2e -- <spec>`         |
+| 4. Golden media | A fixed input clip through the real pipeline, compared with a stored reference                                                                                                                                    | `pnpm test:golden`, built by the first ticket marked `Touches media: yes`, as part of its scope                    | `pnpm test:golden -- <case>` |
+| UX screenshots  | Every changed screen in dark and light themes at `1440x900` and the minimum `1180x760`                                                                                                                            | `screenshot()` in an E2E spec, into gitignored `test-results/ux/` (not committed)                                  | per ticket                   |
 
 The planning repo's `tickets/test-map.json` maps each ticket to its commands per tier;
 `pnpm ticket:verify -- S7V-XXX` runs them in order: setup, unit, edge, golden, e2e, ux, smoke.
 Keep the map and the ticket's Verification Commands in sync.
+
+## End-to-end tests
+
+`pnpm e2e` starts the web build (`dev-runner dev --no-seed`) on a new temp home, runs every
+`e2e/**/*.spec.ts` in headless Chromium, stops the server by the process group it started and
+deletes the home. `pnpm e2e -- e2e/ux/foundations-ux.spec.ts` runs one spec; other arguments go to
+Playwright. It is not part of `pnpm test` or `test:cached`. It needs `pnpm test:browsers:install`
+once. Ctrl-C (or SIGTERM, SIGHUP) stops Playwright, every server and their homes. One run at a
+time per checkout: a second `pnpm e2e` refuses to start while the first is alive.
+
+- **Synthetic project.** The app never opens this checkout. Each home holds a new git repository
+  with no remote (`projects/e2e-project`), added offline before the server starts, and test turns
+  write their checkpoints there. Each server runs with `GIT_TRACE2_EVENT`, so git logs every
+  command the server starts (`test-results/e2e/git-trace-*`). The run fails if one used this
+  checkout, its shared `.git` or the main worktree, or if no command ran in the synthetic project.
+- **Free by construction.** The home's settings turn Codex and Claude off and point text generation
+  (thread titles) at nothing; chat turns go to `Replay (dev)`. Replay's agent takes no images.
+- **Fixtures** (`e2e/support/test.ts`): import `test` and `expect` from there. `app` is a signed-in
+  page on an empty new thread, at the `size` (`large` 1440x900, `minimum` 1180x760) and `theme`
+  (`dark`, `light`) set with `test.use`. `openApp(browser, { server, network, size, theme })` opens
+  more; `newThread(page)` starts another thread; `sendMockedTurn(page, text)` sends one replay
+  turn; `openSettings(page, section)` opens a Settings section by its name.
+- **Fresh home.** Specs share one server. A spec that needs first-run or empty states calls
+  `useFreshHome()` at the top of the file: its tests get their own server on a new home (about
+  20 s more).
+- **Network log.** Every test records the test browser's requests and, through a test-only Node
+  hook (`NODE_OPTIONS=--import`), the requests of every Node process the server starts. It fails on
+  a denied host (T3 services, `pingdotgg` URLs, T3's npm package, Clerk, analytics;
+  `e2e/support/networkLog.ts`). `network.expectClean({ deny, allow })` checks a stricter list.
+  After the servers quit, the run checks their whole logs, fails if a log has no app server in
+  it, and prints every recorded host besides this computer (`test-results/e2e/hosts.txt`).
+  **Not recorded:** network requests of programs the server starts that are not Node (git,
+  ffmpeg, agent CLIs), so the summary covers only the browser and the Node processes.
+- **Screenshots.** `screenshot(page, name)` writes `test-results/ux/<name>-<size>-<theme>.png` and
+  masks this computer's name. Use synthetic data only.
+- **Logs.** `test-results/e2e/`: the server logs (tokens redacted), the network logs and
+  Playwright's traces of failed tests.
 
 ## Golden media tests
 
@@ -86,8 +123,8 @@ skips and names `pnpm media:fetch` as the reason.
 
 ## Packaged app checks
 
-The Mac DMG ships the engine, its Python (S7V-112) and its FFmpeg (S7V-016). Until the Electron
-harness (S7V-019) exists, three scripts check a built app; copy it out of the DMG first, as a user would get it.
+The Mac DMG ships the engine, its Python (S7V-112) and its FFmpeg (S7V-016). Until the E2E harness can
+launch the Electron app (S7V-053), three scripts check a built app; copy it out of the DMG first, as a user would get it.
 
 - `node scripts/build-engine-runtime.ts --check-app <app>`: every Mach-O needs the minimum macOS in
   `packages/engine/runtime/runtime.lock.json` or older and links only inside the app, `/usr/lib` and

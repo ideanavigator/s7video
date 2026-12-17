@@ -126,6 +126,8 @@ export default defineConfig({
                   ...TEST_EXCLUDE,
                   ...TEST_CONFIG_PACKAGES.map((dir) => `${dir}/**`),
                   "native/kde-snap-shot/**",
+                  // Playwright specs run through `pnpm e2e`, which starts the server they need.
+                  "e2e/**/*.spec.ts",
                 ],
               },
             },

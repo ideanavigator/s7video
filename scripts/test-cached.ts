@@ -5,7 +5,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
-import { matchesTestPath } from "./lib/cached-tests.ts";
+import { isCachedTestFile, matchesTestPath } from "./lib/cached-tests.ts";
 import { shardedTestFiles } from "./lib/sharded-tests.ts";
 
 const root = NodePath.resolve(import.meta.dirname, "..");
@@ -50,8 +50,7 @@ const candidates = values.shard
     ).split("\0");
 const filters = positionals.map((path) => NodePath.relative(root, NodePath.resolve(path)));
 const isSelectable = (file: string) =>
-  /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file) &&
-  !file.startsWith(".repos/") &&
+  isCachedTestFile(file) &&
   NodeFS.existsSync(NodePath.join(root, file)) &&
   matchesTestPath(file, filters);
 if (values.shard) {

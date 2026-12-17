@@ -1,0 +1,9 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "types": ["node"],
+    "lib": ["ESNext", "DOM", "esnext.disposable"]
+  },
+  "include": ["**/*.ts", "../scripts/lib/playwright-browsers.ts", "../scripts/lib/brand-config.ts"]
+}

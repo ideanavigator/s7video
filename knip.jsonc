@@ -98,6 +98,10 @@
       // knip run beside it in check:changed must not report.
       "ignore": ["npm-launcher/**", ".knip-test-*/**"],
     },
+    "e2e": {
+      // `pnpm e2e` (run.ts) passes the config to Playwright and the hook to Node by path.
+      "entry": ["playwright.config.ts", "support/networkLogHook.mjs"],
+    },
     "apps/server": {
       // Vite+ pack entries and the launcher used by installed background services.
       "entry": [
