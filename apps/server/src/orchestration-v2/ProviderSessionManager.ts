@@ -42,7 +42,9 @@ import {
 } from "../observability/Metrics.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ServerConfig from "../config.ts";
 import { isVideoProjectFolder, linkedLibraryIds } from "../edit/EditProjectLayout.ts";
+import { LIBRARIES_DIR, LIBRARY_FILE } from "../library/libraryFile.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
@@ -388,6 +390,16 @@ export const layerWithOptions = (
       // Video tools work on the thread's own edit project (S7V-023), so only its threads get them.
       const isEditProject = isVideoProjectFolder(fileSystem);
       const readLibraryIds = linkedLibraryIds(fileSystem);
+      const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+      // A link to a library whose folder is gone grants nothing; the editor relinks it in the app.
+      const libraryExists = (libraryId: string) =>
+        Option.match(serverConfig, {
+          onNone: () => Effect.succeed(true),
+          onSome: (config) =>
+            fileSystem
+              .exists(`${config.baseDir}/${LIBRARIES_DIR}/${libraryId}/${LIBRARY_FILE}`)
+              .pipe(Effect.orElseSucceed(() => false)),
+        });
       // s7video (S7V-150): the library tools follow the link as it is when the session opens; a
       // link changed later applies in the next new chat (PO, 2026-12-18).
       const videoToolsAvailable = Effect.fn("ProviderSessionManagerV2.videoToolsAvailable")(
@@ -399,10 +411,12 @@ export const layerWithOptions = (
           const video = Option.isSome(project)
             ? yield* isEditProject(project.value.workspaceRoot)
             : false;
-          const library =
+          const linked =
             video && Option.isSome(project)
               ? (yield* readLibraryIds(project.value.workspaceRoot))[0]
               : undefined;
+          const library =
+            linked !== undefined && (yield* libraryExists(linked)) ? linked : undefined;
           yield* Effect.annotateCurrentSpan({
             "video.available": video,
             "video.library": library !== undefined,
