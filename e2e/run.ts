@@ -23,10 +23,11 @@ import {
   summarizeHosts,
 } from "./support/networkLog.ts";
 import { BROWSER_NETWORK_LOG, E2E_ENV, ROOT, RUN_DIR } from "./support/paths.ts";
+import { checkGitCommands, readGitTraces } from "./support/gitTrace.ts";
 import {
+  claimRun,
+  readServerManifests,
   type RunningServer,
-  sharedGitChanges,
-  sharedGitState,
   startServer,
   stopRegisteredServers,
 } from "./support/server.ts";
@@ -56,11 +57,25 @@ async function main(): Promise<number> {
     return 1;
   }
 
+  let release: () => void;
+  try {
+    release = claimRun();
+  } catch (error) {
+    console.error(`e2e: ${error instanceof Error ? error.message : String(error)}`);
+    return 1;
+  }
+  try {
+    return await run(browsers);
+  } finally {
+    release();
+  }
+}
+
+async function run(browsers: string): Promise<number> {
   // Servers a cancelled earlier run could not stop are still registered in the run folder.
   await stopRegisteredServers();
   NodeFS.rmSync(RUN_DIR, { recursive: true, force: true });
   NodeFS.mkdirSync(RUN_DIR, { recursive: true });
-  const gitBefore = sharedGitState();
 
   let server: RunningServer | undefined;
   let playwright: NodeChildProcess.ChildProcess | undefined;
@@ -137,19 +152,32 @@ async function main(): Promise<number> {
     status = 1;
   }
   await cleanUp();
-  return Math.max(status, report(gitBefore));
+  return Math.max(status, report());
+}
+
+/** This checkout, its shared `.git` and the main worktree beside it, by real path. */
+function checkoutFolders(): ReadonlyArray<string> {
+  const common = NodePath.resolve(
+    ROOT,
+    NodeChildProcess.execFileSync("git", ["rev-parse", "--git-common-dir"], {
+      cwd: ROOT,
+      encoding: "utf8",
+    }).trim(),
+  );
+  const folders = [ROOT, common];
+  if (NodePath.basename(common) === ".git") folders.push(NodePath.dirname(common));
+  return [...new Set(folders.map((folder) => NodeFS.realpathSync(folder)))];
 }
 
 /**
- * Prints what the network logs recorded from launch to quit and checks them, and checks that the
- * run left this checkout's shared `.git` alone. Returns 1 on any failure.
+ * Prints what the network logs recorded from launch to quit and checks them, and checks from each
+ * server's git trace that its git commands ran in its synthetic project and never in this
+ * checkout. Returns 1 on any failure.
  */
-function report(gitBefore: ReturnType<typeof sharedGitState>): number {
+function report(): number {
   let failed = 0;
-  const serverLogs = NodeFS.readdirSync(RUN_DIR)
-    .filter((name) => /^network-server-.+\.jsonl$/.test(name))
-    .map((name) => NodePath.join(RUN_DIR, name));
-  const server = serverLogs.map((file) => ({ file, ...readServerLog(file) }));
+  const manifests = readServerManifests();
+  const server = manifests.map((m) => ({ file: m.networkLog, ...readServerLog(m.networkLog) }));
   for (const log of server) {
     if (!hasServerProcess(log.processes)) {
       console.error(`e2e: ${NodePath.relative(ROOT, log.file)} has no app server process.`);
@@ -157,7 +185,7 @@ function report(gitBefore: ReturnType<typeof sharedGitState>): number {
     }
   }
   if (server.length === 0) {
-    console.error("e2e: no server network log was written.");
+    console.error("e2e: no server was started.");
     failed = 1;
   }
   const serverRequests = server.flatMap((log) => log.requests);
@@ -177,7 +205,8 @@ function report(gitBefore: ReturnType<typeof sharedGitState>): number {
       : `e2e: recorded requests beyond this computer:\n  ${hosts.join("\n  ")}`,
   );
   console.log(
-    "e2e: not recorded: programs the server starts that are not Node (git, ffmpeg, agent CLIs).",
+    "e2e: not recorded: network requests of programs the server starts that are not Node " +
+      "(git, ffmpeg, agent CLIs).",
   );
   const violations = findViolations(all, { deny: DENIED });
   if (violations.length > 0) {
@@ -185,17 +214,35 @@ function report(gitBefore: ReturnType<typeof sharedGitState>): number {
     failed = 1;
   }
 
-  const changes = sharedGitChanges(gitBefore, sharedGitState());
-  if (changes.length > 0) {
-    console.error(
-      `e2e: the shared git folder ${gitBefore.gitDir} changed during the run: ` +
-        `${changes.join("; ")}. A run must only write to its synthetic project; another ` +
-        "program using this repository at the same time can also cause this.",
-    );
-    failed = 1;
-  } else {
-    console.log(`e2e: ${gitBefore.gitDir}: refs/t3 and FETCH_HEAD unchanged.`);
+  const forbidden = checkoutFolders();
+  let gitCommands = 0;
+  for (const manifest of manifests) {
+    const commands = readGitTraces(manifest.gitTrace);
+    gitCommands += commands.length;
+    const { inProject, touched } = checkGitCommands(commands, {
+      project: manifest.project,
+      forbidden,
+    });
+    if (inProject === 0) {
+      console.error(
+        `e2e: server "${manifest.label}" ran no git command in its synthetic project ` +
+          `(${NodePath.relative(ROOT, manifest.gitTrace)}): the git check saw nothing.`,
+      );
+      failed = 1;
+    }
+    if (touched.length > 0) {
+      const shown = touched.slice(0, 10).map((command) => `  ${command.argv.join(" ")}`);
+      console.error(
+        `e2e: server "${manifest.label}" ran ${touched.length} git commands in this checkout:\n` +
+          shown.join("\n"),
+      );
+      failed = 1;
+    }
   }
+  console.log(
+    `e2e: git trace: ${gitCommands} git commands from ${manifests.length} ` +
+      `server${manifests.length === 1 ? "" : "s"}; none may use ${forbidden.join(" or ")}.`,
+  );
   return failed;
 }
 

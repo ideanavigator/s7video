@@ -12,7 +12,7 @@ import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
 
 import { assertInside, assertThrowawayHome } from "./homeGuard.ts";
-import { E2E_ENV, ROOT, RUN_DIR } from "./paths.ts";
+import { E2E_ENV, ROOT, RUN_DIR, TEST_RESULTS } from "./paths.ts";
 
 const STARTUP_TIMEOUT_MS = 180_000;
 const STOP_TIMEOUT_MS = 15_000;
@@ -156,6 +156,51 @@ function removeHome(home: string): void {
   NodeFS.rmSync(home, { recursive: true, force: true });
 }
 
+const RUN_LOCK = NodePath.join(TEST_RESULTS, "e2e-run.json");
+
+/**
+ * Claims this checkout for one `pnpm e2e` at a time: a second run would stop the first one's
+ * servers and clear its logs. Throws while another runner (PID and start time) is alive; a lock
+ * left by a runner that is gone is taken over. Returns the release function.
+ */
+export function claimRun(): () => void {
+  const me: ProcessIdentity = { pid: process.pid, started: startedAt(process.pid) ?? "" };
+  NodeFS.mkdirSync(TEST_RESULTS, { recursive: true });
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      NodeFS.writeFileSync(RUN_LOCK, `${JSON.stringify(me)}\n`, { flag: "wx" });
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || attempt > 0) throw error;
+      let other: ProcessIdentity | undefined;
+      try {
+        other = JSON.parse(NodeFS.readFileSync(RUN_LOCK, "utf8")) as ProcessIdentity;
+      } catch {
+        other = undefined; // Half written or unreadable: treat as stale.
+      }
+      if (other !== undefined && isSame(other)) {
+        throw new Error(
+          `another \`pnpm e2e\` (pid ${other.pid}) is running in this checkout. ` +
+            "Wait for it to finish, or stop it with Ctrl-C in its terminal.",
+          { cause: error },
+        );
+      }
+      NodeFS.rmSync(RUN_LOCK, { force: true });
+    }
+  }
+  const release = () => {
+    try {
+      const holder = JSON.parse(NodeFS.readFileSync(RUN_LOCK, "utf8")) as ProcessIdentity;
+      if (holder.pid === me.pid) NodeFS.rmSync(RUN_LOCK, { force: true });
+    } catch {
+      // Already released.
+    }
+  };
+  // Also on `process.exit()` from a signal handler, where no `finally` runs.
+  process.once("exit", release);
+  return release;
+}
+
 /** Stops every server still registered (a cancelled run, a crashed worker) and removes its home. */
 export async function stopRegisteredServers(): Promise<void> {
   if (!NodeFS.existsSync(REGISTRY_DIR)) return;
@@ -193,11 +238,32 @@ function seedSettings(home: string): void {
   );
 }
 
-function serverEnv(networkLog: string): NodeJS.ProcessEnv {
+/** Where a server's network log and git trace go; `run.ts` checks both after the run. */
+export interface ServerLogs {
+  readonly label: string;
+  readonly networkLog: string;
+  /** Folder of `GIT_TRACE2_EVENT` files, one per git command the server ran. */
+  readonly gitTrace: string;
+  /** The synthetic project, by real path (as git names it). */
+  readonly project: string;
+}
+
+/** `test-results/e2e/server-<label>.json`, one per server started in this run. */
+export function readServerManifests(): ReadonlyArray<ServerLogs> {
+  return NodeFS.readdirSync(RUN_DIR)
+    .filter((name) => /^server-.+\.json$/.test(name))
+    .map(
+      (name) => JSON.parse(NodeFS.readFileSync(NodePath.join(RUN_DIR, name), "utf8")) as ServerLogs,
+    );
+}
+
+function serverEnv(logs: Pick<ServerLogs, "networkLog" | "gitTrace">): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${HOOK.href}`].filter(Boolean).join(" "),
-    S7VIDEO_E2E_NETWORK_LOG: networkLog,
+    S7VIDEO_E2E_NETWORK_LOG: logs.networkLog,
+    // Only the server's git commands are traced; the harness's own stay out of the check.
+    GIT_TRACE2_EVENT: logs.gitTrace,
     // The app opens the synthetic project below, never the folder the server runs in.
     T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
   };
@@ -214,9 +280,9 @@ function serverEnv(networkLog: string): NodeJS.ProcessEnv {
  * A new git repository with one commit and no remote, inside the home, added as the app's only
  * project (offline, before the server starts). Checkpoints of test turns land in its `.git`.
  */
-function createProject(home: string, networkLog: string): string {
-  const project = NodePath.join(home, "projects", "e2e-project");
-  NodeFS.mkdirSync(project, { recursive: true });
+function createProject(home: string, logs: Pick<ServerLogs, "networkLog" | "gitTrace">): string {
+  NodeFS.mkdirSync(NodePath.join(home, "projects", "e2e-project"), { recursive: true });
+  const project = NodeFS.realpathSync(NodePath.join(home, "projects", "e2e-project"));
   assertInside(project, home);
   NodeFS.writeFileSync(NodePath.join(project, "README.md"), "# E2E project\n");
   const git = (...args: ReadonlyArray<string>) =>
@@ -250,7 +316,7 @@ function createProject(home: string, networkLog: string): string {
       "--title",
       "E2E project",
     ],
-    { cwd: ROOT, env: serverEnv(networkLog), stdio: "ignore" },
+    { cwd: ROOT, env: serverEnv(logs), stdio: "ignore" },
   );
   return project;
 }
@@ -262,17 +328,24 @@ function createProject(home: string, networkLog: string): string {
 export async function startServer(label: string): Promise<RunningServer> {
   NodeFS.mkdirSync(RUN_DIR, { recursive: true });
   const networkLog = NodePath.join(RUN_DIR, `network-server-${label}.jsonl`);
+  const gitTrace = NodePath.join(RUN_DIR, `git-trace-${label}`);
   const serverLog = NodePath.join(RUN_DIR, `server-${label}.log`);
+  NodeFS.mkdirSync(gitTrace, { recursive: true });
   const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "s7video-e2e-"));
   assertThrowawayHome(home, { userHome: NodeOS.homedir(), tempRoot: NodeOS.tmpdir() });
   let project: string;
   try {
     seedSettings(home);
-    project = createProject(home, networkLog);
+    project = createProject(home, { networkLog, gitTrace });
   } catch (error) {
     removeHome(home);
     throw error;
   }
+  const manifest: ServerLogs = { label, networkLog, gitTrace, project };
+  NodeFS.writeFileSync(
+    NodePath.join(RUN_DIR, `server-${label}.json`),
+    `${JSON.stringify(manifest, null, 2)}\n`,
+  );
   const token = NodeCrypto.randomBytes(32).toString("hex");
   const child = NodeChildProcess.spawn(
     process.execPath,
@@ -280,7 +353,7 @@ export async function startServer(label: string): Promise<RunningServer> {
     {
       cwd: ROOT,
       // A per-server token, so the developer's shared `.env` token never reaches the test browser.
-      env: { ...serverEnv(networkLog), T3CODE_DEV_AUTH_TOKEN: token },
+      env: { ...serverEnv({ networkLog, gitTrace }), T3CODE_DEV_AUTH_TOKEN: token },
       detached: true,
       stdio: ["ignore", "pipe", "pipe"],
     },
@@ -332,50 +405,4 @@ export async function startServer(label: string): Promise<RunningServer> {
       cause: error,
     });
   }
-}
-
-/** What a run must leave alone in the shared `.git` of this checkout. */
-export interface SharedGitState {
-  readonly gitDir: string;
-  readonly t3Refs: number;
-  readonly fetchHead: string;
-}
-
-export function sharedGitState(cwd = ROOT): SharedGitState {
-  const gitDir = NodePath.resolve(
-    cwd,
-    NodeChildProcess.execFileSync("git", ["rev-parse", "--git-common-dir"], {
-      cwd,
-      encoding: "utf8",
-    }).trim(),
-  );
-  const refs = NodeChildProcess.execFileSync(
-    "git",
-    ["for-each-ref", "--format=%(refname)", "refs/t3"],
-    { cwd, encoding: "utf8" },
-  );
-  const fetchHeadFile = NodePath.join(gitDir, "FETCH_HEAD");
-  const fetchHead = NodeFS.existsSync(fetchHeadFile)
-    ? `${NodeFS.statSync(fetchHeadFile).mtimeMs} ${NodeCrypto.createHash("sha256")
-        .update(NodeFS.readFileSync(fetchHeadFile))
-        .digest("hex")}`
-    : "missing";
-  return {
-    gitDir,
-    t3Refs: refs.split("\n").filter((line) => line !== "").length,
-    fetchHead,
-  };
-}
-
-/** How the shared `.git` changed between two snapshots; empty when it did not. */
-export function sharedGitChanges(
-  before: SharedGitState,
-  after: SharedGitState,
-): ReadonlyArray<string> {
-  const changes: string[] = [];
-  if (after.t3Refs !== before.t3Refs) {
-    changes.push(`refs/t3 count went from ${before.t3Refs} to ${after.t3Refs}`);
-  }
-  if (after.fetchHead !== before.fetchHead) changes.push("FETCH_HEAD changed (a git fetch ran)");
-  return changes;
 }

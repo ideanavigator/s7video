@@ -31,12 +31,14 @@ Keep the map and the ticket's Verification Commands in sync.
 `e2e/**/*.spec.ts` in headless Chromium, stops the server by the process group it started and
 deletes the home. `pnpm e2e -- e2e/ux/foundations-ux.spec.ts` runs one spec; other arguments go to
 Playwright. It is not part of `pnpm test` or `test:cached`. It needs `pnpm test:browsers:install`
-once. Ctrl-C (or SIGTERM, SIGHUP) stops Playwright, every server and their homes.
+once. Ctrl-C (or SIGTERM, SIGHUP) stops Playwright, every server and their homes. One run at a
+time per checkout: a second `pnpm e2e` refuses to start while the first is alive.
 
 - **Synthetic project.** The app never opens this checkout. Each home holds a new git repository
   with no remote (`projects/e2e-project`), added offline before the server starts, and test turns
-  write their checkpoints there. The run fails if this checkout's `refs/t3` count or `FETCH_HEAD`
-  changed (another program fetching in the same repository at the same time trips it too).
+  write their checkpoints there. Each server runs with `GIT_TRACE2_EVENT`, so git logs every
+  command the server starts (`test-results/e2e/git-trace-*`). The run fails if one used this
+  checkout, its shared `.git` or the main worktree, or if no command ran in the synthetic project.
 - **Free by construction.** The home's settings turn Codex and Claude off and point text generation
   (thread titles) at nothing; chat turns go to `Replay (dev)`. Replay's agent takes no images.
 - **Fixtures** (`e2e/support/test.ts`): import `test` and `expect` from there. `app` is a signed-in
@@ -53,8 +55,8 @@ once. Ctrl-C (or SIGTERM, SIGHUP) stops Playwright, every server and their homes
   `e2e/support/networkLog.ts`). `network.expectClean({ deny, allow })` checks a stricter list.
   After the servers quit, the run checks their whole logs, fails if a log has no app server in
   it, and prints every recorded host besides this computer (`test-results/e2e/hosts.txt`).
-  **Not recorded:** programs the server starts that are not Node (git, ffmpeg, agent CLIs), so the
-  summary covers only the browser and the Node processes.
+  **Not recorded:** network requests of programs the server starts that are not Node (git,
+  ffmpeg, agent CLIs), so the summary covers only the browser and the Node processes.
 - **Screenshots.** `screenshot(page, name)` writes `test-results/ux/<name>-<size>-<theme>.png` and
   masks this computer's name. Use synthetic data only.
 - **Logs.** `test-results/e2e/`: the server logs (tokens redacted), the network logs and
