@@ -337,9 +337,12 @@ const CONTRAST_PAIRS: ReadonlyArray<readonly [string, string]> = [
   ["accentSurfaceForeground", "accentSurface"],
 ];
 
+/** Backgrounds project swatches sit on: the sidebar, its chosen row, cards and the chat header. */
+const PROJECT_SWATCH_BACKGROUNDS = ["sidebar", "sidebarRowSelected", "surface", "canvas"] as const;
+
 export function checkThemeContrast(name: string, theme: BrandTheme): BrandCheckProblem[] {
   const colors = theme.colors as Record<string, string>;
-  return CONTRAST_PAIRS.flatMap(([foreground, background]) => {
+  const text = CONTRAST_PAIRS.flatMap(([foreground, background]) => {
     const ratio = contrastRatio(colors[foreground]!, colors[background]!);
     return ratio >= 4.5
       ? []
@@ -350,6 +353,21 @@ export function checkThemeContrast(name: string, theme: BrandTheme): BrandCheckP
           },
         ];
   });
+  // Non-text contrast (WCAG 2.2 SC 1.4.11) for the project swatches (S7V-148).
+  const swatches = theme.project.flatMap((colour, index) =>
+    PROJECT_SWATCH_BACKGROUNDS.flatMap((background) => {
+      const ratio = contrastRatio(colour, colors[background]!);
+      return ratio >= 3
+        ? []
+        : [
+            {
+              file: name,
+              message: `project[${index}] on ${background} has contrast ${ratio.toFixed(2)}:1; WCAG AA needs 3:1`,
+            },
+          ];
+    }),
+  );
+  return [...text, ...swatches];
 }
 
 export function checkUrls(config: BrandConfig): BrandCheckProblem[] {
