@@ -6,7 +6,7 @@
 import { loadBrandConfig } from "../scripts/lib/brand-config.ts";
 import type { Page } from "playwright/test";
 
-import { expect, test, type Theme } from "./support/test.ts";
+import { expect, openSettings, test, type Theme } from "./support/test.ts";
 
 /** A CSS colour as sRGB bytes, drawn on a canvas so `oklch()` and hex compare alike. */
 async function srgb(page: Page, color: string): Promise<ReadonlyArray<number>> {
@@ -39,7 +39,7 @@ test.describe("branding", () => {
     const { config } = await loadBrandConfig();
     await expect(app).toHaveTitle(new RegExp(config.app.productName));
 
-    await app.goto(new URL("/settings/about", app.url()).href);
+    await openSettings(app, "About");
     const credit = app.getByText(`Based on ${config.credits.upstreamName}`);
     await expect(credit).toBeVisible();
     await expect(

@@ -6,6 +6,7 @@ import {
   composer,
   expect,
   openApp,
+  openSettings,
   sendMockedTurn,
   screenshot,
   test,
@@ -28,11 +29,11 @@ test.describe("foundations UX", () => {
         await expect(composer(page)).toBeInViewport();
         await screenshot(page, "foundations-thread");
 
-        await page.goto(new URL("/settings/general", page.url()).href);
-        await expect(page.getByRole("heading").first()).toBeVisible();
+        await openSettings(page);
+        await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
         await screenshot(page, "foundations-settings");
 
-        await page.goto(new URL("/settings/about", page.url()).href);
+        await openSettings(page, "About");
         await expect(page.getByText(/^Based on /)).toBeVisible();
         await screenshot(page, "foundations-about");
         await context.close();

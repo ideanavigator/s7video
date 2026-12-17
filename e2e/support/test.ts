@@ -142,6 +142,20 @@ export function composer(page: Page): Locator {
   return page.getByTestId("composer-editor");
 }
 
+/**
+ * Opens Settings from the sidebar, then a section by its name in the settings list. In-app
+ * navigation, not `page.goto`: a full load reboots the app behind its splash screen.
+ */
+export async function openSettings(page: Page, section?: string): Promise<void> {
+  if (!new URL(page.url()).pathname.startsWith("/settings")) {
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.waitForURL((url) => url.pathname.startsWith("/settings"));
+  }
+  if (section === undefined) return;
+  await page.getByRole("treeitem", { name: section, exact: true }).click();
+  await page.waitForURL((url) => url.pathname.startsWith(`/settings/${section.toLowerCase()}`));
+}
+
 /** The closing line of the `Replay (dev)` showcase turn. */
 export const REPLAY_REPLY = "This turn is a replay.";
 
