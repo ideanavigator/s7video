@@ -45,6 +45,8 @@ import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
+import { toEditorChatMenuItems } from "../components/chat/editorChatMenu.logic";
+import { useEditorShell } from "../editorShell";
 
 function failureToast(title: string, error: unknown) {
   toastManager.add(
@@ -63,6 +65,9 @@ export function useThreadActionMenu(input: {
   readonly onFind?: ((threadRef: ScopedThreadRef) => void) | undefined;
 }) {
   const { threadRef, projectCwd, onStartRename, onFind } = input;
+  // The editor shell says "chat" and leaves out the coding items (S7V-148).
+  const editorShell = useEditorShell();
+  const noun = editorShell ? "chat" : "thread";
   const router = useRouter();
   const projects = useProjects();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -130,7 +135,7 @@ export function useThreadActionMenu(input: {
       };
       const isRegeneratingTitle = thread.titleRegeneration != null;
       const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
-      const items = buildThreadActionMenuItems({
+      const threadItems = buildThreadActionMenuItems({
         canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
         canFind: onFind !== undefined,
         branch: thread.branch ?? null,
@@ -146,6 +151,7 @@ export function useThreadActionMenu(input: {
         snoozePresets,
         canTurnIntoProject: canTurnThreadIntoProject(threadRef),
       });
+      const items = editorShell ? toEditorChatMenuItems(threadItems) : threadItems;
       const clicked = await settlePromise(() => api.contextMenu.show(items, position));
       if (clicked._tag === "Failure" || clicked.value === null) return;
       const action: ThreadActionMenuId = clicked.value;
@@ -154,8 +160,8 @@ export function useThreadActionMenu(input: {
         !readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
       ) {
         failureToast(
-          "Thread action unavailable",
-          new Error("This connection cannot change threads."),
+          editorShell ? "Can't change this chat" : "Thread action unavailable",
+          new Error(`This connection cannot change ${noun}s.`),
         );
         return;
       }
@@ -228,10 +234,10 @@ export function useThreadActionMenu(input: {
           await reportFailure("Failed to wake thread", () => unsnoozeThread(threadRef));
           return;
         case "pin":
-          await reportFailure("Failed to pin thread", () => pinThread(threadRef));
+          await reportFailure(`Failed to pin ${noun}`, () => pinThread(threadRef));
           return;
         case "unpin": {
-          await reportFailure("Failed to unpin thread", () => confirmAndUnpinThread(threadRef));
+          await reportFailure(`Failed to unpin ${noun}`, () => confirmAndUnpinThread(threadRef));
           return;
         }
         case "auto-settle:enabled":
@@ -245,7 +251,7 @@ export function useThreadActionMenu(input: {
           return;
         case "regenerate-title":
           if (isRegeneratingTitle) return;
-          await reportFailure("Failed to regenerate thread title", () =>
+          await reportFailure(`Failed to regenerate ${noun} title`, () =>
             updateThreadMetadata({
               environmentId: threadRef.environmentId,
               input: { threadId: threadRef.threadId, regenerateTitle: true },
@@ -297,7 +303,11 @@ export function useThreadActionMenu(input: {
         case "archive": {
           if (confirmThreadArchive) {
             const confirmed = await settlePromise(() =>
-              api.dialogs.confirm(`Archive thread "${thread.title}"?`),
+              api.dialogs.confirm(
+                editorShell
+                  ? `Archive the chat "${thread.title}"?`
+                  : `Archive thread "${thread.title}"?`,
+              ),
             );
             if (confirmed._tag === "Failure" || !confirmed.value) return;
           }
@@ -309,7 +319,9 @@ export function useThreadActionMenu(input: {
           });
           if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
             failureToast(
-              didArchive ? "Thread archived, but navigation failed" : "Failed to archive thread",
+              didArchive
+                ? `${editorShell ? "Chat" : "Thread"} archived, but navigation failed`
+                : `Failed to archive ${noun}`,
               squashAtomCommandFailure(result),
             );
           }
@@ -320,8 +332,10 @@ export function useThreadActionMenu(input: {
             const confirmed = await settlePromise(() =>
               api.dialogs.confirm(
                 [
-                  `Delete thread "${thread.title}"?`,
-                  "This permanently clears conversation history for this thread.",
+                  editorShell
+                    ? `Delete the chat "${thread.title}"?`
+                    : `Delete thread "${thread.title}"?`,
+                  `This permanently clears conversation history for this ${noun}.`,
                 ].join("\n"),
                 { variant: "destructive" },
               ),
@@ -335,7 +349,7 @@ export function useThreadActionMenu(input: {
             // A missing thread means cleanup failed after deletion; deleteThread already toasted that failure.
             readThreadShell(threadRef) !== null
           ) {
-            failureToast("Failed to delete thread", squashAtomCommandFailure(deleted));
+            failureToast(`Failed to delete ${noun}`, squashAtomCommandFailure(deleted));
           }
           return;
         }

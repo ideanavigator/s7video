@@ -40,7 +40,11 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useEditorShell } from "../../editorShell";
-import { EditorChatBreadcrumbLead } from "./EditorChatBreadcrumb";
+import {
+  CHAT_BREADCRUMB_CONTAINER,
+  EditorChatBreadcrumbLead,
+  EditorNewChatButton,
+} from "./EditorChatBreadcrumb";
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -87,6 +91,8 @@ export const ChatHeader = memo(function ChatHeader({
   // The editor shell says "chat" and leads with Projects / <project> (S7V-148).
   const editorShell = useEditorShell();
   const chatNoun = editorShell ? "chat" : "thread";
+  const editorProject =
+    editorShell && activeProject && !activeProject.isScratch ? activeProject : null;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
@@ -293,10 +299,13 @@ export const ChatHeader = memo(function ChatHeader({
     >
       <WorkspaceBreadcrumb
         ariaLabel={editorShell ? "Chat breadcrumb" : "Thread breadcrumb"}
-        className="flex-1 overflow-clip [overflow-clip-margin:2px]"
+        className={cn(
+          "flex-1 overflow-clip [overflow-clip-margin:2px]",
+          editorProject && CHAT_BREADCRUMB_CONTAINER,
+        )}
       >
-        {editorShell && activeProject && !activeProject.isScratch ? (
-          <EditorChatBreadcrumbLead project={activeProject} onNewChat={onNewThreadInProject} />
+        {editorProject ? (
+          <EditorChatBreadcrumbLead project={editorProject} />
         ) : activeProject ? (
           <>
             <WorkspaceBreadcrumbItem className="shrink">
@@ -437,6 +446,9 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {editorProject ? (
+        <EditorNewChatButton project={editorProject} onNewChat={onNewThreadInProject} />
+      ) : null}
     </div>
   );
 });
