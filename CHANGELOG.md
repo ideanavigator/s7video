@@ -120,6 +120,8 @@ from; the per-ticket entries and how this file is compiled are in
   a short note and shows the version that fixed it. Review comments only answers them. (S7V-085)
 - Review your cut in one pass: leave comments with marks on the video, send them to the assistant
   to fix or review, and see which version fixed each one. (S7V-080)
+- The Mac installer can be signed with the developer's Apple Developer ID and checked by Apple, so it
+  opens without security warnings. (S7V-011)
 
 ### Changed
 

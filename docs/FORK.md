@@ -926,6 +926,28 @@ build failed its self-containment check. `undici` is now in `CLI_RUNTIME_EXTERNA
 - `scripts/build-desktop-artifact.ts`: `stageResourceMonitor` runs `cargo build` from the crate
   folder instead of the repo root, so rustup applies that pin.
 
+## Signed Mac build (S7V-011)
+
+`--signed` Mac builds sign with the Developer ID certificate in the developer's login keychain and
+notarise with a `notarytool` keychain profile (default `s7video-notary`), by name only; the recipe
+is [releasing-mac.md](engineering/releasing-mac.md). These upstream files differ:
+
+- `scripts/sign-macos.ts`: wraps electron-builder's options. In `Contents/Resources/{python,ffmpeg,engine}`
+  only Mach-O files are signed (found by header), programs with their folder's entitlements
+  (`scripts/lib/mac-signing.ts`) and libraries with none; everything else keeps upstream's options.
+  `S7VIDEO_MAC_SIGN_ADHOC=1` signs with `-` and no timestamp (the dry run), and gives bundled
+  programs disable-library-validation, because ad-hoc code has no Team ID for library validation.
+- `scripts/build-desktop-artifact.ts`: a signed Mac build first checks the keychain identity and the
+  notary profile (`resolveMacSigningPlan`) and passes the identity's hash as `mac.identity`;
+  `CSC_LINK` and Apple ID passwords are refused. After electron-builder (which notarises and staples
+  only the app) it signs the DMG with a timestamp, notarises and staples it, removes its stale
+  blockmap and runs `scripts/verify-mac-signing.ts`. `CSC_NAME=-` is an ad-hoc dry run with
+  `mac.notarize: false`. `signingBuildEnvironment` replaces upstream's list of scrubbed variables:
+  unsigned builds and the dry run drop every `CSC_*` and `APPLE_*` variable (upstream dropped five).
+- `scripts/build-desktop-artifact.test.ts`: new cases for the identity in the build config, the
+  scrubbed signing variables and the signed-build preflight (missing identity, missing notary
+  profile, wrong team, `CSC_LINK`, the dry run).
+
 ## Licensing (S7V-004)
 
 `LICENSE` is T3 Code's MIT licence with a second line, `Copyright (c) 2026 s7video contributors`.
