@@ -40,16 +40,16 @@ test.describe("network log", () => {
     // Browser side: the request is answered locally, so nothing leaves this computer.
     const recorder = new NetworkRecorder(testInfo.outputPath("unused.jsonl"));
     const { context, page } = await openApp(browser, { network: recorder });
-    await context.route("https://ingest.t3.codes/**", (route) =>
+    await context.route("https://app.t3.codes/**", (route) =>
       route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" } }),
     );
-    await page.evaluate(() => fetch("https://ingest.t3.codes/e", { method: "POST" }));
+    await page.evaluate(() => fetch("https://app.t3.codes/e", { method: "POST" }));
     await context.close();
     expect(findViolations(recorder.browser, { deny: DENIED })).toEqual([
       expect.objectContaining({ reason: "T3 service" }),
     ]);
 
-    // Server side: a Node process with the hook sends `Host: ingest.t3.codes` and a pingdotgg path
+    // Server side: a Node process with the hook sends `Host: app.t3.codes` and a pingdotgg path
     // to a local server.
     const local = NodeHttp.createServer((_request, response) => response.end("ok"));
     await new Promise<void>((listening) => local.listen(0, "127.0.0.1", listening));
@@ -62,7 +62,7 @@ test.describe("network log", () => {
         "--input-type=module",
         "-e",
         `import * as Http from "node:http";
-         await new Promise((done) => Http.get({ host: "127.0.0.1", port: ${port}, headers: { host: "ingest.t3.codes" } }, (r) => r.resume().on("end", done)));
+         await new Promise((done) => Http.get({ host: "127.0.0.1", port: ${port}, headers: { host: "app.t3.codes" } }, (r) => r.resume().on("end", done)));
          await (await fetch("http://127.0.0.1:${port}/pingdotgg/t3code/releases")).text();`,
       ],
       { env: { ...process.env, S7VIDEO_E2E_NETWORK_LOG: log }, stdio: "inherit" },

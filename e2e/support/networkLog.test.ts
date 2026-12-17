@@ -23,7 +23,7 @@ describe("network log", () => {
     expect(classify(browser("http://localhost:5733/api"), policy)).toEqual({ kind: "loopback" });
     expect(classify(browser("ws://127.0.0.1:13773/ws"), policy)).toEqual({ kind: "loopback" });
     expect(classify({ source: "server", host: "::1" }, policy)).toEqual({ kind: "loopback" });
-    expect(classify(browser("https://ingest.t3.codes/e"), policy)).toEqual({
+    expect(classify(browser("https://app.t3.codes/e"), policy)).toEqual({
       kind: "denied",
       reason: "T3 service",
     });
@@ -82,7 +82,7 @@ describe("network log edge cases", () => {
   it("should fail when the app contacts a denied host", () => {
     const requests = [
       browser("http://localhost:5733/"),
-      { source: "server", host: "ingest.t3.codes", url: "https://ingest.t3.codes/i/v0/e" },
+      { source: "server", host: "app.t3.codes", url: "https://app.t3.codes/i/v0/e" },
     ] satisfies NetworkRequest[];
     expect(findViolations(requests, { deny: DENIED })).toEqual([
       { request: requests[1], reason: "T3 service" },
