@@ -37,7 +37,9 @@ async function expectAccent(page: Page, theme: Theme) {
 test.describe("branding", () => {
   test("should show configured name and About credits", async ({ app }) => {
     const { config } = await loadBrandConfig();
-    await expect(app).toHaveTitle(new RegExp(config.app.productName));
+    // A white-label name may hold regexp characters ("s7video+", "A.B").
+    const name = config.app.productName.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    await expect(app).toHaveTitle(new RegExp(name));
 
     await openSettings(app, "About");
     const credit = app.getByText(`Based on ${config.credits.upstreamName}`);
