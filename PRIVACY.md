@@ -59,7 +59,8 @@ another size). These go to the same provider as the rest of the chat, only when 
 only for files in that project.
 
 If the project links a library, the agent can also ask for its listing: the library's name, brand
-colours, font family names, and each item's name, kind and length. It never gets the files' contents
+colours, font family names and weights, and each item's id (made from its file name), name, kind,
+length and whether its file is missing. It never gets the files' contents
 through this listing; bringing an item in copies the file into the project folder, where the rule
 above applies. The listing goes to the same provider, only when the agent asks, and only for the
 library the project links.

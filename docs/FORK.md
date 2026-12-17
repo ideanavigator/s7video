@@ -535,6 +535,24 @@ upstream files have small, additive edits:
   (`useChatMediaImport.ts`) and opens the Editor; other files stay chat attachments as upstream.
 - `client-runtime/package.json` exports `./state/media`.
 
+## Libraries (S7V-150)
+
+Libraries live in `apps/server/src/library/` (new code) and are linked from a video project's
+`project.json`. These upstream files have small, additive edits:
+
+- `mcp/McpInvocationContext.ts`: a `library` capability, an optional `libraryId` on the scope and
+  the `hiddenWithoutLibrary` predicate that hides `video_library_list` and `video_library_use`.
+- `mcp/McpSessionRegistry.ts`: `issue` copies the request's `libraryId` into the scope.
+- `orchestration-v2/ProviderSessionManager.ts`: when a session opens, a video project whose
+  library exists also gets the `library` capability and the pinned `libraryId`; the credential is
+  reissued when the pin differs. Tools are fixed per chat (PO, 2026-12-18).
+- `orchestration-v2/CheckpointService.ts`: `restore` runs inside `keepingLibraryLink`, so going
+  back to an earlier turn keeps the project's current library link.
+- `contracts/rpc.ts`, `contracts/clientRpcPermissions.ts`, `auth/RpcAuthorization.ts` and
+  `observability/RpcInstrumentation.ts`: the `library.*` methods. Readers list and look; changes
+  need operate; `addFiles` and `relink` also need filesystem read, like the media import.
+- `ws.ts` and `server.ts`: thin handlers and the `LibraryService` layer.
+
 ## Editor panel (S7V-029, S7V-030)
 
 The Editor is one more right-panel kind, `editor`, keyed by project. The panel itself is new code
