@@ -105,6 +105,15 @@ test.describe("editor sidebar UX", () => {
         await context.close();
       }
     }
+
+    // Unpinning from the sidebar takes the project out of Pinned, and the heading goes with it.
+    const last = await openApp(browser, { server, network, newThread: false });
+    const pinned = sidebar(last.page).getByRole("treeitem", { name: "Product teaser, project" });
+    await pinned.hover();
+    await sidebar(last.page).getByRole("button", { name: "Unpin Product teaser" }).click();
+    await expect(pinned).toHaveCount(0);
+    await expect(sidebar(last.page).getByRole("tree", { name: "Pinned" })).toHaveCount(0);
+    await last.context.close();
   });
 
   test("should go back to the projects list from the header", async ({ app }) => {
