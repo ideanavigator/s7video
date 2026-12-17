@@ -45,8 +45,11 @@ adds them.
 - Track and diff colours (video, text, sound effects, music; added and removed) are tokens too, so
   timelines and edit diffs follow the theme. So is the colour of review comments' marks
   (`comment.mark`), which their saved pictures keep. Project colours are the eight `project`
-  tokens; a project's colour comes from its id (`@t3tools/shared/projectColour`), so it is the
-  same on every screen and machine, and `brand:check` holds each to 3:1 on the sidebar and canvas.
+  tokens. A project stores its slot (`colour` on the project shell): a new project gets the
+  least-used one, so the first eight never share. A project without one falls back to a slot from
+  its id (`@t3tools/shared/projectColour`). `brand:check` holds each colour to 3:1 on the sidebar,
+  its hover and selected rows, surfaces and the canvas, and keeps every pair at least 0.12 apart
+  in OKLab so two projects never look alike at 12 px.
 - Fonts referenced by a theme are bundled with their licence file, or are system fonts.
 - New environment variables use the `S7VIDEO_` prefix. Upstream `T3CODE_*` names (for example
   `T3CODE_DEV_SEED`) keep working until the ticket that renames each one. Telemetry variables are

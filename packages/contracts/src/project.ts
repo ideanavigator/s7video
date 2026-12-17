@@ -44,6 +44,12 @@ export const ProjectScript = Schema.Struct({
 });
 export type ProjectScript = typeof ProjectScript.Type;
 
+/**
+ * The project's colour (S7V-148): a 1-based slot in the theme's `project` palette, given once when
+ * the project is created. Optional so older servers decode; clients fall back to one from the id.
+ */
+export const ProjectColour = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
+
 export const ProjectIconColor = Schema.Literals([
   "gray",
   "red",
@@ -163,6 +169,7 @@ export const Project = Schema.Struct({
   scripts: Schema.Array(ProjectScript),
   pinnedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   archivedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  colour: Schema.optional(ProjectColour),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   deletedAt: Schema.NullOr(IsoDateTime),
