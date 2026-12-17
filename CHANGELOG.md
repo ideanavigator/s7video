@@ -126,8 +126,9 @@ from; the per-ticket entries and how this file is compiled are in
   `test-results/ux/`. (S7V-019)
 - Keep a library per client or brand (logos, colours, fonts, templates, music); link one to each
   project and the assistant uses it. (S7V-150)
-- The sidebar shows New video project, Search, Projects, Libraries, pinned projects and your latest
-  chats from every project; every chat's header shows its project. (S7V-148)
+- The sidebar shows New video project, Search, Projects, Libraries, pinned projects and chats, and
+  your latest chats from every project, each in its project's own colour; every chat's header shows
+  its project. (S7V-148)
 
 ### Changed
 

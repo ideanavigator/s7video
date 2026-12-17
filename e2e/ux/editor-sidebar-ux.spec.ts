@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 s7video contributors
 // SPDX-License-Identifier: MIT
 // S7V-148 UX: the editor's sidebar with chats in three projects, one pinned, and the chat header's
-// breadcrumb, in both themes at both window sizes, into test-results/ux/editor-sidebar-*.png.
+// breadcrumb, also in a video project with the Editor beside the chat, in both themes at both
+// window sizes, into test-results/ux/editor-sidebar-*.png.
 import type { Page } from "playwright/test";
 
 import {
@@ -120,5 +121,53 @@ test.describe("editor sidebar UX", () => {
     await breadcrumb(app).getByRole("link", { name: "Projects" }).click();
     // The projects list stands in for the Projects page until S7V-149.
     await expect(app).toHaveURL(/\/settings\/projects/);
+  });
+
+  test("should keep the chat's name whole beside a video project's Editor", async ({
+    browser,
+    server,
+    network,
+  }) => {
+    test.setTimeout(240_000);
+    const chat = "Remove the long pauses";
+    const setup = await openApp(browser, { server, network, newThread: false });
+    await sidebar(setup.page).getByRole("button", { name: "New video project" }).first().click();
+    const dialog = setup.page.getByRole("dialog");
+    await dialog.getByText("New project", { exact: true }).first().click();
+    await setup.page.keyboard.type("Spring launch film");
+    await setup.page.keyboard.press("Enter");
+    // The palette confirms the new project before it closes.
+    await expect(dialog.getByText("Created Spring launch film")).toBeVisible();
+    await setup.page.keyboard.press("Escape");
+    await expect(composer(setup.page)).toBeVisible();
+    await sendMockedTurn(setup.page, chat);
+    await setup.context.close();
+
+    for (const size of SIZES) {
+      for (const theme of THEMES) {
+        const { context, page } = await openApp(browser, {
+          server,
+          network,
+          size,
+          theme,
+          newThread: false,
+        });
+        await recentRows(page).filter({ hasText: chat }).click();
+        await expect(
+          breadcrumb(page).getByRole("link", { name: "Open project Spring launch film" }),
+        ).toBeVisible();
+        await expect(breadcrumb(page).getByRole("link", { name: "Projects" })).toBeVisible();
+        const title = breadcrumb(page).getByText(chat, { exact: true });
+        await expect(title).toBeVisible();
+        expect(await title.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+          true,
+        );
+        await expect(
+          page.getByRole("button", { name: "New chat in Spring launch film" }),
+        ).toBeVisible();
+        await screenshot(page, "editor-sidebar-video-chat");
+        await context.close();
+      }
+    }
   });
 });
