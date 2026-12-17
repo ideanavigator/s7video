@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 s7video contributors
 // SPDX-License-Identifier: MIT
-// The editor's sidebar (S7V-148): Recents across every project, Pinned projects, and where the
-// top rows lead. Pure, so the list rules are tested without rendering.
+// The editor's sidebar (S7V-148): Pinned projects and chats, Recents across every project, and
+// where the top rows lead. Pure, so the list rules are tested without rendering.
 import { getThreadSortTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -38,16 +38,17 @@ export const projectKeyOf = (thread: Pick<RecentChatInput, "environmentId" | "pr
   `${thread.environmentId}:${thread.projectId}`;
 
 /**
- * Every chat from every project, newest first by the last message the editor sent: pinned chats
- * lead, then the rest. Archived and deleted chats, subagent chats shown under their parent, and
- * chats whose project is gone are left out.
+ * Every chat from every project, newest first by the last message the editor sent, split as the
+ * sidebar shows them: pinned chats go under Pinned (newest pin first), the rest are Recents.
+ * Archived and deleted chats, subagent chats shown under their parent, and chats whose project is
+ * gone are left out.
  */
-export function selectRecentChats<T extends RecentChatInput>(input: {
+export function selectChats<T extends RecentChatInput>(input: {
   readonly threads: ReadonlyArray<T>;
   /** `environmentId:projectId` of every project the app knows. */
   readonly projectKeys: ReadonlySet<string>;
   readonly delegatedUnderParent: ReadonlySet<string>;
-}): T[] {
+}): { readonly pinned: T[]; readonly recents: T[] } {
   const newestFirst = (left: T, right: T) =>
     getThreadSortTimestamp(right, "updated_at") - getThreadSortTimestamp(left, "updated_at") ||
     Date.parse(right.createdAt) - Date.parse(left.createdAt) ||
@@ -57,10 +58,16 @@ export function selectRecentChats<T extends RecentChatInput>(input: {
     null,
     input.delegatedUnderParent,
   ).filter((thread) => thread.deletedAt === null && input.projectKeys.has(projectKeyOf(thread)));
-  return [
-    ...visible.filter((thread) => thread.pinnedAt != null).toSorted(newestFirst),
-    ...visible.filter((thread) => thread.pinnedAt == null).toSorted(newestFirst),
-  ];
+  return {
+    pinned: visible
+      .filter((thread) => thread.pinnedAt != null)
+      .toSorted(
+        (left, right) =>
+          Date.parse(right.pinnedAt ?? "") - Date.parse(left.pinnedAt ?? "") ||
+          newestFirst(left, right),
+      ),
+    recents: visible.filter((thread) => thread.pinnedAt == null).toSorted(newestFirst),
+  };
 }
 
 /**

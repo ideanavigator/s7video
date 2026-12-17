@@ -1,11 +1,15 @@
 // SPDX-FileCopyrightText: 2026 s7video contributors
 // SPDX-License-Identifier: MIT
 // The editor's sidebar (S7V-148), shown instead of T3 Code's in the s7video build: New video
-// project, Search, Projects and Libraries, then pinned projects and the latest chats from every
-// project. T3 Code's sidebar (Sidebar.tsx) stays for code-only builds and the Developer setting.
+// project, Search, Projects and Libraries, then pinned projects and chats, and the latest chats
+// from every project. T3 Code's sidebar (Sidebar.tsx) stays for code-only builds and the
+// Developer setting.
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -17,7 +21,6 @@ import {
   FolderKanbanIcon,
   LibraryIcon,
   MoreHorizontalIcon,
-  PinIcon,
   PinOffIcon,
   PlusIcon,
   SearchIcon,
@@ -61,6 +64,7 @@ import { primaryServerKeybindingsAtom } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
 import { useUiStateStore } from "../../uiStateStore";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../../terminalUiStateStore";
 import { buildThreadRouteParams, resolveActiveThreadRouteRef } from "../../threadRoutes";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
@@ -92,8 +96,8 @@ import {
   pageRecentChats,
   projectKeyOf,
   recentChatKey,
+  selectChats,
   selectPinnedProjects,
-  selectRecentChats,
 } from "./EditorSidebar.logic";
 import { SidebarChromeHeader } from "./SidebarChrome";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
@@ -142,13 +146,14 @@ function EditorNav() {
   return (
     <SidebarMenu aria-label="Go to">
       <SidebarMenuItem>
-        <SidebarMenuButton onClick={startNewVideoProject}>
+        <SidebarMenuButton variant="nav" onClick={startNewVideoProject}>
           <PlusIcon />
           <span>New video project</span>
         </SidebarMenuButton>
       </SidebarMenuItem>
       <SidebarMenuItem>
         <SidebarMenuButton
+          variant="nav"
           onClick={openSearch}
           aria-label={searchShortcut ? `Search (${searchShortcut})` : "Search"}
         >
@@ -159,7 +164,11 @@ function EditorNav() {
       </SidebarMenuItem>
       <SidebarMenuItem>
         <SidebarMenuButton
-          isActive={pathname === "/projects" || pathname === "/projects/"}
+          variant="nav"
+          isActive={
+            pathname === EDITOR_SIDEBAR_PATHS.projects ||
+            pathname === `${EDITOR_SIDEBAR_PATHS.projects}/`
+          }
           render={<Link to={EDITOR_SIDEBAR_PATHS.projects} onClick={closeOnMobile} />}
         >
           <FolderKanbanIcon />
@@ -185,6 +194,7 @@ function EditorNav() {
       </SidebarMenuItem>
       <SidebarMenuItem>
         <SidebarMenuButton
+          variant="nav"
           isActive={pathname === EDITOR_SIDEBAR_PATHS.libraries}
           render={<Link to={EDITOR_SIDEBAR_PATHS.libraries} onClick={closeOnMobile} />}
         >
@@ -204,7 +214,6 @@ function PinnedProjectRow(props: {
 }) {
   const { group } = props;
   const rowId = `pinned:${group.projectKey}`;
-  const swatchProjectId = group.memberProjects[0]?.id ?? group.id;
   return (
     <li className="group/pinned-row relative">
       <div
@@ -222,7 +231,7 @@ function PinnedProjectRow(props: {
           }
         }}
       >
-        <ProjectSwatch projectId={swatchProjectId} />
+        <ProjectSwatch project={group} />
         <span className="min-w-0 flex-1 truncate" dir={textDirection(group.displayName)}>
           {group.displayName}
         </span>
@@ -253,40 +262,6 @@ function PinnedProjectRow(props: {
   );
 }
 
-function PinnedProjects() {
-  const router = useRouter();
-  const { isMobile, setOpenMobile } = useSidebar();
-  const groups = useSidebarProjectGroups();
-  const { canPinProjectGroup, setProjectGroupPinned } = useProjectPin();
-  const pinned = selectPinnedProjects(groups);
-  if (pinned.length === 0) return null;
-  const openProject = (group: SidebarProjectSnapshot) => {
-    if (isMobile) setOpenMobile(false);
-    void router.navigate({ to: "/projects/$projectKey", params: { projectKey: group.projectKey } });
-  };
-  return (
-    <SidebarGroup>
-      <SectionLabel id="editor-sidebar-pinned">Pinned</SectionLabel>
-      <ul
-        ref={attachSidebarTree}
-        role="tree"
-        aria-labelledby="editor-sidebar-pinned"
-        className="flex flex-col gap-0.5"
-      >
-        {pinned.map((group) => (
-          <PinnedProjectRow
-            key={group.projectKey}
-            group={group}
-            canUnpin={canPinProjectGroup(group)}
-            onOpen={openProject}
-            onUnpin={(target) => setProjectGroupPinned(target, false)}
-          />
-        ))}
-      </ul>
-    </SidebarGroup>
-  );
-}
-
 type ChatState = "working" | "needs-you" | "new-reply" | null;
 
 const CHAT_STATE_LABEL: Record<Exclude<ChatState, null>, string> = {
@@ -302,9 +277,11 @@ function chatState(thread: EnvironmentThreadShell, lastVisitedAt: string | undef
   return hasUnseenCompletion({ ...thread, lastVisitedAt }) ? "new-reply" : null;
 }
 
-function RecentChatRow(props: {
+function ChatRow(props: {
   readonly thread: EnvironmentThreadShell;
-  readonly projectName: string;
+  readonly project: EnvironmentProject | undefined;
+  /** Marks rows of the Recents list, for tests and the end-to-end spec. */
+  readonly inRecents: boolean;
   readonly isActive: boolean;
   readonly isRenaming: boolean;
   readonly onOpen: (threadRef: ScopedThreadRef) => void;
@@ -323,6 +300,8 @@ function RecentChatRow(props: {
     resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt),
   );
   const canOperate = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
+  const projectName = props.project?.isScratch ? "No project" : (props.project?.title ?? "");
+  const colouredProject = props.project ?? { id: thread.projectId };
   const openMenuAt = (event: ReactMouseEvent<HTMLElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     props.onMenu(threadRef, { x: rect.left, y: rect.bottom + 4 });
@@ -337,107 +316,125 @@ function RecentChatRow(props: {
       props.onStartRename(threadRef);
     }
   };
+  const rowClassName = cn(
+    "flex h-8 items-center gap-2 rounded-md px-2.5 text-sm text-sidebar-foreground outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+    props.isActive && "bg-sidebar-row-selected font-medium",
+  );
+  // The row keeps its tree id while renaming, so focus comes back to it when the input goes.
   if (props.isRenaming) {
     return (
-      <li className="flex h-8 items-center gap-2 px-2.5">
-        <ProjectSwatch projectId={thread.projectId} />
-        <input
-          autoFocus
-          dir="auto"
-          aria-label="Chat name"
-          defaultValue={thread.title}
-          className="min-w-0 flex-1 rounded-sm bg-transparent text-sm text-sidebar-foreground outline-none ring-1 ring-inset ring-ring/50 focus:ring-ring"
-          onFocus={(event) => event.currentTarget.select()}
-          onBlur={(event) =>
-            props.onCommitRename(threadRef, event.currentTarget.value, thread.title)
-          }
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
-            if (event.key === "Enter") event.currentTarget.blur();
-            else if (event.key === "Escape") props.onCancelRename();
-          }}
-        />
+      <li>
+        <div
+          role="treeitem"
+          tabIndex={-1}
+          data-sidebar-row={key}
+          data-recent-chat={props.inRecents ? key : undefined}
+          aria-label={`Renaming ${thread.title}`}
+          className={rowClassName}
+        >
+          <ProjectSwatch project={colouredProject} />
+          <input
+            autoFocus
+            dir="auto"
+            aria-label="Chat name"
+            defaultValue={thread.title}
+            className="min-w-0 flex-1 rounded-sm bg-transparent text-sm text-sidebar-foreground outline-none ring-1 ring-inset ring-ring/50 focus:ring-ring"
+            onFocus={(event) => event.currentTarget.select()}
+            onBlur={(event) =>
+              props.onCommitRename(threadRef, event.currentTarget.value, thread.title)
+            }
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Enter") event.currentTarget.blur();
+              else if (event.key === "Escape") props.onCancelRename();
+            }}
+          />
+        </div>
       </li>
     );
   }
   return (
-    <li className="group/recent-row relative">
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <div
-              role="treeitem"
-              tabIndex={-1}
-              data-sidebar-row={key}
-              data-recent-chat={key}
-              aria-current={props.isActive ? "page" : undefined}
-              aria-label={`${thread.title}, in ${props.projectName}${state ? `, ${CHAT_STATE_LABEL[state]}` : ""}`}
-              className={cn(
-                "flex h-8 cursor-pointer items-center gap-2 rounded-md px-2.5 text-sm text-sidebar-foreground outline-hidden hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                props.isActive && "bg-sidebar-row-selected font-medium",
-              )}
-              onClick={() => props.onOpen(threadRef)}
-              onKeyDown={onKeyDown}
-              onContextMenu={(event) => {
-                event.preventDefault();
-                props.onMenu(threadRef, { x: event.clientX, y: event.clientY });
-              }}
-            />
-          }
-        >
-          <ProjectSwatch projectId={thread.projectId} />
-          <span className="min-w-0 flex-1 truncate" dir={textDirection(thread.title)}>
-            {thread.title}
-          </span>
-          {thread.pinnedAt != null ? (
-            <PinIcon aria-hidden className="size-3 shrink-0 text-sidebar-muted-foreground" />
-          ) : null}
-          {state ? (
-            <span
-              aria-hidden
-              data-chat-state={state}
-              className={cn(
-                "size-1.5 shrink-0 rounded-full group-hover/recent-row:hidden group-focus-within/recent-row:hidden",
-                state === "working" && "bg-info-foreground",
-                state === "needs-you" && "bg-warning-foreground",
-                state === "new-reply" && "bg-success-foreground",
-              )}
-            />
-          ) : null}
-          <span className="hidden shrink-0 items-center group-hover/recent-row:flex group-focus-within/recent-row:flex">
-            <Button
-              aria-label={`More for ${thread.title}`}
-              aria-haspopup="menu"
-              size="icon-sm"
-              variant="ghost-muted"
-              onClick={(event) => {
-                event.stopPropagation();
-                openMenuAt(event);
-              }}
+    <li className="group/chat-row relative">
+      <div
+        role="treeitem"
+        tabIndex={-1}
+        data-sidebar-row={key}
+        data-recent-chat={props.inRecents ? key : undefined}
+        aria-current={props.isActive ? "page" : undefined}
+        aria-label={`${thread.title}, in ${projectName}${state ? `, ${CHAT_STATE_LABEL[state]}` : ""}`}
+        className={cn(rowClassName, "cursor-pointer hover:bg-sidebar-row-hover")}
+        onClick={() => props.onOpen(threadRef)}
+        onKeyDown={onKeyDown}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          props.onMenu(threadRef, { x: event.clientX, y: event.clientY });
+        }}
+      >
+        <Tooltip>
+          <TooltipTrigger
+            render={<span className="flex min-w-0 flex-1 items-center gap-2 self-stretch" />}
+          >
+            <ProjectSwatch project={colouredProject} />
+            <span className="min-w-0 flex-1 truncate" dir={textDirection(thread.title)}>
+              {thread.title}
+            </span>
+            {state ? (
+              <span
+                aria-hidden
+                data-chat-state={state}
+                className={cn(
+                  "size-1.5 shrink-0 rounded-full group-hover/chat-row:hidden group-focus-within/chat-row:hidden",
+                  state === "working" && "bg-info-foreground",
+                  state === "needs-you" && "bg-warning-foreground",
+                  state === "new-reply" && "bg-success-foreground",
+                )}
+              />
+            ) : null}
+          </TooltipTrigger>
+          <TooltipPopup side="right">
+            <div className="max-w-72">
+              <div className="font-medium break-words">{thread.title}</div>
+              <div className="flex items-center gap-1.5 text-muted-foreground">
+                <ProjectSwatch project={colouredProject} className="size-2.5" />
+                {projectName}
+              </div>
+              {state ? <div data-chat-state-label>{CHAT_STATE_LABEL[state]}</div> : null}
+            </div>
+          </TooltipPopup>
+        </Tooltip>
+        <span className="hidden shrink-0 items-center group-hover/chat-row:flex group-focus-within/chat-row:flex">
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  aria-label={`More for ${thread.title}`}
+                  aria-haspopup="menu"
+                  size="icon-sm"
+                  variant="ghost-muted"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    openMenuAt(event);
+                  }}
+                />
+              }
             >
               <MoreHorizontalIcon />
-            </Button>
-          </span>
-        </TooltipTrigger>
-        <TooltipPopup side="right">
-          <div className="max-w-72">
-            <div className="font-medium break-words">{thread.title}</div>
-            <div className="flex items-center gap-1.5 text-muted-foreground">
-              <ProjectSwatch projectId={thread.projectId} className="size-2.5" />
-              {props.projectName}
-            </div>
-          </div>
-        </TooltipPopup>
-      </Tooltip>
+            </TooltipTrigger>
+            <TooltipPopup side="right">Rename, pin or archive</TooltipPopup>
+          </Tooltip>
+        </span>
+      </div>
     </li>
   );
 }
 
-function RecentChats() {
+function SidebarChats() {
   const router = useRouter();
   const { isMobile, setOpenMobile } = useSidebar();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const projects = useProjects();
+  const groups = useSidebarProjectGroups();
+  const { canPinProjectGroup, setProjectGroupPinned } = useProjectPin();
   const threads = useQuietThreadShells();
   const delegatedUnderParent = useDelegatedUnderParent();
   const ready = useAllEnvironmentProjectSnapshotsReady();
@@ -450,18 +447,24 @@ function RecentChats() {
   const routeDraft = useComposerDraftStore((store) =>
     routeTarget?.kind === "draft" ? store.getDraftSession(routeTarget.draftId) : null,
   );
+  const routeRef = resolveActiveThreadRouteRef(routeTarget, routeDraft);
+  const routeTerminalOpen = useTerminalUiStateStore((store) =>
+    routeRef
+      ? selectThreadTerminalUiState(store.terminalUiStateByThreadKey, routeRef).terminalOpen
+      : false,
+  );
   const [visibleCount, setVisibleCount] = useState(RECENTS_PAGE_SIZE);
   const [renamingKey, setRenamingKey] = useState<string | null>(null);
 
-  const projectByKey = new Map<string, (typeof projects)[number]>(
+  const projectByKey = new Map<string, EnvironmentProject>(
     projects.map((project) => [`${project.environmentId}:${project.id}`, project] as const),
   );
-  const chats = selectRecentChats({
+  const pinnedProjects = selectPinnedProjects(groups);
+  const { pinned: pinnedChats, recents } = selectChats({
     threads,
     projectKeys: new Set(projectByKey.keys()),
     delegatedUnderParent,
   });
-  const routeRef = resolveActiveThreadRouteRef(routeTarget, routeDraft);
   // A subagent's chat highlights the chat it belongs to.
   const activeKey =
     routeRef === null
@@ -472,15 +475,23 @@ function RecentChats() {
             resolveSidebarRowThreadId(routeRef.threadId, routeRef.environmentId, threads),
           ),
         );
-  const { shown, hiddenCount } = pageRecentChats({ chats, visibleCount, activeKey });
-  const orderedKeys = shown.map(recentChatKey);
+  const { shown, hiddenCount } = pageRecentChats({ chats: recents, visibleCount, activeKey });
+  const listed = [...pinnedChats, ...shown];
+  const orderedKeys = listed.map(recentChatKey);
 
-  const openChat = (threadRef: ScopedThreadRef) => {
+  const closeOnMobile = () => {
     if (isMobile) setOpenMobile(false);
+  };
+  const openChat = (threadRef: ScopedThreadRef) => {
+    closeOnMobile();
     void router.navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(threadRef),
     });
+  };
+  const openProject = (group: SidebarProjectSnapshot) => {
+    closeOnMobile();
+    void router.navigate({ to: "/projects/$projectKey", params: { projectKey: group.projectKey } });
   };
 
   // Next and previous chat, and Mod+1..9, walk the chats as listed, as in T3 Code's sidebar.
@@ -493,6 +504,7 @@ function RecentChats() {
         platform: navigator.platform,
         context: {
           terminalFocus: isTerminalFocused(),
+          terminalOpen: routeTerminalOpen,
           modelPickerOpen: isModelPickerOpen(),
           isWeb: !isElectron,
           isDesktop: isElectron,
@@ -511,7 +523,7 @@ function RecentChats() {
             ? (orderedKeys[jumpIndex] ?? null)
             : null;
       const target =
-        targetKey === null ? undefined : shown.find((chat) => recentChatKey(chat) === targetKey);
+        targetKey === null ? undefined : listed.find((chat) => recentChatKey(chat) === targetKey);
       if (target === undefined) return;
       event.preventDefault();
       event.stopPropagation();
@@ -522,7 +534,7 @@ function RecentChats() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeKey, keybindings, orderedKeys, router, shown]);
+  }, [activeKey, keybindings, listed, orderedKeys, routeTerminalOpen, router]);
 
   const commitRename = (threadRef: ScopedThreadRef, title: string, original: string) => {
     setRenamingKey(null);
@@ -545,7 +557,7 @@ function RecentChats() {
   const showMenu = (threadRef: ScopedThreadRef, position: { x: number; y: number }) => {
     void (async () => {
       const api = readLocalApi();
-      const thread = chats.find((chat) => recentChatKey(chat) === scopedThreadKey(threadRef));
+      const thread = listed.find((chat) => recentChatKey(chat) === scopedThreadKey(threadRef));
       if (!api || !thread) return;
       if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) {
         failureToast("Can't change this chat", new Error("This connection can't change chats."));
@@ -604,60 +616,88 @@ function RecentChats() {
     })();
   };
 
+  const chatRow = (thread: EnvironmentThreadShell, inRecents: boolean) => {
+    const key = recentChatKey(thread);
+    return (
+      <ChatRow
+        key={key}
+        thread={thread}
+        project={projectByKey.get(projectKeyOf(thread))}
+        inRecents={inRecents}
+        isActive={key === activeKey}
+        isRenaming={key === renamingKey}
+        onOpen={openChat}
+        onMenu={showMenu}
+        onStartRename={(threadRef) => setRenamingKey(scopedThreadKey(threadRef))}
+        onCommitRename={commitRename}
+        onCancelRename={() => setRenamingKey(null)}
+      />
+    );
+  };
+
   return (
-    <SidebarGroup>
-      <SectionLabel id="editor-sidebar-recents">Recents</SectionLabel>
-      {!ready && chats.length === 0 ? (
-        <div aria-hidden className="flex flex-col gap-2 px-2.5 py-1">
-          <Skeleton className="h-4 w-4/5" />
-          <Skeleton className="h-4 w-3/5" />
-          <Skeleton className="h-4 w-2/3" />
-        </div>
-      ) : chats.length === 0 ? (
-        <p className="px-2.5 py-1 text-sm text-sidebar-muted-foreground">
-          Your chats will show here.
-        </p>
-      ) : (
-        <>
+    <>
+      {pinnedProjects.length > 0 || pinnedChats.length > 0 ? (
+        <SidebarGroup>
+          <SectionLabel id="editor-sidebar-pinned">Pinned</SectionLabel>
           <ul
             ref={attachSidebarTree}
             role="tree"
-            aria-labelledby="editor-sidebar-recents"
+            aria-labelledby="editor-sidebar-pinned"
             className="flex flex-col gap-0.5"
           >
-            {shown.map((thread) => {
-              const key = recentChatKey(thread);
-              const project = projectByKey.get(projectKeyOf(thread));
-              return (
-                <RecentChatRow
-                  key={key}
-                  thread={thread}
-                  projectName={project?.isScratch ? "No project" : (project?.title ?? "")}
-                  isActive={key === activeKey}
-                  isRenaming={key === renamingKey}
-                  onOpen={openChat}
-                  onMenu={showMenu}
-                  onStartRename={(threadRef) => setRenamingKey(scopedThreadKey(threadRef))}
-                  onCommitRename={commitRename}
-                  onCancelRename={() => setRenamingKey(null)}
-                />
-              );
-            })}
+            {pinnedProjects.map((group) => (
+              <PinnedProjectRow
+                key={group.projectKey}
+                group={group}
+                canUnpin={canPinProjectGroup(group)}
+                onOpen={openProject}
+                onUnpin={(target) => setProjectGroupPinned(target, false)}
+              />
+            ))}
+            {pinnedChats.map((thread) => chatRow(thread, false))}
           </ul>
-          {hiddenCount > 0 ? (
-            <div className="px-0.5 pt-1">
-              <Button
-                size="compact"
-                variant="ghost-muted"
-                onClick={() => setVisibleCount((count) => count + RECENTS_PAGE_SIZE)}
-              >
-                Show more
-              </Button>
+        </SidebarGroup>
+      ) : null}
+      {recents.length === 0 && pinnedChats.length > 0 ? null : (
+        <SidebarGroup>
+          <SectionLabel id="editor-sidebar-recents">Recents</SectionLabel>
+          {!ready && recents.length === 0 ? (
+            <div aria-hidden className="flex flex-col gap-2 px-2.5 py-1">
+              <Skeleton className="h-4 w-4/5" />
+              <Skeleton className="h-4 w-3/5" />
+              <Skeleton className="h-4 w-2/3" />
             </div>
-          ) : null}
-        </>
+          ) : recents.length === 0 ? (
+            <p className="px-2.5 py-1 text-sm text-sidebar-muted-foreground">
+              Your chats will show here.
+            </p>
+          ) : (
+            <>
+              <ul
+                ref={attachSidebarTree}
+                role="tree"
+                aria-labelledby="editor-sidebar-recents"
+                className="flex flex-col gap-0.5"
+              >
+                {shown.map((thread) => chatRow(thread, true))}
+              </ul>
+              {hiddenCount > 0 ? (
+                <div className="px-0.5 pt-1">
+                  <Button
+                    size="compact"
+                    variant="ghost-muted"
+                    onClick={() => setVisibleCount((count) => count + RECENTS_PAGE_SIZE)}
+                  >
+                    Show more
+                  </Button>
+                </div>
+              ) : null}
+            </>
+          )}
+        </SidebarGroup>
       )}
-    </SidebarGroup>
+    </>
   );
 }
 
@@ -675,6 +715,7 @@ function EditorSidebarFooter() {
               render={
                 <SidebarMenuButton
                   aria-label="Settings"
+                  variant="nav"
                   size="icon"
                   onClick={() => {
                     if (isMobile) setOpenMobile(false);
@@ -707,8 +748,7 @@ export default function EditorSidebar() {
           </SidebarGroup>
         }
       >
-        <PinnedProjects />
-        <RecentChats />
+        <SidebarChats />
       </SidebarContent>
       <EditorSidebarFooter />
     </>

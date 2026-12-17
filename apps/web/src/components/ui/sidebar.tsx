@@ -728,6 +728,8 @@ const sidebarMenuButtonVariants = cva(
       },
       variant: {
         default: "font-medium text-sidebar-muted-foreground/80",
+        // Full-contrast rows for primary navigation (s7video's editor sidebar, S7V-148).
+        nav: "font-medium text-sidebar-foreground",
         outline: "bg-sidebar-control-surface ring-1 ring-sidebar-border",
       },
     },

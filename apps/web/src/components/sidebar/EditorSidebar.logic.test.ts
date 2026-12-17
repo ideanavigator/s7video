@@ -8,7 +8,7 @@ import {
   pageRecentChats,
   recentChatKey,
   selectPinnedProjects,
-  selectRecentChats,
+  selectChats,
   type RecentChatInput,
 } from "./EditorSidebar.logic";
 
@@ -40,9 +40,9 @@ const projectKeys = (...projects: string[]) =>
 const NONE: ReadonlySet<string> = new Set();
 const ids = (chats: ReadonlyArray<RecentChatInput>) => chats.map((chat) => chat.id);
 
-describe("selectRecentChats", () => {
+describe("selectChats", () => {
   it("recents should merge chats from all projects newest first", () => {
-    const recents = selectRecentChats({
+    const { recents } = selectChats({
       threads: [
         chat("spring-cut", "spring", "2026-12-10T10:00:00.000Z"),
         chat("founder-captions", "founder", "2026-12-12T10:00:00.000Z"),
@@ -61,7 +61,7 @@ describe("selectRecentChats", () => {
   });
 
   it("should put a new chat with no message by when it was made", () => {
-    const recents = selectRecentChats({
+    const { recents } = selectChats({
       threads: [
         chat("older", "spring", "2026-12-10T10:00:00.000Z"),
         chat("brand-new", "spring", null, {
@@ -75,24 +75,28 @@ describe("selectRecentChats", () => {
     expect(ids(recents)).toEqual(["brand-new", "older"]);
   });
 
-  it("should lead with pinned chats", () => {
-    const recents = selectRecentChats({
+  it("should put pinned chats under Pinned, newest pin first, and keep Recents newest first", () => {
+    const { pinned, recents } = selectChats({
       threads: [
         chat("newest", "spring", "2026-12-13T10:00:00.000Z"),
-        chat("pinned", "teaser", "2026-12-01T10:00:00.000Z", {
+        chat("pinned-first", "teaser", "2026-12-01T10:00:00.000Z", {
           pinnedAt: "2026-12-02T10:00:00.000Z",
+        }),
+        chat("pinned-later", "spring", "2026-11-01T10:00:00.000Z", {
+          pinnedAt: "2026-12-05T10:00:00.000Z",
         }),
       ],
       projectKeys: projectKeys("spring", "teaser"),
       delegatedUnderParent: NONE,
     });
-    expect(ids(recents)).toEqual(["pinned", "newest"]);
+    expect(ids(pinned)).toEqual(["pinned-later", "pinned-first"]);
+    expect(ids(recents)).toEqual(["newest"]);
   });
 });
 
-describe("selectRecentChats edge cases", () => {
+describe("selectChats edge cases", () => {
   it("should drop chats of a deleted project", () => {
-    const recents = selectRecentChats({
+    const { recents } = selectChats({
       threads: [
         chat("kept", "spring", "2026-12-10T10:00:00.000Z"),
         chat("orphan", "removed-project", "2026-12-12T10:00:00.000Z"),
@@ -112,7 +116,7 @@ describe("selectRecentChats edge cases", () => {
         relationshipToParent: "subagent",
       },
     });
-    const recents = selectRecentChats({
+    const { recents } = selectChats({
       threads: [
         parent,
         child,
@@ -138,7 +142,7 @@ describe("selectRecentChats edge cases", () => {
       ),
     );
     const keys = projectKeys(...Array.from({ length: 50 }, (_, index) => `project-${index}`));
-    const recents = selectRecentChats({ threads, projectKeys: keys, delegatedUnderParent: NONE });
+    const { recents } = selectChats({ threads, projectKeys: keys, delegatedUnderParent: NONE });
     expect(recents).toHaveLength(500);
     expect(recents[0]!.id).toBe("chat-499");
 

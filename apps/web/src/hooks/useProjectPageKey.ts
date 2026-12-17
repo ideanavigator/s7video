@@ -13,11 +13,10 @@ import { usePrimaryEnvironmentId } from "../state/environments";
 import { useClientSettings } from "./useSettings";
 
 /** The `$projectKey` of a project's page (`/projects/$projectKey`), as the sidebar groups it. */
-export function useProjectPageKey(project: EnvironmentProject | null): string | null {
+export function useProjectPageKey(project: EnvironmentProject): string {
   const projects = useProjects();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const settings = useClientSettings(selectProjectGroupingSettings);
-  if (project === null) return null;
   return (
     buildPhysicalToLogicalProjectKeyMap({ projects, settings, primaryEnvironmentId }).get(
       derivePhysicalProjectKey(project),
