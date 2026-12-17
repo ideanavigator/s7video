@@ -120,9 +120,10 @@ from; the per-ticket entries and how this file is compiled are in
   a short note and shows the version that fixed it. Review comments only answers them. (S7V-085)
 - Review your cut in one pass: leave comments with marks on the video, send them to the assistant
   to fix or review, and see which version fixed each one. (S7V-080)
-- `pnpm e2e`: end-to-end checks on the web build in a throwaway data folder with free replayed
-  turns, a network log that fails on T3, Clerk or analytics hosts and lists every host reached, and
-  dark and light screenshots at both window sizes in `test-results/ux/`. (S7V-019)
+- `pnpm e2e`: end-to-end checks on the web build in a throwaway data folder with a sample project
+  and free replayed turns, a network log of the browser and the server's Node processes that fails
+  on T3, Clerk or analytics hosts, and dark and light screenshots at both window sizes in
+  `test-results/ux/`. (S7V-019)
 
 ### Changed
 
