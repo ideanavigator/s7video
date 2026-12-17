@@ -66,7 +66,7 @@ import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
-import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import {
   ProviderAuthCancelInput,
   ProviderAuthCompleteInput,
@@ -392,6 +392,24 @@ import {
   MediaRelinkInput,
 } from "./media.ts";
 import {
+  Library,
+  LibraryAddFilesEvent,
+  LibraryAddFilesInput,
+  LibraryCreateInput,
+  LibraryDeleteInput,
+  LibraryDeleteResult,
+  LibraryError,
+  LibraryInput,
+  LibraryItemInput,
+  LibraryLinkProjectInput,
+  LibraryProjectInput,
+  LibraryProjectLink,
+  LibraryRelinkInput,
+  LibraryRenameInput,
+  LibrarySetBrandColoursInput,
+  LibrarySummary,
+} from "./library.ts";
+import {
   EditApplyInput,
   EditOpError,
   EditHistoryCleanInput,
@@ -705,6 +723,19 @@ export const WS_METHODS = {
   mediaList: "media.list",
   mediaSubscribe: "media.subscribe",
   mediaRelink: "media.relink",
+  // Libraries (S7V-150, ADR-009)
+  libraryList: "library.list",
+  libraryGet: "library.get",
+  libraryCreate: "library.create",
+  libraryRename: "library.rename",
+  libraryDelete: "library.delete",
+  libraryAddFiles: "library.addFiles",
+  libraryRemoveItem: "library.removeItem",
+  librarySetBrandColours: "library.setBrandColours",
+  libraryRelink: "library.relink",
+  libraryLinkProject: "library.linkProject",
+  libraryLinkedProjects: "library.linkedProjects",
+  libraryProjectLink: "library.projectLink",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2288,6 +2319,69 @@ const WsMediaRelinkRpc = Rpc.make(WS_METHODS.mediaRelink, {
   error: MediaRpcError,
 });
 
+// Libraries (S7V-150). A link changed here applies in the project's next new chat.
+const LibraryRpcError = Schema.Union([LibraryError, EnvironmentAuthorizationError]);
+const WsLibraryListRpc = Rpc.make(WS_METHODS.libraryList, {
+  success: Schema.Array(LibrarySummary),
+  error: LibraryRpcError,
+});
+const WsLibraryGetRpc = Rpc.make(WS_METHODS.libraryGet, {
+  payload: LibraryInput,
+  success: Library,
+  error: LibraryRpcError,
+});
+const WsLibraryCreateRpc = Rpc.make(WS_METHODS.libraryCreate, {
+  payload: LibraryCreateInput,
+  success: Library,
+  error: LibraryRpcError,
+});
+const WsLibraryRenameRpc = Rpc.make(WS_METHODS.libraryRename, {
+  payload: LibraryRenameInput,
+  success: Library,
+  error: LibraryRpcError,
+});
+const WsLibraryDeleteRpc = Rpc.make(WS_METHODS.libraryDelete, {
+  payload: LibraryDeleteInput,
+  success: LibraryDeleteResult,
+  error: LibraryRpcError,
+});
+const WsLibraryAddFilesRpc = Rpc.make(WS_METHODS.libraryAddFiles, {
+  payload: LibraryAddFilesInput,
+  success: LibraryAddFilesEvent,
+  error: LibraryRpcError,
+  stream: true,
+});
+const WsLibraryRemoveItemRpc = Rpc.make(WS_METHODS.libraryRemoveItem, {
+  payload: LibraryItemInput,
+  success: Library,
+  error: LibraryRpcError,
+});
+const WsLibrarySetBrandColoursRpc = Rpc.make(WS_METHODS.librarySetBrandColours, {
+  payload: LibrarySetBrandColoursInput,
+  success: Library,
+  error: LibraryRpcError,
+});
+const WsLibraryRelinkRpc = Rpc.make(WS_METHODS.libraryRelink, {
+  payload: LibraryRelinkInput,
+  success: Library,
+  error: LibraryRpcError,
+});
+const WsLibraryLinkProjectRpc = Rpc.make(WS_METHODS.libraryLinkProject, {
+  payload: LibraryLinkProjectInput,
+  success: LibraryProjectLink,
+  error: LibraryRpcError,
+});
+const WsLibraryLinkedProjectsRpc = Rpc.make(WS_METHODS.libraryLinkedProjects, {
+  payload: LibraryInput,
+  success: Schema.Array(ProjectId),
+  error: LibraryRpcError,
+});
+const WsLibraryProjectLinkRpc = Rpc.make(WS_METHODS.libraryProjectLink, {
+  payload: LibraryProjectInput,
+  success: LibraryProjectLink,
+  error: LibraryRpcError,
+});
+
 export const WsRpcGroup = RpcGroup.make(
   WsServerProbeRpc,
   WsServerGetConfigRpc,
@@ -2532,4 +2626,16 @@ export const WsRpcGroup = RpcGroup.make(
   WsMediaListRpc,
   WsMediaSubscribeRpc,
   WsMediaRelinkRpc,
+  WsLibraryListRpc,
+  WsLibraryGetRpc,
+  WsLibraryCreateRpc,
+  WsLibraryRenameRpc,
+  WsLibraryDeleteRpc,
+  WsLibraryAddFilesRpc,
+  WsLibraryRemoveItemRpc,
+  WsLibrarySetBrandColoursRpc,
+  WsLibraryRelinkRpc,
+  WsLibraryLinkProjectRpc,
+  WsLibraryLinkedProjectsRpc,
+  WsLibraryProjectLinkRpc,
 ).middleware(RpcScopeAuthorization);

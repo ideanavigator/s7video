@@ -1,5 +1,5 @@
 import * as NetAddress from "effect/net/NetAddress";
-import { projectFileContents } from "../edit/EditProjectLayout.ts";
+import { projectFileContents, projectFileWithLibrary } from "../edit/EditProjectLayout.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { AgentScope } from "@t3tools/shared/AgentScope";
@@ -3857,6 +3857,47 @@ it.effect("ProviderSessionManagerV2 grants video tools only to threads of an edi
     const gone = yield* runBrowserAccessScenario({ ...scenario, projectExists: false });
     assert.isFalse(gone?.capabilities?.has("video"));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+// S7V-150: the library tools follow the project's link as the session opens (PO, 2026-12-18).
+it.effect(
+  "ProviderSessionManagerV2 grants library tools only when the project links a library",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const linked = yield* fileSystem.makeTempDirectoryScoped({ prefix: "s7v-library-linked-" });
+      yield* fileSystem.writeFileString(`${linked}/edit.json`, "{}");
+      yield* fileSystem.writeFileString(
+        `${linked}/project.json`,
+        projectFileWithLibrary(projectFileContents(0), "acme-studio-1a2b3c")!,
+      );
+      const none = yield* fileSystem.makeTempDirectoryScoped({ prefix: "s7v-library-none-" });
+      yield* fileSystem.writeFileString(`${none}/edit.json`, "{}");
+      yield* fileSystem.writeFileString(`${none}/project.json`, projectFileContents(0));
+      const scenario = { enableAgentBrowserAccess: true, projectOverride: true } as const;
+      const withLibrary = yield* runBrowserAccessScenario({ ...scenario, workspaceRoot: linked });
+      assert.isTrue(withLibrary?.capabilities?.has("video"));
+      assert.isTrue(withLibrary?.capabilities?.has("library"));
+      const withNone = yield* runBrowserAccessScenario({ ...scenario, workspaceRoot: none });
+      assert.isTrue(withNone?.capabilities?.has("video"));
+      assert.isFalse(withNone?.capabilities?.has("library"));
+      // A link made or removed later is picked up when the next session opens, both ways.
+      const linkedLater = yield* runBrowserAccessScenario({
+        ...scenario,
+        workspaceRoot: none,
+        reopenWorkspaceRoot: linked,
+      });
+      assert.isTrue(linkedLater?.capabilities?.has("library"));
+      const unlinkedLater = yield* runBrowserAccessScenario({
+        ...scenario,
+        workspaceRoot: linked,
+        reopenWorkspaceRoot: none,
+      });
+      assert.isFalse(unlinkedLater?.capabilities?.has("library"));
+      // A code project never gets them, whatever its files say.
+      const plain = yield* runBrowserAccessScenario(scenario);
+      assert.isFalse(plain?.capabilities?.has("library"));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 // Device instructions reach delegated children only because their own sessions hold `device`.

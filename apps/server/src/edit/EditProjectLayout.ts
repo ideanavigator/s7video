@@ -23,6 +23,11 @@ export const CACHE_DIR = ".s7cache";
 const EXPORTS_DIR = "exports";
 /** The edit history's own store (S7V-051); `/*` in the whitelist keeps it out of git. */
 export const HISTORY_DIR = ".s7history";
+/**
+ * Logos, fonts and templates brought in from the linked library (S7V-150): a plain copy outside
+ * Media, mirroring the library's kind folders. `/*` in the whitelist keeps it out of git.
+ */
+export const LIBRARY_COPIES_DIR = "library";
 /** Review comments and their pictures (S7V-081): outside git and outside the history store. */
 export const COMMENTS_DIR = ".s7comments";
 
@@ -66,6 +71,8 @@ export const EditProjectFile = Schema.Struct({
   format: Schema.Literal("edit-project"),
   version: Schema.Literal(EDIT_DOCUMENT_VERSION),
   revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  /** The linked library (S7V-150, ADR-009): a list of at most one id, so several can come later. */
+  libraryIds: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type EditProjectFile = typeof EditProjectFile.Type;
 
@@ -104,6 +111,44 @@ const isEditProjectFolder =
 const decodeProjectFormat = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ format: Schema.Literal("edit-project") })),
 );
+
+const decodeLibraryIds = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      format: Schema.Literal("edit-project"),
+      libraryIds: Schema.optionalKey(Schema.Array(Schema.String)),
+    }),
+  ),
+);
+
+/**
+ * The libraries a video project links in its `project.json` (S7V-150); empty for an older project,
+ * a project with none, or a folder that is not a video project.
+ */
+export const linkedLibraryIds =
+  (fileSystem: FileSystem.FileSystem) =>
+  (cwd: string): Effect.Effect<ReadonlyArray<string>> =>
+    fileSystem.readFileString(`${cwd}/${PROJECT_FILE}`).pipe(
+      Effect.map((text) =>
+        Option.match(decodeLibraryIds(text), {
+          onNone: () => [],
+          onSome: (file) => file.libraryIds ?? [],
+        }),
+      ),
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    );
+
+const decodeProjectObject = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
+
+/** `project.json` with `libraryIds` set to `[libraryId]`, or removed for `null`; other fields kept. */
+export const projectFileWithLibrary = (text: string, libraryId: string | null) =>
+  Option.match(decodeProjectObject(text), {
+    onNone: () => undefined,
+    onSome: ({ libraryIds: _previous, ...rest }) =>
+      `${JSON.stringify(libraryId === null ? rest : { ...rest, libraryIds: [libraryId] }, null, 2)}\n`,
+  });
 
 /**
  * Whether `cwd` is a video project, which gets the video tools and only them (S7V-072). Other tools

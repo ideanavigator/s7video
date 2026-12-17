@@ -15,6 +15,7 @@ import { CaptionTrackService } from "../edit/CaptionTrackService.ts";
 import { ZoomService } from "../edit/ZoomService.ts";
 import { SilenceCutService } from "../edit/SilenceCutService.ts";
 import { MediaLibraryService } from "../media/MediaLibraryService.ts";
+import { LibraryService } from "../library/LibraryService.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { GitWorkflowService } from "../git/GitWorkflowService.ts";
 import { PreviewAutomationBroker } from "./PreviewAutomationBroker.ts";
@@ -58,6 +59,7 @@ export const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ClipPlacementService)({}),
   Layer.mock(ZoomService)({}),
   Layer.mock(MediaLibraryService)({}),
+  Layer.mock(LibraryService)({}),
   Layer.mock(GitVcsDriver)({}),
   Layer.mock(GitWorkflowService)({}),
   Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "" }),

@@ -101,6 +101,16 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.mediaImportPlan]: AuthOrchestrationOperateScope,
   [WS_METHODS.mediaImport]: AuthOrchestrationOperateScope,
   [WS_METHODS.mediaRelink]: AuthOrchestrationOperateScope,
+  // S7V-150: these write a library's folder or a project's project.json (its library link).
+  // addFiles and relink also read any file on this machine (clientRpcRequiredScopes).
+  [WS_METHODS.libraryCreate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.libraryRename]: AuthOrchestrationOperateScope,
+  [WS_METHODS.libraryDelete]: AuthOrchestrationOperateScope,
+  [WS_METHODS.libraryAddFiles]: AuthOrchestrationOperateScope,
+  [WS_METHODS.libraryRemoveItem]: AuthOrchestrationOperateScope,
+  [WS_METHODS.librarySetBrandColours]: AuthOrchestrationOperateScope,
+  [WS_METHODS.libraryRelink]: AuthOrchestrationOperateScope,
+  [WS_METHODS.libraryLinkProject]: AuthOrchestrationOperateScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
@@ -111,6 +121,8 @@ const MEDIA_HOST_PATH_METHODS: ReadonlySet<string> = new Set([
   WS_METHODS.mediaImportPlan,
   WS_METHODS.mediaImport,
   WS_METHODS.mediaRelink,
+  WS_METHODS.libraryAddFiles,
+  WS_METHODS.libraryRelink,
 ]);
 
 export function clientRpcRequiredScopes(

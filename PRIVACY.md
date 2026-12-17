@@ -27,6 +27,8 @@ differently; check their policy.
   command-line agent can read any file in the project you opened (see "What leaves your computer,
   by mode" below).
 - Chats with the agent, settings and app state, in the s7video data folder (`~/.s7video`).
+- Libraries (logos, brand colours, fonts, templates, music and sound effects you add), in the data
+  folder's `libraries` folder. Using a library item copies it into the project folder.
 - The built-in video helper, which reads clips, grabs frames and transcribes speech, runs on your
   Mac as a separate program and sends nothing anywhere. Transcription runs offline: the audio and
   the transcript never leave your computer, and agents get only the transcript text they ask for.
@@ -55,6 +57,12 @@ In a video project the agent can also ask s7video for a clip's details (length, 
 summary of the current edit and single frames as small pictures (640 pixels wide unless it asks for
 another size). These go to the same provider as the rest of the chat, only when the agent asks, and
 only for files in that project.
+
+If the project links a library, the agent can also ask for its listing: the library's name, brand
+colours, font family names, and each item's name, kind and length. It never gets the files' contents
+through this listing; bringing an item in copies the file into the project folder, where the rule
+above applies. The listing goes to the same provider, only when the agent asks, and only for the
+library the project links.
 
 In the planned modes, s7video itself decides what is sent, and the rule is the one above: text and a
 few small frames, never the original media. In the installed-CLI mode the agent works like it does in

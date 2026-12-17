@@ -42,7 +42,7 @@ import {
 } from "../observability/Metrics.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import { isVideoProjectFolder } from "../edit/EditProjectLayout.ts";
+import { isVideoProjectFolder, linkedLibraryIds } from "../edit/EditProjectLayout.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
@@ -387,18 +387,29 @@ export const layerWithOptions = (
       );
       // Video tools work on the thread's own edit project (S7V-023), so only its threads get them.
       const isEditProject = isVideoProjectFolder(fileSystem);
+      const readLibraryIds = linkedLibraryIds(fileSystem);
+      // s7video (S7V-150): the library tools follow the link as it is when the session opens; a
+      // link changed later applies in the next new chat (PO, 2026-12-18).
       const videoToolsAvailable = Effect.fn("ProviderSessionManagerV2.videoToolsAvailable")(
         function* (threadId: ThreadId) {
-          if (Option.isNone(projectService)) return false;
+          const none = { video: false, library: undefined as string | undefined };
+          if (Option.isNone(projectService)) return none;
           const thread = yield* projectionStore.getThread(threadId);
           const project = yield* projectService.value.getById(thread.projectId);
-          const available = Option.isSome(project)
+          const video = Option.isSome(project)
             ? yield* isEditProject(project.value.workspaceRoot)
             : false;
-          yield* Effect.annotateCurrentSpan({ "video.available": available });
-          return available;
+          const library =
+            video && Option.isSome(project)
+              ? (yield* readLibraryIds(project.value.workspaceRoot))[0]
+              : undefined;
+          yield* Effect.annotateCurrentSpan({
+            "video.available": video,
+            "video.library": library !== undefined,
+          });
+          return { video, library };
         },
-        Effect.orElseSucceed(() => false),
+        Effect.orElseSucceed(() => ({ video: false, library: undefined as string | undefined })),
       );
       const layerScope = yield* Effect.scope;
       // Group signals stop providers before restart capture; drop post-signal events so recovery owns that state.
@@ -473,8 +484,10 @@ export const layerWithOptions = (
                 >(["orchestration", "worktree", "pull-requests"]);
                 if (browserToolsAvailable) capabilities.add("preview");
                 if (deviceToolsAvailable) capabilities.add("device");
-                const videoTools = yield* videoToolsAvailable(threadId);
+                const { video: videoTools, library: libraryId } =
+                  yield* videoToolsAvailable(threadId);
                 if (videoTools) capabilities.add("video");
+                if (libraryId !== undefined) capabilities.add("library");
                 const subagent = yield* projectionStore.getThread(threadId).pipe(
                   Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
                   Effect.orElseSucceed(() => false),
@@ -501,6 +514,7 @@ export const layerWithOptions = (
                     resolved.capabilities.has("preview") === browserToolsAvailable &&
                     resolved.capabilities.has("device") === deviceToolsAvailable &&
                     resolved.capabilities.has("video") === videoTools &&
+                    resolved.libraryId === libraryId &&
                     // A credential issued while the lineage read failed is replaced once it works.
                     (resolved.thread.subagent === true) === subagent
                   ) {
@@ -515,6 +529,7 @@ export const layerWithOptions = (
                   browserToolsAvailable,
                   capabilities,
                   subagent,
+                  libraryId,
                 });
                 yield* mcpSessions.set(credential.config);
                 reserveMcpCredential(threadId, credential.config.providerSessionId);

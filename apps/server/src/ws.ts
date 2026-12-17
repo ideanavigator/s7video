@@ -220,6 +220,7 @@ import * as CommentService from "./comments/CommentService.ts";
 import * as EditDocumentService from "./edit/EditDocumentService.ts";
 import { refuseClientMediaOps } from "./edit/clientEditOps.ts";
 import * as MediaLibraryService from "./media/MediaLibraryService.ts";
+import * as LibraryService from "./library/LibraryService.ts";
 import * as ScratchThreadPromotion from "./project/ScratchThreadPromotion.ts";
 import { mutateProjectWithClone } from "./project/ProjectMutation.ts";
 import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
@@ -1314,6 +1315,7 @@ export const layerWsRpc = (
       const editDocuments = yield* EditDocumentService.EditDocumentService;
       const comments = yield* CommentService.CommentService;
       const mediaLibrary = yield* MediaLibraryService.MediaLibraryService;
+      const libraries = yield* LibraryService.LibraryService;
       const scratchThreadPromotion = yield* ScratchThreadPromotion.ScratchThreadPromotion;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
       const threadSearch = yield* ThreadSearch.ThreadSearch;
@@ -2806,6 +2808,18 @@ export const layerWsRpc = (
         [WS_METHODS.mediaList]: (input) => mediaLibrary.list(input.projectId),
         [WS_METHODS.mediaSubscribe]: (input) => mediaLibrary.subscribe(input.projectId),
         [WS_METHODS.mediaRelink]: (input) => mediaLibrary.relink(input),
+        [WS_METHODS.libraryList]: () => libraries.list,
+        [WS_METHODS.libraryGet]: (input) => libraries.get(input.id),
+        [WS_METHODS.libraryCreate]: (input) => libraries.create(input),
+        [WS_METHODS.libraryRename]: (input) => libraries.rename(input),
+        [WS_METHODS.libraryDelete]: (input) => libraries.delete(input),
+        [WS_METHODS.libraryAddFiles]: (input) => libraries.addFiles(input),
+        [WS_METHODS.libraryRemoveItem]: (input) => libraries.removeItem(input),
+        [WS_METHODS.librarySetBrandColours]: (input) => libraries.setBrandColours(input),
+        [WS_METHODS.libraryRelink]: (input) => libraries.relink(input),
+        [WS_METHODS.libraryLinkProject]: (input) => libraries.linkProject(input),
+        [WS_METHODS.libraryLinkedProjects]: (input) => libraries.linkedProjects(input.id),
+        [WS_METHODS.libraryProjectLink]: (input) => libraries.projectLink(input.projectId),
         [WS_METHODS.projectsCreateFromThread]: (input) =>
           scratchThreadPromotion
             .promote(input)

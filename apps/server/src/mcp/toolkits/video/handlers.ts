@@ -14,6 +14,7 @@ import {
   type TranscriptError,
   type EngineJob,
   type EngineJobId,
+  type LibraryError,
   type MediaLibraryError,
   OrchestratorMcpFailure,
   type SoundError,
@@ -42,7 +43,9 @@ import * as EngineService from "../../../engine/EngineService.ts";
 import type * as CaptionStillsService from "../../../export/CaptionStillsService.ts";
 import * as ExportService from "../../../export/ExportService.ts";
 import * as TranscriptService from "../../../transcript/TranscriptService.ts";
+import * as LibraryService from "../../../library/LibraryService.ts";
 import * as MediaLibraryService from "../../../media/MediaLibraryService.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { loadCaller } from "../../threadAccess.ts";
 import {
@@ -357,6 +360,24 @@ const versionFailure = (error: EditUnavailableError | EditConflict) =>
         ? "invalid_request"
         : "orchestration_error",
     message: error._tag === "EditUnavailableError" ? error.explanation : error.message,
+  });
+
+/** The library this chat's session opened with (S7V-150); null when it had none. */
+const chatLibrary = McpInvocationContext.McpInvocationContext.pipe(
+  Effect.map((scope) => scope.libraryId ?? null),
+);
+
+/** "Not linked" and "no such item" are the agent's to fix; a failed copy is ours. */
+const libraryFailure = (error: LibraryError) =>
+  new OrchestratorMcpFailure({
+    code:
+      error.reason === "copy-failed" ||
+      error.reason === "write-failed" ||
+      error.reason === "import-failed" ||
+      error.reason === "unreadable"
+        ? "orchestration_error"
+        : "invalid_request",
+    message: error.explanation,
   });
 
 const handlers = {
@@ -1045,6 +1066,60 @@ const handlers = {
       ).pipe(Effect.mapError(commentFailure));
     }),
   ),
+  // S7V-150: both read the project's link now, so an open chat never reaches another library.
+  video_library_list: McpToolAccess.readsAsCaller(({ kind }) =>
+    Effect.gen(function* () {
+      const project = yield* callerProject();
+      const libraries = yield* LibraryService.LibraryService;
+      const library = yield* libraries
+        .forProject(project.projectId, yield* chatLibrary)
+        .pipe(Effect.mapError(libraryFailure));
+      const items = library.items.filter((item) => kind === undefined || item.kind === kind);
+      return {
+        library: library.name,
+        colours: library.brand.colours,
+        fonts: library.items.flatMap((item) =>
+          item.kind === "font" && item.meta.family !== undefined
+            ? [{ item: item.id, family: item.meta.family, weight: item.meta.weight ?? 400 }]
+            : [],
+        ),
+        items: items.map((item) => ({
+          id: item.id,
+          kind: item.kind,
+          name: item.name,
+          ...(item.meta.durationMs === undefined
+            ? {}
+            : { seconds: Math.round(item.meta.durationMs / 100) / 10 }),
+          ...(item.state === "missing" ? { missing: true } : {}),
+        })),
+      };
+    }),
+  ),
+  video_library_use: McpToolAccess.actsAsCaller(({ itemId }) =>
+    Effect.gen(function* () {
+      yield* refusePlanMode("bring in library items");
+      const project = yield* callerProject();
+      const libraries = yield* LibraryService.LibraryService;
+      const used = yield* libraries
+        .useItem({
+          projectId: project.projectId,
+          itemId,
+          origin: "agent",
+          reply: project.reply,
+          chatLibraryId: yield* chatLibrary,
+        })
+        .pipe(Effect.mapError(libraryFailure));
+      return "mediaId" in used
+        ? {
+            media: used.mediaId,
+            message: `Brought ${itemId} into Media as ${used.mediaId}. Place it with video_place_audio.`,
+          }
+        : {
+            path: used.path,
+            message: `Copied ${itemId} into the project at ${used.path} (not in Media).`,
+          };
+    }),
+  ),
 } satisfies McpToolAccess.Handlers<typeof VideoToolkit.tools>;
 
 export const layerStandard = McpToolAccess.toLayer(VideoStandardToolkit, {
@@ -1072,6 +1147,8 @@ export const layerStandard = McpToolAccess.toLayer(VideoStandardToolkit, {
   video_caption_style: handlers.video_caption_style,
   video_comments: handlers.video_comments,
   video_comment_resolve: handlers.video_comment_resolve,
+  video_library_list: handlers.video_library_list,
+  video_library_use: handlers.video_library_use,
 });
 
 export const layerFrame = McpToolAccess.toLayer(VideoFrameToolkit, {

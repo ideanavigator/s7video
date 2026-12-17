@@ -12,6 +12,8 @@ The user asked how their captions look. There are four looks, all ours:
 - `s7-karaoke`, "Highlighted word": the word being said lights up;
 - `s7-minimal`, "Minimal": smaller text with a thin outline.
 
+If the project has a library, check `video_library_list` for brand colours, logos and music first.
+
 On top of any look, `custom` changes only these, and keeps the ones not given:
 
 - `textColor`, `highlightColor` (only in Highlighted word: the lit word), `boxColor` (only in
