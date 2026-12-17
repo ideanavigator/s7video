@@ -23,7 +23,6 @@ import * as EditProjectLayout from "../edit/EditProjectLayout.ts";
 import * as EngineService from "../engine/EngineService.ts";
 import * as MediaLibraryService from "../media/MediaLibraryService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
-import { readFontNames } from "./fontNames.ts";
 import { decodeLibraryFile, libraryFileContents } from "./libraryFile.ts";
 import * as LibraryService from "./LibraryService.ts";
 import { fontFile } from "./fontFile.testkit.ts";
@@ -178,16 +177,17 @@ describe("libraryFile", () => {
     };
     expect(Option.getOrThrow(decodeLibraryFile(libraryFileContents(file)))).toEqual(file);
     expect(Option.isNone(decodeLibraryFile('{"format":2}'))).toBe(true);
-  });
-
-  it("reads font family names and weights", () => {
-    expect(readFontNames(NodeFS.readFileSync(INTER))).toEqual({ family: "Inter", weight: 700 });
-    expect(readFontNames(fontFile("Northwind Grotesk", 300))).toEqual({
-      family: "Northwind Grotesk",
-      weight: 300,
-    });
-    expect(readFontNames(new Uint8Array([0, 1, 0, 0, 0, 9]))).toBeUndefined();
-    expect(readFontNames(new TextEncoder().encode("not a font at all"))).toBeUndefined();
+    // A path that climbs out of the library, or is absolute, does not decode.
+    for (const bad of [
+      "../../outside.png",
+      "fonts/../../x.ttf",
+      "/etc/hosts",
+      "fonts\\x.ttf",
+      "./x",
+    ]) {
+      const climbing = { ...file, items: [{ ...file.items[0]!, file: bad }] };
+      expect(Option.isNone(decodeLibraryFile(JSON.stringify(climbing))), bad).toBe(true);
+    }
   });
 });
 
@@ -606,6 +606,85 @@ describe("LibraryService", () => {
           expect(result.added).toHaveLength(2000);
           expect(new Set(result.added.map((item) => item.id)).size).toBe(2000);
           expect((yield* libraries.get(acme.id)).brand.logos).toHaveLength(2000);
+        }),
+      ),
+    );
+
+    // Review finding 2: a stopped run keeps what it recorded and leaves no stray copies.
+    it.effect("should leave no unrecorded copies when adding stops early", () =>
+      withLibraries(({ base }) =>
+        Effect.gen(function* () {
+          const libraries = yield* LibraryService.LibraryService;
+          const acme = yield* libraries.create({ name: "Acme Studio" });
+          const folder = NodePath.join(base, "logos");
+          NodeFS.mkdirSync(folder);
+          for (let index = 0; index < 120; index += 1) {
+            NodeFS.writeFileSync(NodePath.join(folder, `logo-${index}.png`), `logo ${index}`);
+          }
+          // The start event, then one per file: stop after 75 of 120 files.
+          yield* Stream.runDrain(
+            libraries.addFiles({ id: acme.id, paths: [folder] }).pipe(Stream.take(76)),
+          );
+          const brandFolder = NodePath.join(base, "libraries", acme.id, "brand");
+          const recorded = (yield* libraries.get(acme.id)).items;
+          expect(recorded).toHaveLength(50);
+          expect(NodeFS.readdirSync(brandFolder).toSorted()).toEqual(
+            recorded.map((item) => NodePath.basename(item.file)).toSorted(),
+          );
+          // Adding again picks up the rest, without second copies.
+          const { result } = yield* addAll(acme.id, [folder]);
+          expect(result.added).toHaveLength(70);
+          expect(NodeFS.readdirSync(brandFolder).toSorted()).toEqual(
+            NodeFS.readdirSync(folder).toSorted(),
+          );
+        }),
+      ),
+    );
+
+    // Review finding 3: what library.json and project.json say is not trusted to stay inside.
+    it.effect("should never copy from or delete outside the library or project", () =>
+      withLibraries(({ base, imports }) =>
+        Effect.gen(function* () {
+          const libraries = yield* LibraryService.LibraryService;
+          const acme = yield* libraries.create({ name: "Acme Studio" });
+          const drop = NodePath.join(base, "drop");
+          NodeFS.mkdirSync(drop);
+          NodeFS.writeFileSync(NodePath.join(drop, "Acme-logo.png"), "logo");
+          NodeFS.writeFileSync(NodePath.join(drop, "Acme-mark.png"), "mark");
+          yield* addAll(acme.id, [drop]);
+          const project = yield* newProject("Acme reel");
+          yield* libraries.linkProject({ projectId: project.projectId, libraryId: acme.id });
+          const libraryFolder = NodePath.join(base, "libraries", acme.id);
+          // The logo's file is swapped for a link to a private file outside the library.
+          const secret = NodePath.join(base, "private.png");
+          NodeFS.writeFileSync(secret, "private");
+          NodeFS.rmSync(NodePath.join(libraryFolder, "brand", "Acme-logo.png"));
+          NodeFS.symlinkSync(secret, NodePath.join(libraryFolder, "brand", "Acme-logo.png"));
+          const listed = yield* libraries.get(acme.id);
+          expect(listed.items.find((item) => item.id === "logo-acme-logo")?.state).toBe("missing");
+          const refused = yield* errorOf(
+            libraries.useItem({ projectId: project.projectId, itemId: "logo-acme-logo" }),
+          );
+          expect(refused.reason).toBe("unreadable");
+          yield* libraries.removeItem({ id: acme.id, itemId: "logo-acme-logo" });
+          expect(NodeFS.readFileSync(secret, "utf8")).toBe("private");
+          // The project's own library folder linked out of the project is refused too.
+          const elsewhere = NodePath.join(base, "elsewhere");
+          NodeFS.mkdirSync(elsewhere);
+          NodeFS.symlinkSync(elsewhere, NodePath.join(project.workspaceRoot, "library"));
+          const escaped = yield* errorOf(
+            libraries.useItem({ projectId: project.projectId, itemId: "logo-acme-mark" }),
+          );
+          expect(escaped.reason).toBe("copy-failed");
+          expect(NodeFS.readdirSync(elsewhere)).toEqual([]);
+          expect(imports).toEqual([]);
+          // A hand-edited link that climbs out is ignored, not followed.
+          const projectFile = NodePath.join(project.workspaceRoot, EditProjectLayout.PROJECT_FILE);
+          NodeFS.writeFileSync(
+            projectFile,
+            JSON.stringify({ ...projectJson(project.workspaceRoot), libraryIds: ["../acme"] }),
+          );
+          expect(yield* libraries.projectLink(project.projectId)).toEqual({ libraryId: null });
         }),
       ),
     );

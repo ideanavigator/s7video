@@ -124,6 +124,9 @@ const NO_LIBRARY = "This project has no library linked. Link one on the project'
 const LINK_CHANGED =
   "The project's library changed after this chat started. Start a new chat to use the library it links now.";
 
+/** Files copied in but not yet in `library.json`, recorded together. */
+const RECORD_BATCH = 50;
+
 interface PendingItem {
   readonly kind: LibraryItemKind;
   /** Relative to the library folder. */
@@ -183,10 +186,56 @@ const make = Effect.gen(function* () {
   const writeFile = (file: LibraryFile) =>
     writeAtomic(path.join(folderOf(file.id), LIBRARY_FILE), libraryFileContents(file));
 
+  /**
+   * `target` with every symlink resolved, if it is `root` or inside it; otherwise (missing, or a
+   * link or `..` leading out) undefined. Guards every copy from and delete in a library or project.
+   */
+  const realInside = Effect.fn("LibraryService.realInside")(
+    function* (root: string, target: string) {
+      const realRoot = yield* fileSystem.realPath(root);
+      const real = yield* fileSystem.realPath(target);
+      return real === realRoot || real.startsWith(realRoot + path.sep) ? real : undefined;
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
+
+  /** Whether `folder`, or the part of it that exists so far, really lies inside `root`. */
+  const folderInside = Effect.fn("LibraryService.folderInside")(function* (
+    root: string,
+    folder: string,
+  ) {
+    let existing = folder;
+    while (!(yield* fileSystem.exists(existing).pipe(Effect.orElseSucceed(() => false)))) {
+      const parent = path.dirname(existing);
+      if (parent === existing) return false;
+      existing = parent;
+    }
+    return (yield* realInside(root, existing)) !== undefined;
+  });
+
+  /** Makes `folder` inside `root`, refusing a folder that a link leads out of `root`. */
+  const makeFolderInside = Effect.fn("LibraryService.makeFolderInside")(function* (
+    root: string,
+    folder: string,
+    explanation: string,
+  ) {
+    if (!(yield* folderInside(root, folder))) return yield* fail("copy-failed", explanation);
+    yield* fileSystem.makeDirectory(folder, { recursive: true });
+    if ((yield* realInside(root, folder)) === undefined) {
+      return yield* fail("copy-failed", explanation);
+    }
+  });
+
+  /** An item's file, really inside its library's folder. */
+  const itemFile = (id: string, item: LibraryFileItem) =>
+    realInside(folderOf(id), path.join(folderOf(id), item.file));
+
   const itemState = (id: string, item: LibraryFileItem) =>
-    fileSystem.exists(path.join(folderOf(id), item.file)).pipe(
-      Effect.map((present): LibraryItem => ({ ...item, state: present ? "ok" : "missing" })),
-      Effect.orElseSucceed((): LibraryItem => ({ ...item, state: "missing" })),
+    itemFile(id, item).pipe(
+      Effect.map((real): LibraryItem => ({
+        ...item,
+        state: real === undefined ? "missing" : "ok",
+      })),
     );
 
   /** Every active project's root, read once per call. */
@@ -388,9 +437,16 @@ const make = Effect.gen(function* () {
     return { files, notAdded };
   });
 
-  /** Copies `source` into `folder` under its own name, or `name-2`… if that is taken. */
-  const copyInto = Effect.fn("LibraryService.copyInto")(function* (source: string, folder: string) {
-    yield* fileSystem.makeDirectory(folder, { recursive: true });
+  /**
+   * Copies `source` into `folder` (inside `root`) under its own name, or `name-2`… if that is
+   * taken. A folder that is a link out of `root` is refused.
+   */
+  const copyInto = Effect.fn("LibraryService.copyInto")(function* (
+    source: string,
+    folder: string,
+    root: string,
+  ) {
+    yield* makeFolderInside(root, folder, "That folder leads outside where it belongs.");
     const extension = path.extname(source);
     const stem = path.basename(source, extension);
     for (let index = 1; ; index += 1) {
@@ -401,6 +457,22 @@ const make = Effect.gen(function* () {
       return name;
     }
   });
+
+  /** Reads only the few small ranges the font reader asks for, never the whole file. */
+  const fontNamesOf = (source: string) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const handle = yield* fileSystem.open(source, { flag: "r" });
+        const size = Number((yield* handle.stat).size);
+        return yield* readFontNames(
+          (offset, length) =>
+            handle
+              .readAlloc(length, { position: BigInt(offset) })
+              .pipe(Effect.map(Option.getOrElse(() => new Uint8Array(0)))),
+          size,
+        );
+      }),
+    ).pipe(Effect.orElseSucceed(() => undefined));
 
   const audioKind = (source: string) =>
     engine.probe({ path: source }).pipe(
@@ -433,8 +505,7 @@ const make = Effect.gen(function* () {
     let kind: LibraryItemKind;
     let meta: LibraryFileItem["meta"] = { bytes: print.value.size, sha256: print.value.sha256 };
     if (fileClass === "font") {
-      const bytes = yield* fileSystem.readFile(source).pipe(Effect.option);
-      const names = Option.isSome(bytes) ? readFontNames(bytes.value) : undefined;
+      const names = yield* fontNamesOf(source);
       if (names === undefined) return notAdded("Not added: the font could not be read.");
       kind = "font";
       meta = { ...meta, family: names.family, weight: names.weight };
@@ -447,7 +518,9 @@ const make = Effect.gen(function* () {
       kind = fileClass;
     }
     const folder = KIND_FOLDERS[kind];
-    const name = yield* copyInto(source, path.join(folderOf(id), folder)).pipe(Effect.option);
+    const name = yield* copyInto(source, path.join(folderOf(id), folder), folderOf(id)).pipe(
+      Effect.option,
+    );
     if (Option.isNone(name)) return notAdded("Not added: the file could not be copied.");
     const added: PendingItem = {
       kind,
@@ -459,8 +532,11 @@ const make = Effect.gen(function* () {
   });
 
   /** Gives each new item an id against the library as it is now, and saves it once. */
-  const record = (id: string, pending: ReadonlyArray<PendingItem>) =>
-    locks.withLock(
+  const record = Effect.fn("LibraryService.record")(function* (
+    id: string,
+    pending: ReadonlyArray<PendingItem>,
+  ) {
+    return yield* locks.withLock(
       `library:${id}`,
       Effect.gen(function* () {
         const file = yield* readFile(id);
@@ -498,6 +574,7 @@ const make = Effect.gen(function* () {
         return added;
       }),
     );
+  });
 
   const addFiles: LibraryService["Service"]["addFiles"] = (input) =>
     Stream.unwrap(
@@ -509,33 +586,65 @@ const make = Effect.gen(function* () {
         // About a hundred progress events, however many files there are.
         const step = Math.max(1, Math.floor(total / 100));
         const pending: PendingItem[] = [];
+        const added: LibraryFileItem[] = [];
         const refused: LibraryNotAdded[] = [...notAdded];
+        // Copies are recorded in batches, so a stopped run keeps what it recorded; the copies of
+        // its last unrecorded batch are removed when the stream ends early.
+        const flush = Effect.uninterruptible(
+          Effect.suspend(() =>
+            pending.length === 0 ? Effect.succeed([]) : record(input.id, [...pending]),
+          ).pipe(
+            Effect.tap((items) =>
+              Effect.sync(() => {
+                added.push(...items);
+                pending.length = 0;
+              }),
+            ),
+          ),
+        );
+        const removeUnrecorded = Effect.suspend(() =>
+          Effect.forEach(
+            pending.splice(0),
+            (item) =>
+              fileSystem
+                .remove(path.join(folderOf(input.id), item.file), { force: true })
+                .pipe(Effect.ignore),
+            { discard: true },
+          ),
+        );
         const perFile = Stream.fromIterable(files.entries()).pipe(
           Stream.mapEffect(([index, source]) =>
             addOne(input.id, source, known).pipe(
-              Effect.map((outcome) => {
-                if (outcome.added !== undefined) {
-                  pending.push(outcome.added);
-                  known.add(`${outcome.added.meta.sha256}:${outcome.added.meta.bytes}`);
-                }
-                if (outcome.notAdded !== undefined) refused.push(outcome.notAdded);
-                return index + 1;
-              }),
+              Effect.tap((outcome) =>
+                Effect.sync(() => {
+                  if (outcome.added !== undefined) {
+                    pending.push(outcome.added);
+                    known.add(`${outcome.added.meta.sha256}:${outcome.added.meta.bytes}`);
+                  }
+                  if (outcome.notAdded !== undefined) refused.push(outcome.notAdded);
+                }),
+              ),
+              Effect.tap(() => (pending.length >= RECORD_BATCH ? flush : Effect.void)),
+              Effect.as(index + 1),
             ),
           ),
           Stream.filter((done) => done % step === 0 || done === total),
           Stream.map((done): LibraryAddFilesEvent => ({ type: "progress", done, total })),
         );
         const finish = Stream.fromEffect(
-          record(input.id, pending).pipe(
-            Effect.map((added): LibraryAddFilesEvent => ({
+          flush.pipe(
+            Effect.map((): LibraryAddFilesEvent => ({
               type: "done",
-              result: { added, notAdded: refused },
+              result: { added: [...added], notAdded: refused },
             })),
           ),
         );
         const start: LibraryAddFilesEvent = { type: "progress", done: 0, total };
-        return Stream.make(start).pipe(Stream.concat(perFile), Stream.concat(finish));
+        return Stream.make(start).pipe(
+          Stream.concat(perFile),
+          Stream.concat(finish),
+          Stream.ensuring(removeUnrecorded),
+        );
       }),
     ).pipe(Stream.withSpan("LibraryService.addFiles"));
 
@@ -564,9 +673,12 @@ const make = Effect.gen(function* () {
     return yield* update(input.id, (file) =>
       Effect.gen(function* () {
         const item = yield* itemOf(file, input.itemId);
-        yield* fileSystem
-          .remove(path.join(folderOf(file.id), item.file), { force: true })
-          .pipe(Effect.ignore);
+        // Only a file really inside the library is deleted; anything else is just forgotten.
+        if ((yield* itemFile(file.id, item)) !== undefined) {
+          yield* fileSystem
+            .remove(path.join(folderOf(file.id), item.file), { force: true })
+            .pipe(Effect.ignore);
+        }
         const rest = withoutFile(file, item.file);
         return { ...rest, items: rest.items.filter((entry) => entry.id !== item.id) };
       }),
@@ -606,7 +718,7 @@ const make = Effect.gen(function* () {
           // Moved within the library's own folder: record where it is now; otherwise copy it back.
           const relative = real.startsWith(realFolder + path.sep)
             ? path.relative(realFolder, real).split(path.sep).join("/")
-            : yield* copyInto(input.path, path.join(folder, KIND_FOLDERS[item.kind])).pipe(
+            : yield* copyInto(input.path, path.join(folder, KIND_FOLDERS[item.kind]), folder).pipe(
                 Effect.map((name) => `${KIND_FOLDERS[item.kind]}/${name}`),
                 Effect.mapError(() =>
                   fail("copy-failed", "The file could not be copied into the library."),
@@ -635,6 +747,11 @@ const make = Effect.gen(function* () {
     function* (root: string, source: string, item: LibraryFileItem) {
       const relativeFolder = `${LIBRARY_COPIES_DIR}/${KIND_FOLDERS[item.kind]}`;
       const folder = path.join(root, LIBRARY_COPIES_DIR, KIND_FOLDERS[item.kind]);
+      yield* makeFolderInside(
+        root,
+        folder,
+        "The project's library folder leads outside the project.",
+      );
       const existing = yield* fileSystem
         .readDirectory(folder)
         .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
@@ -648,7 +765,7 @@ const make = Effect.gen(function* () {
           return `${relativeFolder}/${name}`;
         }
       }
-      const name = yield* copyInto(source, folder);
+      const name = yield* copyInto(source, folder, root);
       return `${relativeFolder}/${name}`;
     },
     Effect.mapError(() => fail("copy-failed", "The file could not be copied into the project.")),
@@ -668,7 +785,13 @@ const make = Effect.gen(function* () {
           `${item.name} is missing from the ${library.name} library. Ask the user to find it on the Libraries page.`,
         );
       }
-      const source = path.join(folderOf(library.id), item.file);
+      const source = yield* itemFile(library.id, item);
+      if (source === undefined) {
+        return yield* fail(
+          "unreadable",
+          `${item.name} is missing from the ${library.name} library. Ask the user to find it on the Libraries page.`,
+        );
+      }
       if (item.kind === "music" || item.kind === "sound") {
         const imported = yield* media
           .import({

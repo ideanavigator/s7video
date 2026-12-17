@@ -5,6 +5,7 @@ import {
   type EditCanvas,
   type EditRational,
   emptyEditDocument,
+  LibraryId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -122,6 +123,8 @@ const decodeProjectFormat = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ format: Schema.Literal("edit-project") })),
 );
 
+const isLibraryId = Schema.is(LibraryId);
+
 const decodeLibraryIds = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -142,7 +145,8 @@ export const linkedLibraryIds =
       Effect.map((text) =>
         Option.match(decodeLibraryIds(text), {
           onNone: () => [],
-          onSome: (file) => file.libraryIds ?? [],
+          // Only well-formed ids: a hand-edited `../x` never becomes a folder path.
+          onSome: (file) => (file.libraryIds ?? []).filter(isLibraryId),
         }),
       ),
       Effect.orElseSucceed((): ReadonlyArray<string> => []),
@@ -165,6 +169,36 @@ export const isVideoProjectFolder =
       ),
       Effect.orElseSucceed(() => false),
     );
+
+const decodeProjectFile = Schema.decodeUnknownOption(Schema.fromJsonString(EditProjectFile));
+
+/**
+ * Runs `restore` (a turn checkpoint restore, which brings back an older `project.json`) and then
+ * puts the library link back as it was (S7V-150): a link is set on purpose, never by going back
+ * to an earlier turn. Other folders and failures are left alone.
+ */
+export const keepingLibraryLink =
+  (fileSystem: FileSystem.FileSystem) =>
+  <A, E, R>(cwd: string, restore: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+    Effect.gen(function* () {
+      if (!(yield* isVideoProjectFolder(fileSystem)(cwd))) return yield* restore;
+      const before = yield* linkedLibraryIds(fileSystem)(cwd);
+      const result = yield* restore;
+      const after = yield* linkedLibraryIds(fileSystem)(cwd);
+      if (after.join("\n") === before.join("\n")) return result;
+      const file = `${cwd}/${PROJECT_FILE}`;
+      yield* fileSystem.readFileString(file).pipe(
+        Effect.flatMap((text) =>
+          Option.match(decodeProjectFile(text), {
+            onNone: () => Effect.void,
+            onSome: (restored) =>
+              fileSystem.writeFileString(file, projectFileContents(restored.revision, before)),
+          }),
+        ),
+        Effect.ignore,
+      );
+      return result;
+    });
 
 export class EditProjectLayout extends Context.Service<
   EditProjectLayout,

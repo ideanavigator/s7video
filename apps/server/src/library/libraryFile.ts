@@ -65,7 +65,7 @@ export const NOT_A_LIBRARY_FILE =
 export const slugOf = (text: string, fallback: string) => {
   const slug = text
     .normalize("NFKD")
-    .replace(/[̀-ͯ]/gu, "")
+    .replace(/[\u0300-\u036f]/gu, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/gu, "-")
     .replace(/^-+|-+$/gu, "")

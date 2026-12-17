@@ -34,6 +34,17 @@ export type LibraryColour = typeof LibraryColour.Type;
 const LibraryName = TrimmedNonEmptyString.check(Schema.isMaxLength(80));
 const SourcePath = TrimmedNonEmptyString.check(Schema.isMaxLength(4096));
 
+/**
+ * A file inside the library folder, as `library.json` records it (`fonts/Inter.ttf`): relative,
+ * `/`-separated, never `.` or `..`, no backslash or NUL. A hand-edited path that climbs out fails
+ * to decode, so the library is unreadable rather than reaching outside.
+ */
+export const LibraryRelativePath = Schema.String.check(
+  Schema.isPattern(/^(?!.*(?:^|\/)\.{1,2}(?:\/|$))[^/\\\u0000][^\\\u0000]*$/u),
+  Schema.isMaxLength(1024),
+);
+export type LibraryRelativePath = typeof LibraryRelativePath.Type;
+
 /** What the library knows about an item's file; `sha256` and `bytes` let a moved file be relinked. */
 export const LibraryItemMeta = Schema.Struct({
   bytes: NonNegativeInt,
@@ -48,7 +59,7 @@ export type LibraryItemMeta = typeof LibraryItemMeta.Type;
 export const LibraryFileItem = Schema.Struct({
   id: LibraryItemId,
   kind: LibraryItemKind,
-  file: Schema.String,
+  file: LibraryRelativePath,
   name: Schema.String,
   addedAt: Schema.String,
   meta: LibraryItemMeta,
@@ -57,7 +68,7 @@ export type LibraryFileItem = typeof LibraryFileItem.Type;
 
 export const LibraryFont = Schema.Struct({
   family: Schema.String,
-  file: Schema.String,
+  file: LibraryRelativePath,
   weight: NonNegativeInt,
 });
 export type LibraryFont = typeof LibraryFont.Type;
@@ -76,7 +87,7 @@ export const LibraryFile = Schema.Struct({
   brand: Schema.Struct({
     colours: Schema.Array(LibraryColour),
     fonts: Schema.Array(LibraryFont),
-    logos: Schema.Array(Schema.String),
+    logos: Schema.Array(LibraryRelativePath),
   }),
   items: Schema.Array(LibraryFileItem),
 });
