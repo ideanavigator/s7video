@@ -22,6 +22,18 @@ export function matchesTestPath(file: string, filters: Array<string>) {
   );
 }
 
+/**
+ * Whether `test:cached` runs this checkout file. Playwright specs under `e2e/` need the server
+ * `pnpm e2e` starts, so Vitest never runs them.
+ */
+export function isCachedTestFile(file: string) {
+  return (
+    /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file) &&
+    !file.startsWith(".repos/") &&
+    !/^e2e\/(?:.*\/)?[^/]*\.spec\.[cm]?[jt]sx?$/.test(file)
+  );
+}
+
 export function cachedTestTasks(
   raw: string | undefined,
   root = NodePath.resolve(import.meta.dirname, "../.."),
