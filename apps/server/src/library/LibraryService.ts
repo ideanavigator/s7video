@@ -56,6 +56,7 @@ import { readFontNames } from "./fontNames.ts";
 import {
   classifyFile,
   decodeLibraryFile,
+  isLibraryRelativePath,
   KIND_FOLDERS,
   LIBRARIES_DIR,
   LIBRARY_FILE,
@@ -63,6 +64,7 @@ import {
   libraryFileContents,
   MUSIC_MIN_MS,
   NOT_A_LIBRARY_FILE,
+  safeFileName,
   slugOf,
   uniqueId,
 } from "./libraryFile.ts";
@@ -184,7 +186,11 @@ const make = Effect.gen(function* () {
   });
 
   const writeFile = (file: LibraryFile) =>
-    writeAtomic(path.join(folderOf(file.id), LIBRARY_FILE), libraryFileContents(file));
+    Option.match(libraryFileContents(file), {
+      onNone: () =>
+        Effect.fail(fail("write-failed", "The file could not be saved. Nothing changed.")),
+      onSome: (contents) => writeAtomic(path.join(folderOf(file.id), LIBRARY_FILE), contents),
+    });
 
   /**
    * `target` with every symlink resolved, if it is `root` or inside it; otherwise (missing, or a
@@ -439,7 +445,8 @@ const make = Effect.gen(function* () {
 
   /**
    * Copies `source` into `folder` (inside `root`) under its own name, or `name-2`… if that is
-   * taken. A folder that is a link out of `root` is refused.
+   * taken. A folder that is a link out of `root` is refused. Backslashes and control characters
+   * in the name become `_`, so `library.json` can record it.
    */
   const copyInto = Effect.fn("LibraryService.copyInto")(function* (
     source: string,
@@ -447,8 +454,9 @@ const make = Effect.gen(function* () {
     root: string,
   ) {
     yield* makeFolderInside(root, folder, "That folder leads outside where it belongs.");
-    const extension = path.extname(source);
-    const stem = path.basename(source, extension);
+    const safe = safeFileName(path.basename(source));
+    const extension = path.extname(safe);
+    const stem = path.basename(safe, extension);
     for (let index = 1; ; index += 1) {
       const name = index === 1 ? `${stem}${extension}` : `${stem}-${index}${extension}`;
       const target = path.join(folder, name);
@@ -732,6 +740,12 @@ const make = Effect.gen(function* () {
                   fail("copy-failed", "The file could not be copied into the library."),
                 ),
               );
+          if (!isLibraryRelativePath(relative)) {
+            return yield* fail(
+              "unreadable",
+              `That file's name has a character the library cannot record, so ${item.name} was not linked. Rename it and try again.`,
+            );
+          }
           return {
             ...file,
             brand: {

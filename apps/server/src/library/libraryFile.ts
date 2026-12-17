@@ -5,7 +5,8 @@
  * `library.json` and the kind folders `brand/`, `fonts/`, `templates/`, `audio/` and `styles/`
  * (empty until the Styles sprint). Format 1; a later format adds a migration in `decodeLibraryFile`.
  */
-import { LibraryFile, type LibraryItemKind } from "@t3tools/contracts";
+import { LibraryFile, LibraryRelativePath, type LibraryItemKind } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 export const LIBRARIES_DIR = "libraries";
@@ -83,10 +84,22 @@ export const uniqueId = (base: string, taken: ReadonlySet<string>) => {
   }
 };
 
+/**
+ * A file name `library.json` can record (`LibraryRelativePath`): backslashes and control
+ * characters, legal in macOS names, become `_`.
+ */
+export const safeFileName = (name: string) => {
+  const safe = name.replaceAll(/[\\\u0000-\u001f\u007f]/gu, "_");
+  return safe === "" || safe === "." || safe === ".." ? "file" : safe;
+};
+
+export const isLibraryRelativePath = Schema.is(LibraryRelativePath);
+
 const decodeFile = Schema.decodeUnknownOption(Schema.fromJsonString(LibraryFile));
-const encodeFile = Schema.encodeSync(LibraryFile);
+const encodeFile = Schema.encodeOption(LibraryFile);
 
 export const decodeLibraryFile = (text: string) => decodeFile(text);
 
+/** The text of `library.json`, or none if `file` breaks the format (a path it cannot record). */
 export const libraryFileContents = (file: LibraryFile) =>
-  `${JSON.stringify(encodeFile(file), null, 2)}\n`;
+  Option.map(encodeFile(file), (encoded) => `${JSON.stringify(encoded, null, 2)}\n`);

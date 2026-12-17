@@ -175,7 +175,9 @@ describe("libraryFile", () => {
         },
       ],
     };
-    expect(Option.getOrThrow(decodeLibraryFile(libraryFileContents(file)))).toEqual(file);
+    expect(
+      Option.getOrThrow(decodeLibraryFile(Option.getOrThrow(libraryFileContents(file)))),
+    ).toEqual(file);
     expect(Option.isNone(decodeLibraryFile('{"format":2}'))).toBe(true);
     // A path that climbs out of the library, or is absolute, does not decode.
     for (const bad of [
@@ -189,6 +191,8 @@ describe("libraryFile", () => {
     ]) {
       const climbing = { ...file, items: [{ ...file.items[0]!, file: bad }] };
       expect(Option.isNone(decodeLibraryFile(JSON.stringify(climbing))), bad).toBe(true);
+      // Nor is it written: the service reports write-failed instead.
+      expect(Option.isNone(libraryFileContents(climbing)), bad).toBe(true);
     }
   });
 });
@@ -262,6 +266,55 @@ describe("LibraryService", () => {
         expect(
           again.result.notAdded.filter((entry) => entry.reason.includes("already")),
         ).toHaveLength(6);
+      }),
+    ),
+  );
+
+  it.effect("should store a safe name for a backslash or tab in a file name", () =>
+    withLibraries(({ base }) =>
+      Effect.gen(function* () {
+        const libraries = yield* LibraryService.LibraryService;
+        const acme = yield* libraries.create({ name: "Acme Studio" });
+        const folder = mixedFolder(base, "Acme");
+        // Both are legal in macOS file names; library.json cannot record either.
+        NodeFS.writeFileSync(NodePath.join(folder, "back\\slash-mark.png"), "png backslash");
+        NodeFS.writeFileSync(NodePath.join(folder, "tab\tname.aep"), "aep tab");
+        const { result } = yield* addAll(acme.id, [folder]);
+        expect(result.added.map((item) => item.name).toSorted()).toEqual([
+          "Acme-Display.otf",
+          "Acme-Sans.ttf",
+          "Acme-logo.png",
+          "back\\slash-mark.png",
+          "lower-third.aep",
+          "tab\tname.aep",
+          "theme-30s.wav",
+          "whoosh-2s.wav",
+        ]);
+        expect(result.notAdded.map((entry) => NodePath.basename(entry.path))).toEqual([
+          "notes.txt",
+        ]);
+        const library = yield* libraries.get(acme.id);
+        expect(library.brand.logos.toSorted()).toEqual([
+          "brand/Acme-logo.png",
+          "brand/back_slash-mark.png",
+        ]);
+        expect(library.items.find((item) => item.name === "tab\tname.aep")).toMatchObject({
+          file: "templates/tab_name.aep",
+          state: "ok",
+        });
+        const root = NodePath.join(base, "libraries", acme.id);
+        for (const item of library.items) {
+          expect(NodeFS.existsSync(NodePath.join(root, item.file))).toBe(true);
+        }
+        // Moved within the library to such a name: refused with a reason, nothing changes.
+        const logo = library.items.find((item) => item.name === "Acme-logo.png")!;
+        const moved = NodePath.join(root, "brand", "Acme\\logo.png");
+        NodeFS.renameSync(NodePath.join(root, logo.file), moved);
+        const refused = yield* errorOf(
+          libraries.relink({ id: acme.id, itemId: logo.id, path: moved }),
+        );
+        expect(refused.reason).toBe("unreadable");
+        expect((yield* libraries.get(acme.id)).brand.logos).toContain("brand/Acme-logo.png");
       }),
     ),
   );
