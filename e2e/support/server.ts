@@ -276,15 +276,27 @@ function serverEnv(logs: Pick<ServerLogs, "networkLog" | "gitTrace">): NodeJS.Pr
   return env;
 }
 
+/** Another synthetic project for a fresh home: its folder under `projects/` and its title. */
+export interface ExtraProject {
+  readonly folder: string;
+  readonly title: string;
+}
+
+const MAIN_PROJECT: ExtraProject = { folder: "e2e-project", title: "E2E project" };
+
 /**
- * A new git repository with one commit and no remote, inside the home, added as the app's only
- * project (offline, before the server starts). Checkpoints of test turns land in its `.git`.
+ * A new git repository with one commit and no remote, inside the home, added as an app project
+ * (offline, before the server starts). Checkpoints of test turns land in its `.git`.
  */
-function createProject(home: string, logs: Pick<ServerLogs, "networkLog" | "gitTrace">): string {
-  NodeFS.mkdirSync(NodePath.join(home, "projects", "e2e-project"), { recursive: true });
-  const project = NodeFS.realpathSync(NodePath.join(home, "projects", "e2e-project"));
+function createProject(
+  home: string,
+  logs: Pick<ServerLogs, "networkLog" | "gitTrace">,
+  { folder, title }: ExtraProject = MAIN_PROJECT,
+): string {
+  NodeFS.mkdirSync(NodePath.join(home, "projects", folder), { recursive: true });
+  const project = NodeFS.realpathSync(NodePath.join(home, "projects", folder));
   assertInside(project, home);
-  NodeFS.writeFileSync(NodePath.join(project, "README.md"), "# E2E project\n");
+  NodeFS.writeFileSync(NodePath.join(project, "README.md"), `# ${title}\n`);
   const git = (...args: ReadonlyArray<string>) =>
     NodeChildProcess.execFileSync(
       "git",
@@ -303,19 +315,10 @@ function createProject(home: string, logs: Pick<ServerLogs, "networkLog" | "gitT
     );
   git("init", "-q", "-b", "main");
   git("add", "README.md");
-  git("commit", "-q", "-m", "E2E project");
+  git("commit", "-q", "-m", title);
   NodeChildProcess.execFileSync(
     process.execPath,
-    [
-      "apps/server/src/bin.ts",
-      "project",
-      "add",
-      project,
-      "--base-dir",
-      home,
-      "--title",
-      "E2E project",
-    ],
+    ["apps/server/src/bin.ts", "project", "add", project, "--base-dir", home, "--title", title],
     { cwd: ROOT, env: serverEnv(logs), stdio: "ignore" },
   );
   return project;
@@ -323,9 +326,12 @@ function createProject(home: string, logs: Pick<ServerLogs, "networkLog" | "gitT
 
 /**
  * Starts `dev-runner dev` on a new throwaway home with a per-server sign-in token. `label` names
- * its logs in `test-results/e2e/`.
+ * its logs in `test-results/e2e/`; `projects` are added after the main synthetic project.
  */
-export async function startServer(label: string): Promise<RunningServer> {
+export async function startServer(
+  label: string,
+  options: { readonly projects?: ReadonlyArray<ExtraProject> } = {},
+): Promise<RunningServer> {
   NodeFS.mkdirSync(RUN_DIR, { recursive: true });
   const networkLog = NodePath.join(RUN_DIR, `network-server-${label}.jsonl`);
   const gitTrace = NodePath.join(RUN_DIR, `git-trace-${label}`);
@@ -337,6 +343,8 @@ export async function startServer(label: string): Promise<RunningServer> {
   try {
     seedSettings(home);
     project = createProject(home, { networkLog, gitTrace });
+    for (const extra of options.projects ?? [])
+      createProject(home, { networkLog, gitTrace }, extra);
   } catch (error) {
     removeHome(home);
     throw error;
