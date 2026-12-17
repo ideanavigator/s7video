@@ -452,7 +452,12 @@ const make = Effect.gen(function* () {
     for (let index = 1; ; index += 1) {
       const name = index === 1 ? `${stem}${extension}` : `${stem}-${index}${extension}`;
       const target = path.join(folder, name);
-      if (yield* fileSystem.exists(target)) continue;
+      // A link there, even a dangling one, counts as taken: copying would follow it.
+      const isLink = yield* fileSystem.readLink(target).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
+      if (isLink || (yield* fileSystem.exists(target))) continue;
       yield* fileSystem.copyFile(source, target);
       return name;
     }
@@ -624,6 +629,9 @@ const make = Effect.gen(function* () {
                   if (outcome.notAdded !== undefined) refused.push(outcome.notAdded);
                 }),
               ),
+              // One file's copy and its place in `pending` happen together, so a stop between
+              // them can never leave a copy the cleanup does not know about.
+              Effect.uninterruptible,
               Effect.tap(() => (pending.length >= RECORD_BATCH ? flush : Effect.void)),
               Effect.as(index + 1),
             ),

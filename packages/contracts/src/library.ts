@@ -36,11 +36,13 @@ const SourcePath = TrimmedNonEmptyString.check(Schema.isMaxLength(4096));
 
 /**
  * A file inside the library folder, as `library.json` records it (`fonts/Inter.ttf`): relative,
- * `/`-separated, never `.` or `..`, no backslash or NUL. A hand-edited path that climbs out fails
+ * `/`-separated, never `.` or `..`, no backslash or control character. A hand-edited path that climbs out fails
  * to decode, so the library is unreadable rather than reaching outside.
  */
 export const LibraryRelativePath = Schema.String.check(
-  Schema.isPattern(/^(?!.*(?:^|\/)\.{1,2}(?:\/|$))[^/\\\u0000][^\\\u0000]*$/u),
+  Schema.isPattern(
+    /^(?!.*(?:^|\/)\.{1,2}(?:\/|$))[^/\\\u0000-\u001f\u007f][^\\\u0000-\u001f\u007f]*$/su,
+  ),
   Schema.isMaxLength(1024),
 );
 export type LibraryRelativePath = typeof LibraryRelativePath.Type;

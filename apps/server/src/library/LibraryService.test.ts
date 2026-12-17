@@ -184,6 +184,8 @@ describe("libraryFile", () => {
       "/etc/hosts",
       "fonts\\x.ttf",
       "./x",
+      "brand/a\n/../../x.png",
+      "fonts/x\u0000.ttf",
     ]) {
       const climbing = { ...file, items: [{ ...file.items[0]!, file: bad }] };
       expect(Option.isNone(decodeLibraryFile(JSON.stringify(climbing))), bad).toBe(true);
@@ -668,6 +670,18 @@ describe("LibraryService", () => {
           expect(refused.reason).toBe("unreadable");
           yield* libraries.removeItem({ id: acme.id, itemId: "logo-acme-logo" });
           expect(NodeFS.readFileSync(secret, "utf8")).toBe("private");
+          // A dangling link where a copy would land is taken, never followed.
+          const planted = NodePath.join(base, "planted.png");
+          const projectBrand = NodePath.join(project.workspaceRoot, "library", "brand");
+          NodeFS.mkdirSync(projectBrand, { recursive: true });
+          NodeFS.symlinkSync(planted, NodePath.join(projectBrand, "Acme-mark.png"));
+          const beside = yield* libraries.useItem({
+            projectId: project.projectId,
+            itemId: "logo-acme-mark",
+          });
+          expect(beside).toEqual({ kind: "logo", path: "library/brand/Acme-mark-2.png" });
+          expect(NodeFS.existsSync(planted)).toBe(false);
+          NodeFS.rmSync(NodePath.join(project.workspaceRoot, "library"), { recursive: true });
           // The project's own library folder linked out of the project is refused too.
           const elsewhere = NodePath.join(base, "elsewhere");
           NodeFS.mkdirSync(elsewhere);

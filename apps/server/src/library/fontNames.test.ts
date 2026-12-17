@@ -94,6 +94,20 @@ describe("readFontNames", () => {
     }),
   );
 
+  // Re-check R1: the cut never leaves half an emoji behind.
+  it.effect("cuts a long name without splitting an emoji", () =>
+    Effect.gen(function* () {
+      const storage = utf16be(`${"A".repeat(63)}\u{1F600}`);
+      const cut = yield* read(
+        fontWithRecords([{ offset: 0, length: storage.length }], storage, 400),
+      );
+      expect(cut.names?.family).toBe("A".repeat(63));
+      const short = utf16be("Acme \u{1F600}");
+      const whole = yield* read(fontWithRecords([{ offset: 0, length: short.length }], short, 400));
+      expect(whole.names?.family).toBe("Acme \u{1F600}");
+    }),
+  );
+
   it.effect("strips NUL and control characters and clamps the weight", () =>
     Effect.gen(function* () {
       const storage = utf16be("\u0000Acme\u0000\u0007 Sans\n\u2028");

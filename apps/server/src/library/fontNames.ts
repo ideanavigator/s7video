@@ -55,15 +55,19 @@ const decodeUtf16be = (bytes: Uint8Array) => {
 const decodeMacRoman = (bytes: Uint8Array) =>
   String.fromCharCode(...bytes.filter((byte) => byte < 0x80));
 
-/** No control characters or broken surrogates, single spaces, at most `MAX_FAMILY_CHARS`. */
-const cleanFamily = (text: string) =>
-  text
-    .toWellFormed()
+/**
+ * No control characters, single spaces, at most `MAX_FAMILY_CHARS` UTF-16 units. The cut comes
+ * first and never splits an emoji (a trailing half is dropped); broken surrogates go last.
+ */
+const cleanFamily = (text: string) => {
+  const cut = text
     .replaceAll(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/gu, " ")
     .replaceAll(/\s+/gu, " ")
     .trim()
-    .slice(0, MAX_FAMILY_CHARS)
-    .trim();
+    .slice(0, MAX_FAMILY_CHARS);
+  const whole = /[\ud800-\udbff]$/u.test(cut) ? cut.slice(0, -1) : cut;
+  return whole.toWellFormed().trim();
+};
 
 /** Windows US English first, then any Windows, Unicode or Mac record; typographic family first. */
 const rankOf = (platform: number, language: number, nameId: number) =>
