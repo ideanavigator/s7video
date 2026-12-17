@@ -18,10 +18,10 @@ import {
 const SIZES = Object.keys(WINDOW_SIZES) as WindowSize[];
 
 test.describe("foundations UX", () => {
-  test("should capture the main screens", async ({ browser, network }) => {
+  test("should capture the main screens", async ({ browser, server, network }) => {
     for (const size of SIZES) {
       for (const theme of THEMES) {
-        const { context, page } = await openApp(browser, { size, theme, network });
+        const { context, page } = await openApp(browser, { server, network, size, theme });
         await expect(composer(page)).toBeInViewport();
         await screenshot(page, "foundations-new-thread");
 

@@ -189,6 +189,14 @@ export function parseServerLog(text: string): {
   return { requests, processes };
 }
 
+/**
+ * Whether the log came from a running app server (`apps/server/src/bin.ts` with no subcommand),
+ * not only from the `project add` command or the dev runner. A log without it recorded nothing.
+ */
+export function hasServerProcess(processes: ReadonlyArray<string>): boolean {
+  return processes.some((command) => /(?:^|\/)apps\/server\/src\/bin\.ts$/.test(command.trim()));
+}
+
 /** The server log from a byte offset on, so a test sees only what happened while it ran. */
 export function readServerLog(file: string, fromByte = 0) {
   if (!NodeFS.existsSync(file)) return parseServerLog("");

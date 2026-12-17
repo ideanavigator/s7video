@@ -28,8 +28,10 @@ import {
   withoutQuery,
 } from "./networkLog.ts";
 import { BROWSER_NETWORK_LOG, E2E_ENV, SCREENSHOT_DIR, TEST_RESULTS } from "./paths.ts";
+import { type E2eServer, type RunningServer, startServer } from "./server.ts";
 
 export { expect };
+export type { E2eServer };
 
 export const WINDOW_SIZES = {
   large: { width: 1440, height: 900 },
@@ -39,19 +41,17 @@ export type WindowSize = keyof typeof WINDOW_SIZES;
 export type Theme = "dark" | "light";
 export const THEMES: ReadonlyArray<Theme> = ["dark", "light"];
 
-/** The server `pnpm e2e` started for this run. */
-export function e2eServer(): {
-  readonly baseUrl: string;
-  readonly token: string;
-  readonly networkLog: string;
-} {
+/** The server `pnpm e2e` started for the whole run, shared by every spec file. */
+export function e2eServer(): E2eServer {
   const baseUrl = process.env[E2E_ENV.baseUrl];
   const token = process.env[E2E_ENV.token];
   const networkLog = process.env[E2E_ENV.networkLog];
-  if (!baseUrl || !token || !networkLog) {
+  const home = process.env[E2E_ENV.home];
+  const project = process.env[E2E_ENV.project];
+  if (!baseUrl || !token || !networkLog || !home || !project) {
     throw new Error("Run E2E specs with `pnpm e2e`: it starts the server they need.");
   }
-  return { baseUrl, token, networkLog };
+  return { baseUrl, token, networkLog, home, project };
 }
 
 /** Records what the browser and the server reach while one test runs. */
@@ -95,45 +95,45 @@ export class NetworkRecorder {
   }
 }
 
-/** The pairing URL for the run's reusable token; each new browser context signs in with it. */
-function pairingUrl(): string {
-  const { baseUrl, token } = e2eServer();
-  return `${baseUrl}/pair#token=${token}`;
-}
-
 /**
  * A signed-in app in its own browser context, at a window size and theme (the system appearance,
  * which the app follows by default). It opens on an empty new thread unless `newThread` is false.
+ * Every context records its traffic in `network`, so no page escapes the network check.
  */
 export async function openApp(
   browser: Browser,
   options: {
+    readonly server: E2eServer;
+    readonly network: NetworkRecorder;
     readonly size?: WindowSize;
     readonly theme?: Theme;
-    readonly network?: NetworkRecorder;
     readonly newThread?: boolean;
-  } = {},
+  },
 ): Promise<{ readonly context: BrowserContext; readonly page: Page }> {
   const theme = options.theme ?? "dark";
   const context = await browser.newContext({
     viewport: WINDOW_SIZES[options.size ?? "large"],
     colorScheme: theme,
   });
-  options.network?.record(context);
+  options.network.record(context);
   const page = await context.newPage();
-  await page.goto(pairingUrl());
+  // The run's reusable token; each new browser context signs in with it.
+  await page.goto(`${options.server.baseUrl}/pair#token=${options.server.token}`);
   await page.waitForURL((url) => !url.pathname.startsWith("/pair"));
-  await expect(composer(page)).toBeVisible();
+  await expect(newThreadButton(page)).toBeVisible();
   await expect(page.locator("html")).toHaveClass(theme === "dark" ? /\bdark\b/ : /^(?!.*\bdark\b)/);
   if (options.newThread !== false) await newThread(page);
   return { context, page };
 }
 
+function newThreadButton(page: Page): Locator {
+  return page.getByRole("button", { name: "New thread" }).first();
+}
+
 /** Starts an empty thread in the current project, as the sidebar's New thread button does. */
 export async function newThread(page: Page): Promise<void> {
-  const before = page.url();
-  await page.getByRole("button", { name: "New thread" }).first().click();
-  await page.waitForURL((url) => url.href !== before);
+  // A home without threads already shows a new draft; the click then keeps the same URL.
+  await newThreadButton(page).click();
   await expect(composer(page)).toBeVisible();
   await expect(page.getByText(REPLAY_REPLY)).toHaveCount(0);
 }
@@ -143,17 +143,20 @@ export function composer(page: Page): Locator {
 }
 
 /**
- * Opens Settings from the sidebar, then a section by its name in the settings list. In-app
- * navigation, not `page.goto`: a full load reboots the app behind its splash screen.
+ * Opens Settings from the sidebar, then a section by its name in the settings list, and waits
+ * until that section is the selected one. In-app navigation, not `page.goto`: a full load reboots
+ * the app behind its splash screen.
  */
 export async function openSettings(page: Page, section?: string): Promise<void> {
-  if (!new URL(page.url()).pathname.startsWith("/settings")) {
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  if (!(await settings.isVisible())) {
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.waitForURL((url) => url.pathname.startsWith("/settings"));
+    await expect(settings).toBeVisible();
   }
   if (section === undefined) return;
-  await page.getByRole("treeitem", { name: section, exact: true }).click();
-  await page.waitForURL((url) => url.pathname.startsWith(`/settings/${section.toLowerCase()}`));
+  const item = settings.getByRole("treeitem", { name: section, exact: true });
+  await item.click();
+  await expect(item).toHaveAttribute("aria-selected", "true");
 }
 
 /** The closing line of the `Replay (dev)` showcase turn. */
@@ -215,6 +218,8 @@ export async function screenshot(
 interface Fixtures {
   readonly size: WindowSize;
   readonly theme: Theme;
+  /** The server under test: the run's shared one, or a fresh one (`useFreshHome`). */
+  readonly server: E2eServer;
   readonly network: NetworkRecorder;
   readonly app: Page;
 }
@@ -222,10 +227,11 @@ interface Fixtures {
 export const test = base.extend<Fixtures>({
   size: ["large", { option: true }],
   theme: ["dark", { option: true }],
+  // oxlint-disable-next-line no-empty-pattern -- Playwright fixtures must destructure their first argument.
+  server: async ({}, use) => use(e2eServer()),
   network: [
-    // oxlint-disable-next-line no-empty-pattern -- Playwright fixtures must destructure their first argument.
-    async ({}, use) => {
-      const recorder = new NetworkRecorder(e2eServer().networkLog);
+    async ({ server }, use) => {
+      const recorder = new NetworkRecorder(server.networkLog);
       await use(recorder);
       NodeFS.appendFileSync(
         BROWSER_NETWORK_LOG,
@@ -235,9 +241,37 @@ export const test = base.extend<Fixtures>({
     },
     { auto: true },
   ],
-  app: async ({ browser, size, theme, network }, use) => {
-    const { context, page } = await openApp(browser, { size, theme, network });
+  app: async ({ browser, server, size, theme, network }, use) => {
+    const { context, page } = await openApp(browser, { server, network, size, theme });
     await use(page);
     await context.close();
   },
 });
+
+let freshHomes = 0;
+
+/**
+ * Gives the tests of this file (or `describe` block) their own server on a new throwaway home, for
+ * first-run and empty states. Call it at the top of the file; the server starts before the first
+ * test and stops after the last. Costs one server start (about 20 s).
+ */
+export function useFreshHome(): void {
+  let fresh: RunningServer | undefined;
+  freshHomes += 1;
+  const label = `fresh-${freshHomes}`;
+  // oxlint-disable-next-line no-empty-pattern -- Playwright hooks must destructure their first argument.
+  test.beforeAll(async ({}, testInfo) => {
+    testInfo.setTimeout(240_000);
+    fresh = await startServer(`${label}-${NodePath.basename(testInfo.file, ".spec.ts")}`);
+  });
+  test.afterAll(async () => {
+    await fresh?.stop();
+  });
+  test.use({
+    // oxlint-disable-next-line no-empty-pattern -- Playwright fixtures must destructure their first argument.
+    server: async ({}, use) => {
+      if (fresh === undefined) throw new Error("The fresh-home server did not start.");
+      await use(fresh);
+    },
+  });
+}

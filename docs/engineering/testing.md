@@ -30,23 +30,34 @@ Keep the map and the ticket's Verification Commands in sync.
 `pnpm e2e` starts the web build (`dev-runner dev --no-seed`) on a new temp home, runs every
 `e2e/**/*.spec.ts` in headless Chromium, stops the server by the process group it started and
 deletes the home. `pnpm e2e -- e2e/ux/foundations-ux.spec.ts` runs one spec; other arguments go to
-Playwright. It is not part of `pnpm test`. It needs `pnpm test:browsers:install` once.
+Playwright. It is not part of `pnpm test` or `test:cached`. It needs `pnpm test:browsers:install`
+once. Ctrl-C (or SIGTERM, SIGHUP) stops Playwright, every server and their homes.
 
+- **Synthetic project.** The app never opens this checkout. Each home holds a new git repository
+  with no remote (`projects/e2e-project`), added offline before the server starts, and test turns
+  write their checkpoints there. The run fails if this checkout's `refs/t3` count or `FETCH_HEAD`
+  changed (another program fetching in the same repository at the same time trips it too).
 - **Free by construction.** The home's settings turn Codex and Claude off and point text generation
   (thread titles) at nothing; chat turns go to `Replay (dev)`. Replay's agent takes no images.
 - **Fixtures** (`e2e/support/test.ts`): import `test` and `expect` from there. `app` is a signed-in
   page on an empty new thread, at the `size` (`large` 1440x900, `minimum` 1180x760) and `theme`
-  (`dark`, `light`) set with `test.use`. `openApp(browser, { size, theme, network })` opens more;
-  `newThread(page)` starts another thread; `sendMockedTurn(page, text)` sends one replay turn.
-- **Network log.** Every test records the browser's requests and, through a test-only Node hook
-  (`NODE_OPTIONS=--import`), every Node process the server starts. It fails on a denied host
-  (T3 services, `pingdotgg` URLs, T3's npm package, Clerk, analytics; `e2e/support/networkLog.ts`).
-  `network.expectClean({ deny, allow })` checks a stricter list. After the server quits, the run
-  checks its whole log and prints every host besides this computer (`test-results/e2e/hosts.txt`).
-  Native subprocesses that are not Node are not recorded.
+  (`dark`, `light`) set with `test.use`. `openApp(browser, { server, network, size, theme })` opens
+  more; `newThread(page)` starts another thread; `sendMockedTurn(page, text)` sends one replay
+  turn; `openSettings(page, section)` opens a Settings section by its name.
+- **Fresh home.** Specs share one server. A spec that needs first-run or empty states calls
+  `useFreshHome()` at the top of the file: its tests get their own server on a new home (about
+  20 s more).
+- **Network log.** Every test records the test browser's requests and, through a test-only Node
+  hook (`NODE_OPTIONS=--import`), the requests of every Node process the server starts. It fails on
+  a denied host (T3 services, `pingdotgg` URLs, T3's npm package, Clerk, analytics;
+  `e2e/support/networkLog.ts`). `network.expectClean({ deny, allow })` checks a stricter list.
+  After the servers quit, the run checks their whole logs, fails if a log has no app server in
+  it, and prints every recorded host besides this computer (`test-results/e2e/hosts.txt`).
+  **Not recorded:** programs the server starts that are not Node (git, ffmpeg, agent CLIs), so the
+  summary covers only the browser and the Node processes.
 - **Screenshots.** `screenshot(page, name)` writes `test-results/ux/<name>-<size>-<theme>.png` and
   masks this computer's name. Use synthetic data only.
-- **Logs.** `test-results/e2e/`: the server log (the run's token redacted), the network logs and
+- **Logs.** `test-results/e2e/`: the server logs (tokens redacted), the network logs and
   Playwright's traces of failed tests.
 
 ## Golden media tests

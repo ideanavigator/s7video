@@ -8,27 +8,30 @@ import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { DENIED, findViolations, readServerLog, summarizeHosts } from "./support/networkLog.ts";
 import {
-  e2eServer,
-  expect,
-  NetworkRecorder,
-  openApp,
-  sendMockedTurn,
-  test,
-} from "./support/test.ts";
+  DENIED,
+  findViolations,
+  hasServerProcess,
+  readServerLog,
+  summarizeHosts,
+} from "./support/networkLog.ts";
+import { expect, NetworkRecorder, openApp, sendMockedTurn, test } from "./support/test.ts";
 
 const HOOK = NodeURL.pathToFileURL(
   NodePath.join(import.meta.dirname, "support/networkLogHook.mjs"),
 );
 
 test.describe("network log", () => {
-  test("should not contact analytics or T3 hosts", async ({ app, network }, testInfo) => {
+  test("should not contact analytics or T3 hosts", async ({ app, server, network }, testInfo) => {
     await sendMockedTurn(app, "Hello from the network check");
     await app.context().close();
 
-    const sinceLaunch = readServerLog(e2eServer().networkLog);
-    expect(sinceLaunch.processes.some((command) => command.includes("src/bin.ts"))).toBe(true);
+    // The check only counts if both recorders saw the app: its page, its socket, its server.
+    const sinceLaunch = readServerLog(server.networkLog);
+    expect(hasServerProcess(sinceLaunch.processes)).toBe(true);
+    const kinds = network.browser.map((request) => request.process);
+    expect(kinds).toContain("document");
+    expect(kinds).toContain("websocket");
     network.expectClean({ deny: DENIED, allow: [] }, network.browser);
     network.expectClean({ deny: DENIED }, sinceLaunch.requests);
     await testInfo.attach("hosts.txt", {
@@ -36,10 +39,10 @@ test.describe("network log", () => {
     });
   });
 
-  test("should fail when the app contacts a denied host", async ({ browser }, testInfo) => {
+  test("should fail when the app contacts a denied host", async ({ browser, server }, testInfo) => {
     // Browser side: the request is answered locally, so nothing leaves this computer.
     const recorder = new NetworkRecorder(testInfo.outputPath("unused.jsonl"));
-    const { context, page } = await openApp(browser, { network: recorder });
+    const { context, page } = await openApp(browser, { server, network: recorder });
     await context.route("https://app.t3.codes/**", (route) =>
       route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" } }),
     );

@@ -17,4 +17,6 @@ export const E2E_ENV = {
   baseUrl: "S7VIDEO_E2E_BASE_URL",
   token: "S7VIDEO_E2E_TOKEN",
   networkLog: "S7VIDEO_E2E_NETWORK_LOG",
+  home: "S7VIDEO_E2E_HOME",
+  project: "S7VIDEO_E2E_PROJECT",
 } as const;

@@ -6,6 +6,7 @@ import {
   classify,
   DENIED,
   findViolations,
+  hasServerProcess,
   type NetworkRequest,
   parseServerLog,
   summarizeHosts,
@@ -90,5 +91,17 @@ describe("network log edge cases", () => {
     expect(findViolations(requests, { deny: [], allow: [] })).toEqual([
       { request: requests[1], reason: "not on the allow list" },
     ]);
+  });
+
+  it("should not count a log without the app server as a clean run", () => {
+    const root = "/work/s7video";
+    expect(hasServerProcess([])).toBe(false);
+    expect(
+      hasServerProcess([
+        `${root}/scripts/dev-runner.ts dev --no-seed --home-dir /tmp/h`,
+        `${root}/apps/server/src/bin.ts project add /tmp/h/projects/p --base-dir /tmp/h`,
+      ]),
+    ).toBe(false);
+    expect(hasServerProcess([`${root}/apps/server/src/bin.ts`])).toBe(true);
   });
 });

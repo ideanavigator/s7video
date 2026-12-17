@@ -6,7 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import { assertThrowawayHome } from "./homeGuard.ts";
+import { assertInside, assertThrowawayHome } from "./homeGuard.ts";
 
 const made: string[] = [];
 
@@ -46,5 +46,19 @@ describe("E2E home guard edge cases", () => {
     expect(() => assertThrowawayHome(machine.tempRoot, machine)).toThrow(/must be a new folder/);
     const fresh = NodeFS.mkdtempSync(NodePath.join(machine.tempRoot, "s7video-e2e-"));
     expect(() => assertThrowawayHome(fresh, machine)).not.toThrow();
+  });
+
+  it("should refuse a test project outside its home, even through a link", () => {
+    const machine = fakeMachine();
+    const home = NodeFS.mkdtempSync(NodePath.join(machine.tempRoot, "s7video-e2e-"));
+    const project = NodePath.join(home, "projects", "e2e-project");
+    NodeFS.mkdirSync(project, { recursive: true });
+    expect(() => assertInside(project, home)).not.toThrow();
+    expect(() => assertInside(home, home)).toThrow(/must be inside/);
+    expect(() => assertInside(machine.userHome, home)).toThrow(/must be inside/);
+    // A project folder that links back to a real checkout is refused by where it really is.
+    const link = NodePath.join(home, "projects", "linked");
+    NodeFS.symlinkSync(machine.userHome, link);
+    expect(() => assertInside(link, home)).toThrow(/must be inside/);
   });
 });

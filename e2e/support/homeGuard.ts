@@ -37,3 +37,12 @@ export function assertThrowawayHome(
     throw new Error(`Refusing E2E home ${dir}: it must be a new folder inside ${temp}.`);
   }
 }
+
+/** Throws unless `path` is strictly inside `parent`, after following links. */
+export function assertInside(path: string, parent: string): void {
+  const child = realOrResolved(path);
+  const root = realOrResolved(parent);
+  if (child === root || !isInside(child, root)) {
+    throw new Error(`Refusing ${path}: it must be inside ${root}.`);
+  }
+}
