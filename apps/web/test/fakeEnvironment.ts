@@ -19,6 +19,7 @@ import {
   WsRpcGroup,
   type VcsStatusStreamEvent,
   type OrchestrationProjectShell,
+  type OrchestrationV2Command,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2Run,
   type OrchestrationV2ShellStreamItem,
@@ -185,6 +186,12 @@ function run(threadId: ThreadId, id: RunId, ordinal: number, userMessageId: stri
 export interface FakeThread {
   /** Makes this a side chat of that thread. */
   readonly sideChatOf?: ThreadId;
+  /** Defaults to the one project, PROJECT_ID. */
+  readonly projectId?: ProjectId;
+  /** When the user last wrote; defaults to the fixtures' shared time. */
+  readonly latestUserMessageAt?: string;
+  /** Shell fields to set over the defaults, such as `pinnedAt` or a running `status`. */
+  readonly shell?: Partial<OrchestrationV2ThreadShell>;
   readonly id: ThreadId;
   readonly title: string;
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
@@ -214,11 +221,20 @@ export function threadWithHistory(name: string, turns: number): FakeThread {
   return { id, title: `Thread ${name}`, runs, items };
 }
 
+/** Another project for multi-project scenarios; `title` is what the app shows. */
+export function fakeProject(
+  id: string,
+  title: string,
+  extra: Partial<OrchestrationProjectShell> = {},
+): OrchestrationProjectShell {
+  return { ...project, id: ProjectId.make(id), title, workspaceRoot: `/workspace/${id}`, ...extra };
+}
+
 function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
   const latest = thread.runs.at(-1);
   return {
     id: thread.id,
-    projectId: PROJECT_ID,
+    projectId: thread.projectId ?? PROJECT_ID,
     title: thread.title,
     providerInstanceId: CODEX,
     modelSelection: MODEL,
@@ -242,7 +258,9 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     status: latest ? "completed" : "idle",
     pendingRuntimeRequest: null,
     latestVisibleMessage: null,
-    latestUserMessageAt: AT,
+    latestUserMessageAt: thread.latestUserMessageAt
+      ? DateTime.makeUnsafe(thread.latestUserMessageAt)
+      : AT,
     hasActionableProposedPlan: false,
     itemCount: thread.items.length,
     visibleItemCount: thread.items.length,
@@ -253,6 +271,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     settledAt: null,
     lastVisitedAt: AT,
     deletedAt: null,
+    ...thread.shell,
   };
 }
 
@@ -318,6 +337,8 @@ const json = (body: unknown, status = 200) =>
 const threadSubscribers = new Map<string, Queue.Queue<OrchestrationV2ThreadStreamItem>>();
 let terminalMetadataSubscriber: Queue.Queue<TerminalMetadataStreamEvent> | null = null;
 let threads: ReadonlyArray<FakeThread> = [];
+let projects: ReadonlyArray<OrchestrationProjectShell> = [project];
+let dispatched: OrchestrationV2Command[] = [];
 let sequence = 1;
 let vcsStatusSubscriber: Queue.Queue<VcsStatusStreamEvent> | null = null;
 
@@ -335,6 +356,11 @@ const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>
   );
 
 const handlers: Record<string, (input: never) => unknown> = {
+  // Commands are recorded and accepted; the shell does not change, as no events follow.
+  [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) => {
+    dispatched.push(command);
+    return Effect.succeed({ sequence });
+  },
   [WS_METHODS.subscribeTerminalMetadata]: () =>
     subscribe<TerminalMetadataStreamEvent>([{ type: "snapshot", terminals: [] }], (queue) => {
       terminalMetadataSubscriber = queue;
@@ -349,7 +375,7 @@ const handlers: Record<string, (input: never) => unknown> = {
         snapshot: {
           schemaVersion: 1,
           snapshotSequence: sequence,
-          projects: [project],
+          projects: [...projects],
           threads: threads.map(shellOf),
           archivedThreads: [],
         },
@@ -433,8 +459,13 @@ const encodedDescriptor = Schema.encodeSync(ExecutionEnvironmentDescriptor)(
 );
 
 /** Serves the environment's HTTP API and these threads until disposed. */
-export function installFakeEnvironment(fixtures: ReadonlyArray<FakeThread>): Disposable {
+export function installFakeEnvironment(
+  fixtures: ReadonlyArray<FakeThread>,
+  options: { readonly projects?: ReadonlyArray<OrchestrationProjectShell> } = {},
+): Disposable {
   threads = fixtures;
+  projects = options.projects ?? [project];
+  dispatched = [];
   globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
     if (url.origin !== window.location.origin) return realFetch(input, init);
@@ -456,11 +487,17 @@ export function installFakeEnvironment(fixtures: ReadonlyArray<FakeThread>): Dis
     [Symbol.dispose]: () => {
       globalThis.fetch = realFetch;
       threads = [];
+      projects = [project];
     },
   };
 }
 
 type ThreadEvent = Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }>["event"];
+
+/** The commands the app sent since the environment was installed, oldest first. */
+export function dispatchedCommands(): ReadonlyArray<OrchestrationV2Command> {
+  return dispatched;
+}
 
 export async function emitTerminalMetadata(event: TerminalMetadataStreamEvent): Promise<void> {
   if (terminalMetadataSubscriber === null) throw new Error("No terminal metadata subscription");

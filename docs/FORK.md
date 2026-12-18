@@ -553,6 +553,37 @@ Libraries live in `apps/server/src/library/` (new code) and are linked from a vi
   need operate; `addFiles` and `relink` also need filesystem read, like the media import.
 - `ws.ts` and `server.ts`: thin handlers and the `LibraryService` layer.
 
+## Editor sidebar and project colours (S7V-148)
+
+The editor's sidebar and chat header are new code (`apps/web/src/components/sidebar/EditorSidebar*`,
+`chat/EditorChatBreadcrumb.tsx`, `chat/editorChatMenu.logic.ts`, `ProjectSwatch.tsx`,
+`editorShell.ts`). They show when the brand's `features.editorShell` is on and the Developer setting
+(`showDeveloperSettings`) is off; otherwise T3 Code's `Sidebar.tsx`, header and words are unchanged,
+and `Sidebar.tsx` is not edited. These upstream files have small edits:
+
+- `AppSidebarLayout.tsx` picks the sidebar; `ChatHeader.tsx` adds the breadcrumb lead, the New chat
+  button and the breadcrumb's container class in the editor shell.
+- `useThreadActionMenu.ts` and `useThreadActions.ts` use chat words, and the editor's chat menu,
+  in the editor shell.
+- `ui/sidebar.tsx` adds the `nav` variant of `SidebarMenuButton`.
+- `themePalette.ts` writes the `--project-1..8` variables; `contracts/settings.ts` adds
+  `showDeveloperSettings`.
+- `contracts/project.ts` and `contracts/orchestrationProject.ts` add an optional `colour` (a palette
+  slot, 1..8) to the project and its shell. `orchestration-v2/ProjectStore.ts` reads and writes
+  the `colour` column and gives a new project the least-used slot; `project/ProjectService.ts`
+  passes it on. T3 Code later adds `has_custom_title` to the same statements, so expect a conflict.
+- `persistence/Sqlite.ts` runs s7video's own migrations after T3 Code's (below).
+
+### s7video's database migrations (ADR-010)
+
+s7video's migrations live in `apps/server/src/persistence/s7videoMigrations/`, listed in
+`s7videoMigrations.ts`, numbered from 1 and recorded in their own table, `s7video_sql_migrations`.
+They run after T3 Code's whole list on every start, so T3 Code's `Migrations.ts` stays exactly as
+upstream ships it. To add one, add `s7videoMigrations/NNN_Name.ts` and its entry with the next id.
+Guard any change to T3 Code's tables (`PRAGMA table_info` before `ADD COLUMN`), and check for any
+later T3 migration yours depends on, since T3's always run first. Migration 1 adds
+`projection_projects.colour`.
+
 ## Editor panel (S7V-029, S7V-030)
 
 The Editor is one more right-panel kind, `editor`, keyed by project. The panel itself is new code
@@ -1005,14 +1036,16 @@ git merge upstream/main
    `apps/server/src/server.ts`, `packages/client-runtime/src/providerClients.ts`, the two
    `*-definitions/src/registry.ts` files, `package.json`, `pnpm-workspace.yaml`, `knip.jsonc`,
    `vite.config.ts`, `third-party-licenses.config.json`, and the CI workflows.
-3. Review every change under `packages/provider-*`, `packages/contracts` and
+3. Take T3 Code's new database migrations unchanged; s7video's have their own sequence
+   ([s7video's database migrations](#s7videos-database-migrations-adr-010)).
+4. Review every change under `packages/provider-*`, `packages/contracts` and
    `apps/server/src/provider` by hand: provider-layer and contract changes are where upstream
    behaviour reaches s7video. New upstream providers or hosts are not added unless a ticket asks.
-4. Run `pnpm install` (the lockfile must update cleanly), then `pnpm typecheck`, `pnpm lint`,
+5. Run `pnpm install` (the lockfile must update cleanly), then `pnpm typecheck`, `pnpm lint`,
    `pnpm knip:check`, `pnpm fmt:check` and `pnpm test`, and re-run
    `rg -n "provider-(cursor|fx|grok|muse|opencode|pi)|source-control-(github|gitlab|bitbucket|azure-devops|forgejo|gitcafe)|onepassword|@cursor/sdk|@muse-code/sdk" --hidden -g '!node_modules' -g '!pnpm-lock.yaml'`
    to catch re-introduced references.
-5. Open a PR for the merge branch; it gets the same independent review as any card.
+6. Open a PR for the merge branch; it gets the same independent review as any card.
 
 ## Lockfile drift
 

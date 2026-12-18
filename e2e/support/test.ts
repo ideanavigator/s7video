@@ -28,7 +28,7 @@ import {
   withoutQuery,
 } from "./networkLog.ts";
 import { BROWSER_NETWORK_LOG, E2E_ENV, SCREENSHOT_DIR, TEST_RESULTS } from "./paths.ts";
-import { type E2eServer, type RunningServer, startServer } from "./server.ts";
+import { type E2eServer, type ExtraProject, type RunningServer, startServer } from "./server.ts";
 
 export { expect };
 export type { E2eServer };
@@ -126,11 +126,13 @@ export async function openApp(
   return { context, page };
 }
 
+// T3 Code's sidebar has "New thread"; the editor shell (S7V-148) has "New chat in <project>" in
+// the chat header.
 function newThreadButton(page: Page): Locator {
-  return page.getByRole("button", { name: "New thread" }).first();
+  return page.getByRole("button", { name: /^New (thread|chat)\b/ }).first();
 }
 
-/** Starts an empty thread in the current project, as the sidebar's New thread button does. */
+/** Starts an empty thread in the current project, as New thread (or New chat in) does. */
 export async function newThread(page: Page): Promise<void> {
   // A home without threads already shows a new draft; the click then keeps the same URL.
   await newThreadButton(page).click();
@@ -252,17 +254,20 @@ let freshHomes = 0;
 
 /**
  * Gives the tests of this file (or `describe` block) their own server on a new throwaway home, for
- * first-run and empty states. Call it at the top of the file; the server starts before the first
- * test and stops after the last. Costs one server start (about 20 s).
+ * first-run and empty states, with any extra synthetic `projects`. Call it at the top of the file;
+ * the server starts before the first test and stops after the last. Costs one server start (about
+ * 20 s).
  */
-export function useFreshHome(): void {
+export function useFreshHome(
+  options: { readonly projects?: ReadonlyArray<ExtraProject> } = {},
+): void {
   let fresh: RunningServer | undefined;
   freshHomes += 1;
   const label = `fresh-${freshHomes}`;
   // oxlint-disable-next-line no-empty-pattern -- Playwright hooks must destructure their first argument.
   test.beforeAll(async ({}, testInfo) => {
     testInfo.setTimeout(240_000);
-    fresh = await startServer(`${label}-${NodePath.basename(testInfo.file, ".spec.ts")}`);
+    fresh = await startServer(`${label}-${NodePath.basename(testInfo.file, ".spec.ts")}`, options);
   });
   test.afterAll(async () => {
     await fresh?.stop();

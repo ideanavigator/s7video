@@ -33,6 +33,7 @@ export default defineConfig({
   telemetry: { host: "", key: "" },
   icons: { directory: "assets" },
   theme: { light, dark },
+  features: { editorShell: true },
   credits: {
     upstreamName: "T3 Code",
     upstreamUrl: "https://github.com/pingdotgg/t3code",

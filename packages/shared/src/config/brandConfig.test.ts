@@ -32,6 +32,19 @@ describe("brandConfig", () => {
     expect(config.theme.dark.colors.accent).not.toBe(BRAND.theme.dark.colors.accent);
   });
 
+  it("should turn the editor shell on for s7video and off for a config that leaves it out", () => {
+    expect(decodeBrandConfig(defaultConfig).features.editorShell).toBe(true);
+    const { features: _features, ...codeOnly } = defaultConfig;
+    expect(decodeBrandConfig(codeOnly).features.editorShell).toBe(false);
+  });
+
+  it("should reject a theme without one colour per project slot", () => {
+    const light = { ...(defaultConfig.theme.light as object), project: ["#c2410c"] };
+    expect(() =>
+      decodeBrandConfig({ ...defaultConfig, theme: { ...defaultConfig.theme, light } }),
+    ).toThrow(/\["theme"\]\["light"\]\["project"\]/);
+  });
+
   it("rejects a missing name and names the field", () => {
     const { productName: _productName, ...app } = defaultConfig.app;
     expect(() => decodeBrandConfig({ ...defaultConfig, app }, "broken.config.ts")).toThrow(

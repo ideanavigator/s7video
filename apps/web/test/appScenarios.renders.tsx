@@ -76,6 +76,8 @@ await page.viewport(1400, 900);
 __setClientSettingsForTests({
   ...DEFAULT_CLIENT_SETTINGS,
   onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  // These counts are for T3 Code's sidebar rows, which the editor shell replaces (S7V-148).
+  showDeveloperSettings: true,
 });
 
 async function quiet() {

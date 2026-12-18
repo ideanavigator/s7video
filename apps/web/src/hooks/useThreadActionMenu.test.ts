@@ -116,6 +116,8 @@ vi.mock("./useSettings", () => ({
       confirmThreadDelete: true,
       confirmThreadArchive: true,
       timestampFormat: "12-hour",
+      // T3 Code's menu; the editor shell's chat menu is tested in editorChatMenu.logic.test.ts.
+      showDeveloperSettings: true,
     }),
 }));
 vi.mock("./useThreadActions", () => ({
