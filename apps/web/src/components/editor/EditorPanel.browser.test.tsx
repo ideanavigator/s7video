@@ -167,6 +167,7 @@ import EditorPanel, {
 } from "./EditorPanel";
 import { EXPORT_GONE, latestEditorsFilesStorageKey, latestExportStorageKey } from "./ExportResult";
 import { requestEditorMedia, useEditorMediaRequestStore } from "./editorMediaRequest";
+import { createWorkspaceFocusController } from "../../lib/workspaceFocus";
 const SPEECH_MODEL_PROMPT = /^Captions and cutting pauses need the speech model/u;
 
 const FPS = { num: 30, den: 1 };
@@ -307,6 +308,45 @@ describe("EditorPanel", () => {
       expect(playerSource()).toEqual({ kind: "clip", mediaId: "clip-11" });
       await expect.element(screen.getByLabelText("clip-11.mov", { exact: true })).toBeVisible();
       expect(useEditorMediaRequestStore.getState().request).toBeNull();
+    });
+
+    // In the app, Search opens the Editor as a user action, so the workspace also asks to focus
+    // the panel. On a chat's first open the Editor mounts while its panel is still settling and
+    // is mounted again, with the speech-model notice up; the clip's row must still end with focus.
+    it("keeps focus on its row the first time a chat's Editor opens for it", async () => {
+      using _player = keepPlayerStore();
+      setState(clips(), true);
+      state.speech = {
+        profiles: {
+          default: { sizeBytes: 3_744_329_895, downloadedBytes: 0, ready: false },
+          light: { sizeBytes: 2_287_244_626, downloadedBytes: 0, ready: false },
+        },
+        recommended: "default",
+        consent: "unasked",
+        loadedProfile: null,
+      } as TranscribeModelsStatus;
+      const workspace = createWorkspaceFocusController(document);
+      try {
+        const area = sized(TALL_PX);
+        Object.assign(area.dataset, { workspaceArea: "panel", workspaceOrder: "4" });
+        workspace.request({ area: "panel" });
+        requestEditorMedia({ projectKey, mediaId: "clip-11" });
+        // The first Editor has no room to draw rows yet, and is replaced before it does.
+        area.style.display = "none";
+        const first = await render(panel(), { container: area, router: false });
+        await expect.poll(playerSource).toEqual({ kind: "clip", mediaId: "clip-11" });
+        await first.unmount();
+        area.style.display = "";
+        await using screen = await render(panel(), { container: area, router: false });
+        await expect
+          .element(screen.getByRole("tab", { name: "Media" }))
+          .toHaveAttribute("aria-selected", "true");
+        await expect.poll(focusedMediaId).toBe("clip-11");
+        expect(useEditorMediaRequestStore.getState().request).toBeNull();
+      } finally {
+        workspace.dispose();
+        state.speech = null;
+      }
     });
 
     it("shows it in an Editor that is already open", async () => {

@@ -6,7 +6,7 @@ import {
   useCommandPaletteStore,
 } from "../commandPaletteStore";
 import { overlayModeForCommand } from "../components/CommandPalette.logic";
-import { isSearchMounted, toggleSearch } from "../components/search/searchStore";
+import { isSearchMounted, isSearchOpen, toggleSearch } from "../components/search/searchStore";
 import { APPEARANCE_OPTIONS, notifyThemeSaveFailure } from "../components/CommandPaletteThemeItems";
 import { toggleThemeEditorForTheme } from "../components/settings/themeEditorStore";
 import { toastManager } from "../components/ui/toast";
@@ -28,6 +28,14 @@ const toggleOverlay =
     if (mode === null) return false;
     consume(event);
     dispatchCommandPalette({ _tag: "ToggleMode", mode });
+  };
+
+/** Search (S7V-152) is a dialog of its own; the palette's views would open on top of it. */
+const unlessSearchOpen =
+  (handler: CommandHandler): CommandHandler =>
+  (event) => {
+    if (!isSearchOpen()) return handler(event);
+    consume(event);
   };
 
 /**
@@ -78,11 +86,11 @@ export function installCommandPaletteCommands(
           timeout: 1500,
         });
       },
-      "theme.select": (event) => {
+      "theme.select": unlessSearchOpen((event) => {
         consume(event);
         if (event.repeat) return;
         dispatchCommandPalette({ _tag: "OpenChangeTheme" });
-      },
+      }),
       "themeEditor.toggle": (event) => {
         consume(event);
         const { theme, themeHalves, resolvedTheme } = getThemeSnapshot();
@@ -101,8 +109,8 @@ export function installCommandPaletteCommands(
         dispatchCommandPalette({ _tag: "SetOpen", open: false });
         toggleSearch();
       },
-      "filePicker.toggle": toggleOverlay("filePicker.toggle"),
-      "projectSearch.toggle": toggleOverlay("projectSearch.toggle"),
+      "filePicker.toggle": unlessSearchOpen(toggleOverlay("filePicker.toggle")),
+      "projectSearch.toggle": unlessSearchOpen(toggleOverlay("projectSearch.toggle")),
     },
     {
       ...options,

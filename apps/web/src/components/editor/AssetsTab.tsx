@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import {
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   type DragEvent,
@@ -38,6 +39,7 @@ import { create } from "zustand";
 import { useAssetUrlState } from "../../assets/assetUrls";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { mediaEnvironment, type MediaLibraryState, useMediaLibrary } from "../../state/media";
+import { observeResize } from "../../lib/observeResize";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -74,6 +76,8 @@ export interface AssetsListProps {
    * asks again for the same row.
    */
   readonly reveal?: { readonly mediaId: string } | null;
+  /** Called once the `reveal` row has focus, or when the list stops trying. */
+  readonly onRevealed?: (() => void) | undefined;
 }
 
 /** A file that failed to add only because the engine was busy, kept so it can be tried again. */
@@ -268,26 +272,58 @@ export function AssetsList(props: AssetsListProps) {
     props.reveal == null || props.state._tag !== "ready"
       ? -1
       : props.state.snapshot.items.findIndex((item) => item.id === props.reveal?.mediaId);
+  const revealed = useEffectEvent(() => props.onRevealed?.());
+  const revealedRequest = useRef<AssetsListProps["reveal"]>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the virtual list and moves DOM focus (outside React) to the row asked for
   useEffect(() => {
-    const mediaId = props.reveal?.mediaId;
-    if (mediaId === undefined || revealIndex < 0) return;
-    let cancelled = false;
-    const focusRow = () => {
-      if (cancelled) return;
-      listElement.current
-        ?.querySelector<HTMLElement>(`[data-media-id="${CSS.escape(mediaId)}"]`)
-        ?.focus({ preventScroll: true });
+    const reveal = props.reveal;
+    const list = listElement.current;
+    if (reveal == null || revealIndex < 0 || list === null) return;
+    if (revealedRequest.current === reveal) return;
+    // The row may not be drawn yet: the panel can still be opening, and a virtual list draws far
+    // rows only once scrolled to them. Try again as the list changes or gets room, for up to two
+    // seconds, and stop if the user does something else first.
+    const selector = `[data-media-id="${CSS.escape(reveal.mediaId)}"]`;
+    let frame = 0;
+    const attempt = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const row = list.querySelector<HTMLElement>(selector);
+        if (row === null || row.getClientRects().length === 0) {
+          void Promise.resolve(
+            listRef.current?.scrollIndexIntoView({ index: revealIndex, animated: false }),
+          ).catch(() => undefined);
+          return;
+        }
+        row.focus({ preventScroll: true });
+        if (document.activeElement !== row) return;
+        revealedRequest.current = reveal;
+        stop();
+        revealed();
+      });
     };
-    // Rows far down the list are not drawn until it scrolls to them.
-    void Promise.resolve(
-      listRef.current?.scrollIndexIntoView({ index: revealIndex, animated: false }),
-    )
-      .catch(() => undefined)
-      .then(() => window.requestAnimationFrame(focusRow));
-    return () => {
-      cancelled = true;
+    const mutations = new MutationObserver(attempt);
+    // Given up (the user went on, or no row came): done with the request all the same. An unmount
+    // only stops, leaving the request to the Editor that replaces this one.
+    const giveUp = () => {
+      stop();
+      revealed();
     };
+    const deadline = window.setTimeout(giveUp, 2000);
+    const stop = () => {
+      cancelAnimationFrame(frame);
+      mutations.disconnect();
+      stopResizes();
+      clearTimeout(deadline);
+      document.removeEventListener("keydown", giveUp, true);
+      document.removeEventListener("pointerdown", giveUp, true);
+    };
+    mutations.observe(list, { childList: true, subtree: true });
+    const stopResizes = observeResize(list, attempt);
+    document.addEventListener("keydown", giveUp, true);
+    document.addEventListener("pointerdown", giveUp, true);
+    attempt();
+    return stop;
   }, [props.reveal, revealIndex]);
   const acceptsDrop = (event: DragEvent<HTMLDivElement>) =>
     props.canAddFiles && event.dataTransfer.types.includes("Files");
@@ -575,6 +611,7 @@ export function AssetsTab(props: {
   /** Enter on a row: the Editor plays that clip. */
   readonly onOpenMedia?: (mediaId: string) => void;
   readonly reveal?: AssetsListProps["reveal"];
+  readonly onRevealed?: AssetsListProps["onRevealed"];
 }) {
   const state = useMediaLibrary(props.projectRef);
   const actions = useAssetsActions(props.projectRef);
@@ -592,6 +629,7 @@ export function AssetsTab(props: {
         onTryAgain={(entry) => void actions.tryAgain(entry)}
         onDismissCouldNotAdd={actions.dismissCouldNotAdd}
         reveal={props.reveal ?? null}
+        onRevealed={props.onRevealed}
       />
       <ImportDialog
         request={actions.request}

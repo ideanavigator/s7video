@@ -39,7 +39,7 @@ import {
   ImageIcon,
   MessageSquareIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { type CSSProperties, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useEditorShell } from "../../editorShell";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -57,6 +57,7 @@ import {
   useQuietThreadShells,
 } from "../../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
+import { useVideoProjectSummaries } from "../../state/videoProjects";
 import { useMediaSearch, type EnvironmentMediaMatch } from "../../state/mediaSearch";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
 import { primaryServerKeybindingsAtom } from "../../state/server";
@@ -87,6 +88,7 @@ import {
   type SearchFilter,
 } from "./searchGrouping";
 import { closeSearch, searchOpener, useSearchMount, useSearchStore } from "./searchStore";
+import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 
 const FILTERS: ReadonlyArray<{ readonly value: SearchFilter; readonly label: string }> = [
   { value: "chats", label: "Chats" },
@@ -128,6 +130,9 @@ function SearchDialog() {
           // Shortcuts that stand down while the palette is open stand down for Search too.
           data-command-palette="true"
           data-testid="search-dialog"
+          // Opaque, whatever the glass setting: grey text over a picture showing through falls
+          // under 4.5:1 in the light theme.
+          style={{ "--glass-opacity": "100%" } as CSSProperties}
           finalFocus={() => {
             if (navigatedSession.current === session) return false;
             return searchOpener() ?? true;
@@ -199,7 +204,7 @@ function MessageExcerpt(props: {
   readonly query: string;
 }) {
   return (
-    <span className="block truncate text-xs text-muted-foreground">
+    <span className="block truncate text-xs text-muted-foreground in-data-active:text-foreground in-data-highlighted:text-foreground in-[[data-slot=command-item]:hover]:text-foreground">
       <span>{props.source === "user" ? "You:" : "Assistant:"}</span>{" "}
       <HighlightedSearchText
         text={props.snippet}
@@ -247,7 +252,18 @@ function SearchContent(props: { readonly onNavigate: () => void }) {
   const threads = useQuietThreadShells();
   const delegatedUnderParent = useDelegatedUnderParent();
   const projects = useProjects();
-  const groups = useSidebarProjectGroups().filter((group) => !group.archived);
+  const videoProjects = useVideoProjectSummaries(primaryEnvironmentId);
+  // The editor shell's projects are video projects: a code project has no project page there,
+  // only T3 Code's Settings (S7V-149). Unreadable summaries list them all, as a project page does.
+  const groups = useSidebarProjectGroups().filter(
+    (group) =>
+      !group.archived &&
+      (videoProjects._tag !== "ready" ||
+        group.memberProjects.some(
+          (member) =>
+            member.environmentId === primaryEnvironmentId && videoProjects.value.has(member.id),
+        )),
+  );
   const ready = useAllEnvironmentProjectSnapshotsReady();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<SearchFilter>("chats");
@@ -359,6 +375,11 @@ function SearchContent(props: { readonly onNavigate: () => void }) {
               projectId: match.projectId,
             }),
             mediaId: match.mediaId,
+          });
+          // Opening the panel asks to focus its first control; the clip's row replaces that ask.
+          requestWorkspaceFocus({
+            area: "panel",
+            selector: `#editor-tabpanel-media [data-media-id="${CSS.escape(match.mediaId)}"]`,
           });
         });
     });
@@ -685,7 +706,7 @@ function SearchContent(props: { readonly onNavigate: () => void }) {
           <Skeleton className="h-4 w-2/3" />
         </div>
       ) : resultGroups.length === 0 ? (
-        <div className="flex flex-col items-center gap-3 py-10 text-center text-sm text-muted-foreground">
+        <div className="flex flex-col items-center gap-3 px-6 py-10 text-center text-sm text-muted-foreground">
           <p data-testid="search-empty">{emptyMessage}</p>
           {!searchingMessages && elsewhere.length > 0 ? (
             <>
@@ -759,7 +780,7 @@ function ProjectFilterMenu(props: {
             <FolderIcon aria-hidden />
           )}
           {props.current ? (
-            <WholeName name={props.current.displayName} className="max-w-48 truncate">
+            <WholeName name={props.current.displayName} className="max-w-28 truncate">
               {props.current.displayName}
             </WholeName>
           ) : (

@@ -1115,11 +1115,13 @@ export default function EditorPanel(props: {
     setShownRequest(mediaRequest);
     setTab("media");
   }
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- answers Search's request (an outside store): clears it and loads the clip in the player store; the Media list focuses its row
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- answers Search's request (an outside store): drops one for a clip the project lacks, else loads the clip in the player store
   useEffect(() => {
     if (mediaRequest === null || library._tag === "loading") return;
-    takeEditorMediaRequest(mediaRequest);
-    if (requestedMediaId === null) return;
+    if (requestedMediaId === null) {
+      takeEditorMediaRequest(mediaRequest);
+      return;
+    }
     rememberPlayerFrame(projectKey, 0);
     setSource(projectKey, { kind: "clip", mediaId: requestedMediaId });
   }, [mediaRequest, requestedMediaId, library._tag, projectKey, setSource]);
@@ -2281,6 +2283,11 @@ export default function EditorPanel(props: {
             <AssetsTab
               projectRef={projectRef}
               reveal={shownRequest}
+              // Kept until its row has focus: an Editor that mounts and goes before drawing its
+              // rows, as on a chat's first open, leaves it for the one that stays.
+              onRevealed={() => {
+                if (shownRequest !== null) takeEditorMediaRequest(shownRequest);
+              }}
               onOpenMedia={(mediaId) => {
                 rememberPlayerFrame(projectKey, 0);
                 setSource(projectKey, { kind: "clip", mediaId });

@@ -22,6 +22,10 @@ export function openSearch(): void {
   useSearchStore.setState({ open: true, session: state.session + 1 });
 }
 
+export function isSearchOpen(): boolean {
+  return useSearchStore.getState().open;
+}
+
 export function closeSearch(): void {
   useSearchStore.setState({ open: false });
 }

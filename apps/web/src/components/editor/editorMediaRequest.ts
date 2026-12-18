@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 s7video contributors
 // SPDX-License-Identifier: MIT
 // A clip to show in the Editor's Media tab once that project's Editor is on screen. Search
-// (S7V-152) asks for it before it navigates; the Editor takes it when it mounts or is already up.
+// (S7V-152) asks for it after it has opened the chat and its Editor; the Editor takes it once the
+// clip's row has focus, or drops it when the project has no such clip.
 import { create } from "zustand";
 
 export interface EditorMediaRequest {

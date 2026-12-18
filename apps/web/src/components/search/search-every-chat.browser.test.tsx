@@ -3,7 +3,8 @@
 // S7V-152: Search in the whole app, against the in-process environment with three projects, their
 // chats, a message to find and a clip. See test/fakeEnvironment.ts for what the fake answers.
 import { createMemoryHistory } from "@tanstack/react-router";
-import { EditId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EditId, ProjectId, ThreadId, WS_METHODS } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -51,6 +52,8 @@ const FOUNDER = fakeProject("project-founder", "Founder interview", { colour: 2 
 const TEASER = fakeProject("project-teaser", "Product teaser", { colour: 3 });
 // A project with a clip and no chat yet.
 const BRAND = fakeProject("project-brand", "Brand kit", { colour: 4 });
+const LONG_NAME = "Wedding highlights for the Kowalski family, second edit";
+const LONG = fakeProject("project-long", LONG_NAME, { colour: 5 });
 
 // Day groups follow the local calendar, so the clock is fixed at noon on a local day.
 const MIDNIGHT = new Date(2026, 11, 18).getTime();
@@ -85,17 +88,44 @@ const CHATS = [
 
 // The in-process environment keeps its first fixture for the whole file, so every test shares one.
 // The clock is fixed too (only Date; timers stay real), so the day groups hold.
-const installChats = (): Disposable => {
+interface SearchEnvironmentOptions {
+  /** The projects the server calls video projects; unanswered (all listed) when absent. */
+  readonly videoProjects?: ReadonlyArray<ProjectId>;
+}
+
+/** Brand kit is a code project here: the editor shell has no page for it. */
+const WITH_VIDEO_PROJECTS: SearchEnvironmentOptions = {
+  videoProjects: [SPRING.id, FOUNDER.id, TEASER.id, LONG.id],
+};
+
+const installChats = (options: SearchEnvironmentOptions = {}) => {
   const stack = new DisposableStack();
   vi.setSystemTime(NOON);
   stack.defer(() => vi.useRealTimers());
-  stack.use(installSearchEnvironment());
+  stack.use(installSearchEnvironment(options));
   return stack;
 };
 
-const installSearchEnvironment = () =>
+const installSearchEnvironment = (options: SearchEnvironmentOptions = {}) =>
   installFakeEnvironment(CHATS, {
-    projects: [SPRING, FOUNDER, TEASER, BRAND],
+    projects: [SPRING, FOUNDER, TEASER, BRAND, LONG],
+    ...(options.videoProjects === undefined
+      ? {}
+      : {
+          rpc: {
+            [WS_METHODS.videoProjectSummaries]: () =>
+              Effect.succeed(
+                options.videoProjects!.map((projectId) => ({
+                  projectId,
+                  durationMs: 0,
+                  hasPicture: false,
+                  versionCount: 0,
+                  openComments: 0,
+                  libraryId: null,
+                })),
+              ),
+          },
+        }),
     messages: [
       {
         threadId: ThreadId.make("chat-aika"),
@@ -172,19 +202,23 @@ const groupLabels = () =>
   ].map((label) => label.textContent);
 
 /** Mod+K, the palette key, sent to the window as a person would press it. */
-function pressModK() {
+/** Presses ⌘ (Ctrl off a Mac) with a letter key, as the app's shortcuts read it. */
+function pressMod(letter: string, options: { readonly shift?: boolean } = {}) {
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   window.dispatchEvent(
     new KeyboardEvent("keydown", {
-      key: "k",
-      code: "KeyK",
+      key: options.shift ? letter.toUpperCase() : letter,
+      code: `Key${letter.toUpperCase()}`,
       metaKey: mac,
       ctrlKey: !mac,
+      shiftKey: options.shift ?? false,
       bubbles: true,
       cancelable: true,
     }),
   );
 }
+
+const pressModK = () => pressMod("k");
 
 async function openFromSidebar() {
   // Once the shell has loaded, Recents lists the newest chat.
@@ -334,6 +368,23 @@ describe("search every chat", () => {
     await expect.element(dialog()).not.toBeInTheDocument();
   });
 
+  it("should keep T3 Code's file picker and project search from opening over it", async () => {
+    using _environment = installChats();
+    settings();
+    const { screen } = await mountApp(threadPath("chat-notes"));
+    await using _app = screen;
+    await openFromSidebar();
+    pressMod("p");
+    pressMod("f", { shift: true });
+    await expect.element(searchInput()).toHaveFocus();
+    expect(document.querySelector("[data-testid=command-palette]")).toBeNull();
+    // Closed, the keys work as before.
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog()).not.toBeInTheDocument();
+    pressMod("p");
+    await expect.element(page.getByTestId("command-palette")).toBeVisible();
+  });
+
   it("should point to the kinds that match when the chosen one has none", async () => {
     using _environment = installChats();
     settings();
@@ -401,7 +452,13 @@ describe("search every chat", () => {
     await dialog().getByRole("button", { name: "Projects", exact: true }).click();
     await expect
       .poll(rowTitles)
-      .toEqual(["Brand kit", "Founder interview", "Product teaser", "Spring launch film"]);
+      .toEqual([
+        "Brand kit",
+        "Founder interview",
+        "Product teaser",
+        "Spring launch film",
+        LONG_NAME,
+      ]);
     // Projects lists projects: a one-project filter has nothing to narrow there.
     expect(dialog().getByRole("button", { name: "All projects" }).query()).toBeNull();
     await userEvent.type(searchInput(), "found");
@@ -512,5 +569,48 @@ describe("search every chat", () => {
     pressModK();
     await expect.element(page.getByTestId("command-palette")).toBeVisible();
     expect(document.querySelector("[data-testid=search-dialog]")).toBeNull();
+  });
+  // These two say which projects are video projects. The app keeps that answer for two seconds
+  // across tests, so they give the same one, and come last so no test before expects all.
+  it("should open from the Projects page's Search button and give focus back to it", async () => {
+    using _environment = installChats(WITH_VIDEO_PROJECTS);
+    settings();
+    const { screen } = await mountApp("/");
+    await using _app = screen;
+    const button = page.getByRole("main").getByRole("button", { name: /^Search/ });
+    await expect.element(page.getByRole("heading", { name: "Projects", level: 1 })).toBeVisible();
+    await button.click();
+    await expect.element(dialog()).toBeVisible();
+    await expect.element(searchInput()).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await expect.element(button).toHaveFocus();
+  });
+
+  it("should list only video projects once the server says which they are", async () => {
+    using _environment = installChats(WITH_VIDEO_PROJECTS);
+    settings();
+    const { screen } = await mountApp(threadPath("chat-notes"));
+    await using _app = screen;
+    await openFromSidebar();
+    await dialog().getByRole("button", { name: "Projects", exact: true }).click();
+    await expect
+      .poll(rowTitles)
+      .toEqual(["Founder interview", "Product teaser", "Spring launch film", LONG_NAME]);
+    await dialog().getByRole("button", { name: "Chats", exact: true }).click();
+    await dialog().getByRole("button", { name: "All projects" }).click();
+    await expect
+      .element(page.getByRole("menuitemradio", { name: "Spring launch film" }))
+      .toBeVisible();
+    expect(page.getByRole("menuitemradio", { name: "Brand kit" }).query()).toBeNull();
+    // A long name is cut, with the whole name a hover away, and the button stays clear of the
+    // query (S7V-152 UX R4).
+    await page.getByRole("menuitemradio", { name: LONG_NAME }).click();
+    const filter = dialog().getByRole("button", { name: `Only ${LONG_NAME}` });
+    await expect.element(filter).toBeVisible();
+    const input = searchInput().element() as HTMLInputElement;
+    const textEnd =
+      input.getBoundingClientRect().right - Number.parseFloat(getComputedStyle(input).paddingRight);
+    expect(textEnd).toBeLessThanOrEqual(filter.element().getBoundingClientRect().left);
   });
 });
