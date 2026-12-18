@@ -223,18 +223,19 @@ function computerName(): string {
 }
 
 /**
- * Saves `test-results/ux/<name>-<width>x<height>-<theme>.png`. This computer's name is always
- * masked; `mask` hides other parts that are not synthetic test data.
+ * Saves `test-results/ux/<name>-<width>x<height>-<theme>.png`, or under `dir` (inside
+ * test-results/) instead of `ux/`. This computer's name is always masked; `mask` hides other
+ * parts that are not synthetic test data.
  */
 export async function screenshot(
   page: Page,
   name: string,
-  options: { readonly mask?: ReadonlyArray<Locator> } = {},
+  options: { readonly mask?: ReadonlyArray<Locator>; readonly dir?: string } = {},
 ): Promise<string> {
   const viewport = page.viewportSize();
   const dark = await page.evaluate(() => document.documentElement.classList.contains("dark"));
   const file = NodePath.join(
-    SCREENSHOT_DIR,
+    options.dir ?? SCREENSHOT_DIR,
     `${name}-${viewport?.width ?? 0}x${viewport?.height ?? 0}-${dark ? "dark" : "light"}.png`,
   );
   if (!NodePath.resolve(file).startsWith(`${TEST_RESULTS}${NodePath.sep}`)) {

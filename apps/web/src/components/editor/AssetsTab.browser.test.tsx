@@ -158,8 +158,30 @@ describe("AssetsTab", () => {
       .toBeVisible();
     await expect.element(screen.getByText("Preparing preview 42%")).toBeVisible();
     await expect.element(screen.getByText("Preview failed")).toBeVisible();
-    await expect.element(screen.getByRole("status").getByText("Adding cam.mov")).toBeVisible();
+    await expect.element(screen.getByRole("listitem").getByText("Adding cam.mov")).toBeVisible();
     await expect.element(screen.getByText("40%")).toBeVisible();
+  });
+
+  it("shows a sent clip once added, in a room of one row that first held its progress (S7V-105)", async () => {
+    const props: AssetsListProps = {
+      state: ready([], [{ key: "attachment-a1", label: "beach.mp4", progress: 0 }]),
+      renderThumbnail: () => <span>thumb</span>,
+      canAddFiles: false,
+      onDropFiles: vi.fn(),
+      onOpen: vi.fn(),
+      onRelink: vi.fn(),
+      onRemove: vi.fn(),
+    };
+    const oneRow = document.createElement("div");
+    oneRow.style.height = "62px";
+    oneRow.style.width = "640px";
+    await using screen = await render(<AssetsList {...props} />, {
+      container: oneRow,
+      router: false,
+    });
+    await expect.element(screen.getByText("Adding beach.mp4")).toBeVisible();
+    await screen.rerender(<AssetsList {...props} state={ready([asset({ id: "beach" })])} />);
+    await expect.element(screen.getByRole("listitem", { name: /^beach\.mp4, / })).toBeVisible();
   });
 
   it("marks a moved original as missing with a Relink action", async () => {
@@ -191,7 +213,7 @@ describe("AssetsTab", () => {
     const file = new File(["x"], "clip.mp4", { type: "video/mp4" });
     const transfer = new DataTransfer();
     transfer.items.add(file);
-    const target = screen.getByText("No clips yet").element();
+    const target = screen.getByText("No clips yet.").element();
     await act(() => {
       target.dispatchEvent(
         new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: transfer }),

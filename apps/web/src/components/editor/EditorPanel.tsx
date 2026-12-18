@@ -776,6 +776,7 @@ function TimelineTranscriptTab(props: {
   readonly projectRef: ScopedProjectRef;
   readonly plan: TimelinePlan;
   readonly editing: TranscriptEditing | undefined;
+  readonly open: boolean;
 }) {
   const { plan } = props;
   const projectKey = scopedProjectKey(props.projectRef);
@@ -796,6 +797,7 @@ function TimelineTranscriptTab(props: {
     <TranscriptTab
       projectRef={props.projectRef}
       editing={props.editing}
+      open={props.open}
       {...timelineTranscriptPlayback(plan, index)}
     />
   );
@@ -2179,11 +2181,13 @@ export default function EditorPanel(props: {
                 projectRef={projectRef}
                 plan={view.plan}
                 editing={transcriptEditing}
+                open={tab === "transcript"}
               />
             ) : (
               <TranscriptTab
                 projectRef={projectRef}
                 editing={transcriptEditing}
+                open={tab === "transcript"}
                 {...transcriptSourceOf(view, library, edit)}
               />
             )}

@@ -1902,7 +1902,7 @@ describe("EditorPanel", () => {
       await using screen = await renderPanel();
       await screen.getByRole("tab", { name: "Media" }).click();
       const list = page.elementLocator(document.getElementById("editor-tabpanel-media")!);
-      await drag(list.getByText("No clips yet").element(), clip(), "drop");
+      await drag(list.getByText("No clips yet.").element(), clip(), "drop");
       await vi.waitFor(() => expect(commands.plan).toHaveBeenCalled());
       expect(commands.plan).toHaveBeenCalledTimes(1);
     });

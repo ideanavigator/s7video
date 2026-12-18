@@ -39,6 +39,8 @@ import {
   useTranscriptionJobs,
 } from "../../editor/editStore";
 import { EditorPhraseChip } from "./EditorPhraseChip";
+import { MediaProgressBar } from "./MediaProgressBar";
+import { TabMessage } from "./TabMessage";
 import {
   buildTranscriptModel,
   samePlayback,
@@ -54,7 +56,6 @@ import {
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { Spinner } from "../ui/spinner";
 import { type FoundModel, ModelDownloadDialog } from "./ModelDownloadDialog";
 import { createTranscriptMarks, type TranscriptMarks } from "./transcriptMarks";
@@ -84,24 +85,17 @@ export interface TranscriptTabProps {
   readonly playback: TranscriptPlayback | null;
   /** Present when the words can be edited: the edit plays, and no clip or version is previewed. */
   readonly editing?: TranscriptEditing | undefined;
+  /** Whether the tab is on screen; a clip without words then asks for the speech model. */
+  readonly open?: boolean | undefined;
 }
 
 function Message(props: {
   readonly icon: React.ReactNode;
   readonly title: string;
-  readonly description: string;
+  readonly description: React.ReactNode;
   readonly children?: React.ReactNode;
 }) {
-  return (
-    <Empty>
-      <EmptyHeader>
-        <EmptyMedia variant="icon">{props.icon}</EmptyMedia>
-        <EmptyTitle>{props.title}</EmptyTitle>
-        <EmptyDescription>{props.description}</EmptyDescription>
-      </EmptyHeader>
-      {props.children}
-    </Empty>
-  );
+  return <TabMessage {...props} />;
 }
 
 /** "Not transcribed yet", Transcribe, its progress, and the one-time model question. */
@@ -111,15 +105,18 @@ const TRANSCRIPT_EMPTY_HINT =
 function TranscribePrompt(props: {
   readonly projectRef: ScopedProjectRef;
   readonly mediaId: string;
+  readonly open: boolean;
 }) {
   const { environmentId, projectId } = props.projectRef;
   const modelStatus = useSpeechModelStatus(environmentId);
   const needsModel = modelStatus !== null && !anySpeechModelReady(modelStatus);
-  const { mediaId } = props;
+  const { mediaId, open } = props;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opening a clip with no words is an action that needs the speech model, so the Editor's one-line notice offers it (S7V-105)
   useEffect(() => {
-    if (needsModel && mediaId !== "") useSpeechModelRequests.getState().request(environmentId);
-  }, [needsModel, environmentId, mediaId]);
+    if (open && needsModel && mediaId !== "") {
+      useSpeechModelRequests.getState().request(environmentId);
+    }
+  }, [open, needsModel, environmentId, mediaId]);
   const run = useAtomCommand(editEnvironment.transcribeRun, { reportFailure: false });
   const readStatus = useAtomCommand(editEnvironment.modelsStatus, { reportFailure: false });
   const jobs = useTranscriptionJobs(environmentId, projectId);
@@ -184,37 +181,27 @@ function TranscribePrompt(props: {
           title="Transcribing…"
           description="Listening to the clip on this Mac. The words appear here when it's done."
         >
-          <div className="flex w-full max-w-60 items-center gap-2">
-            <div
-              role="progressbar"
-              aria-label="Transcription"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={progress}
-              className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted"
-            >
-              <div className="h-full bg-primary" style={{ width: `${progress}%` }} />
-            </div>
-            <span className="text-xs text-muted-foreground tabular-nums">{progress}%</span>
-          </div>
+          <MediaProgressBar label="Transcription" percent={progress} />
+          <span className="text-xs text-muted-foreground tabular-nums">{progress}%</span>
         </Message>
       ) : (
         <Message
           icon={<FileTextIcon />}
-          title="Not transcribed yet"
-          description={TRANSCRIPT_EMPTY_HINT}
+          title="Not transcribed yet."
+          description={
+            failure === null ? (
+              TRANSCRIPT_EMPTY_HINT
+            ) : (
+              <span role="alert" className="text-destructive-foreground">
+                {failure}
+              </span>
+            )
+          }
         >
-          <div className="flex flex-wrap items-center justify-center gap-2">
-            <EditorPhraseChip phrase="Transcribe my video" />
-            <Button size="sm" variant="outline" onClick={() => void transcribe()}>
-              Transcribe
-            </Button>
-          </div>
-          {failure === null ? null : (
-            <p role="alert" className="text-destructive-foreground text-sm">
-              {failure}
-            </p>
-          )}
+          <EditorPhraseChip phrase="Transcribe my video" />
+          <Button size="sm" variant="outline" onClick={() => void transcribe()}>
+            Transcribe
+          </Button>
         </Message>
       )}
       {asking === null ? null : (
@@ -668,7 +655,7 @@ export function TranscriptTab(props: TranscriptTabProps) {
     return (
       <Message
         icon={<FileTextIcon />}
-        title="No clip yet"
+        title="No clip yet."
         description="Add a clip to read what was said, word by word."
       />
     );
@@ -688,7 +675,7 @@ export function TranscriptTab(props: TranscriptTabProps) {
       return (
         <Message
           icon={<TriangleAlertIcon />}
-          title="Transcript unavailable"
+          title="Transcript unavailable."
           description={state.message}
         />
       );
@@ -696,12 +683,13 @@ export function TranscriptTab(props: TranscriptTabProps) {
       break;
   }
   const { transcript } = state;
-  if (transcript === null) return <TranscribePrompt projectRef={projectRef} mediaId={mediaId} />;
+  if (transcript === null)
+    return <TranscribePrompt projectRef={projectRef} mediaId={mediaId} open={props.open ?? true} />;
   if (transcript.words.length === 0) {
     return (
       <Message
         icon={<AudioLinesIcon />}
-        title="No speech found"
+        title="No speech found."
         description="The clip was transcribed, and nobody speaks in it."
       />
     );

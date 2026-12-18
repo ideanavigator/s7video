@@ -24,10 +24,10 @@ import { mediaEnvironment, type MediaLibraryState, useMediaLibrary } from "../..
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { emptyMediaHint } from "./addMediaHint";
+import { TabMessage } from "./TabMessage";
 import { MediaProgressBar } from "./MediaProgressBar";
 import { formatBytes, ImportDialog, type ImportRequest } from "./ImportDialog";
 import { explanationOf } from "./mediaErrorExplanation";
@@ -141,11 +141,16 @@ function AssetRow(props: {
   );
 }
 
+type ListRow =
+  | { readonly _tag: "importing"; readonly entry: MediaImporting }
+  | { readonly _tag: "asset"; readonly item: MediaAsset };
+
 function ImportingRow({ entry }: { readonly entry: MediaImporting }) {
   const percent = Math.round(entry.progress * 100);
   return (
     <div
-      role="status"
+      role="listitem"
+      aria-busy
       className="flex h-[60px] items-center gap-3 px-2 text-sm text-muted-foreground"
     >
       <Spinner aria-hidden />
@@ -186,53 +191,53 @@ export function AssetsList(props: AssetsListProps) {
     }
     if (props.state._tag === "unavailable") {
       return (
-        <Empty>
-          <EmptyHeader>
-            <EmptyTitle>Media isn't available</EmptyTitle>
-            <EmptyDescription>
-              This project has no video edit, or its server is offline.
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
+        <TabMessage
+          icon={<TriangleAlertIcon />}
+          title="Media isn't available."
+          description="This project has no video edit, or its server is offline."
+        />
       );
     }
     const { snapshot } = props.state;
     if (isEmpty) {
       return (
-        <Empty>
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <FilmIcon />
-            </EmptyMedia>
-            <EmptyTitle>No clips yet</EmptyTitle>
-            <EmptyDescription>{emptyMediaHint(props.canAddFiles)}</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
+        <TabMessage
+          icon={<FilmIcon />}
+          title="No clips yet."
+          description={emptyMediaHint(props.canAddFiles)}
+        />
       );
     }
+    // Clips being added are rows of the same list: a row above it would leave the list no
+    // height in a one-row tab room, and the list does not lay out again once it has room.
+    const rows: ReadonlyArray<ListRow> = [
+      ...snapshot.importing.map((entry) => ({ _tag: "importing" as const, entry })),
+      ...snapshot.items.map((item) => ({ _tag: "asset" as const, item })),
+    ];
     return (
-      <>
-        {snapshot.importing.map((entry) => (
-          <ImportingRow key={entry.key} entry={entry} />
-        ))}
-        <div role="list" aria-label="Project media" className="flex min-h-0 flex-1 flex-col">
-          <LegendList<MediaAsset>
-            data={[...snapshot.items]}
-            keyExtractor={(item) => item.id}
-            estimatedItemSize={ROW_HEIGHT}
-            renderItem={({ item }) => (
+      <div role="list" aria-label="Project media" className="flex min-h-0 flex-1 flex-col">
+        <LegendList<ListRow>
+          data={[...rows]}
+          keyExtractor={(row) =>
+            row._tag === "importing" ? `importing:${row.entry.key}` : row.item.id
+          }
+          estimatedItemSize={ROW_HEIGHT}
+          renderItem={({ item: row }) =>
+            row._tag === "importing" ? (
+              <ImportingRow entry={row.entry} />
+            ) : (
               <AssetRow
-                item={item}
+                item={row.item}
                 snapshot={snapshot}
-                thumbnail={props.renderThumbnail(item)}
-                onOpen={() => props.onOpen(item)}
-                onRelink={() => props.onRelink(item)}
-                onRemove={() => props.onRemove(item)}
+                thumbnail={props.renderThumbnail(row.item)}
+                onOpen={() => props.onOpen(row.item)}
+                onRelink={() => props.onRelink(row.item)}
+                onRemove={() => props.onRemove(row.item)}
               />
-            )}
-          />
-        </div>
-      </>
+            )
+          }
+        />
+      </div>
     );
   })();
 

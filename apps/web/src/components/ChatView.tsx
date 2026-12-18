@@ -275,6 +275,7 @@ import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
+import { timelineBottomMask } from "./chat/timelineBottomMask";
 import { ChatHeader } from "./chat/ChatHeader";
 import { useSideChat } from "./chat/useSideChat";
 import { useRemoteOpenState } from "~/remoteOpen";
@@ -3373,6 +3374,14 @@ export default function ChatView(props: ChatViewProps) {
             <div
               {...conversationArea}
               className="relative flex min-h-0 flex-1 flex-col bg-background"
+              style={
+                isDraftHeroState
+                  ? undefined
+                  : timelineBottomMask({
+                      composerClearance: scrollToEndClearance,
+                      scrollToEndShown: showScrollToBottom && !isThreadFindActive,
+                    })
+              }
             >
               <ThreadTimeline
                 pendingApprovals={pendingApprovals}
@@ -3473,15 +3482,15 @@ export default function ChatView(props: ChatViewProps) {
                   ? {}
                   : { historyControls: threadHistoryControls })}
               />
-
-              {showScrollToBottom && !isThreadFindActive && (
-                <ScrollToEndButton
-                  bottom={scrollToEndClearance + 4}
-                  summary={scrollToEndSummary}
-                  onScrollToEnd={() => scrollToEnd(true)}
-                />
-              )}
             </div>
+            {/* Outside the list, so the list's fade above the composer leaves it whole (S7V-105). */}
+            {showScrollToBottom && !isThreadFindActive && (
+              <ScrollToEndButton
+                bottom={scrollToEndClearance + 4}
+                summary={scrollToEndSummary}
+                onScrollToEnd={() => scrollToEnd(true)}
+              />
+            )}
 
             <div
               {...composerArea}
