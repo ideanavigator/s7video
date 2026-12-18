@@ -34,11 +34,16 @@ import {
   type MediaProxyState,
   type MediaRelinkInput,
   type MediaRetryAttachmentInput,
+  MEDIA_SEARCH_LIMIT,
+  type MediaSearchInput,
+  type MediaSearchMatch,
+  type MediaSearchResult,
   type MediaVariant,
   type ProjectId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
 import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
 import * as Deferred from "effect/Deferred";
@@ -115,6 +120,11 @@ export class MediaLibraryService extends Context.Service<
       input: MediaRelinkInput,
     ) => Effect.Effect<MediaImportResult, MediaLibraryError>;
     readonly list: (projectId: ProjectId) => Effect.Effect<MediaLibrarySnapshot, MediaLibraryError>;
+    /**
+     * Media whose file name holds every word of the query, across video projects (S7V-152). Reads
+     * each `edit.json` only: unlike `list`, it starts no proxy or waveform work.
+     */
+    readonly search: (input: MediaSearchInput) => Effect.Effect<MediaSearchResult>;
     /** The current list, then a new one after every edit, copy or proxy change. */
     readonly subscribe: (
       projectId: ProjectId,
@@ -627,6 +637,31 @@ const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibr
         { discard: true },
       ).pipe(Effect.ignore, Effect.forkIn(serviceScope));
       return snapshot;
+    },
+  );
+
+  const search: MediaLibraryService["Service"]["search"] = Effect.fn("MediaLibraryService.search")(
+    function* (input) {
+      const words = foldSearchQuery(input.query).split(" ").filter(Boolean);
+      const wanted = input.projectIds === undefined ? null : new Set(input.projectIds);
+      const snapshot = yield* projects.snapshot.pipe(Effect.option);
+      if (Option.isNone(snapshot)) return { matches: [] };
+      const matches: MediaSearchMatch[] = [];
+      for (const project of snapshot.value.projects) {
+        if (matches.length >= MEDIA_SEARCH_LIMIT) break;
+        if (wanted !== null && !wanted.has(project.id)) continue;
+        // Code projects have no edit; a project that cannot be read is left out, not an error.
+        const read = yield* readDocument(project.id).pipe(Effect.option);
+        if (Option.isNone(read)) continue;
+        for (const media of read.value.document.media) {
+          const label = media.label ?? media.id;
+          const folded = foldSearchQuery(label);
+          if (!words.every((word) => folded.includes(word))) continue;
+          matches.push({ projectId: project.id, mediaId: media.id, label, kind: media.kind });
+          if (matches.length >= MEDIA_SEARCH_LIMIT) break;
+        }
+      }
+      return { matches };
     },
   );
 
@@ -1214,6 +1249,7 @@ const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibr
     retryAttachment,
     relink,
     list,
+    search,
     subscribe,
     resolveVariant,
   });

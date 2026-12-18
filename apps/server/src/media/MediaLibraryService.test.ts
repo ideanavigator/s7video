@@ -441,6 +441,53 @@ describe("MediaLibraryService", () => {
     ),
   );
 
+  it.effect("searches file names across projects without starting media work", () =>
+    withLibrary(({ projectId, desktop, library, fake, newProject }) =>
+      Effect.gen(function* () {
+        const other = yield* newProject();
+        yield* library.import({
+          projectId,
+          sourcePath: writeClip(desktop, "Founder Interview.mp4"),
+          mode: "reference",
+        });
+        yield* library.import({
+          projectId: other,
+          sourcePath: writeClip(desktop, "b-roll street.mp4", 2),
+          mode: "reference",
+        });
+        const probed = fake.probed.length;
+        const proxies = fake.proxies.length;
+        const mediaData = fake.mediaData.length;
+
+        const interview = yield* library.search({ query: "interview" });
+        assert.deepEqual(interview.matches, [
+          {
+            projectId,
+            mediaId: "founder-interview",
+            label: "Founder Interview.mp4",
+            kind: "video",
+          },
+        ]);
+        // Every word must be in the name, in any order and case.
+        assert.lengthOf((yield* library.search({ query: "STREET roll" })).matches, 1);
+        assert.lengthOf((yield* library.search({ query: "street interview" })).matches, 0);
+        const all = yield* library.search({ query: "" });
+        assert.sameMembers(
+          all.matches.map((match) => match.projectId),
+          [projectId, other],
+        );
+        const scoped = yield* library.search({ query: "", projectIds: [other] });
+        assert.deepEqual(
+          scoped.matches.map((match) => match.label),
+          ["b-roll street.mp4"],
+        );
+        assert.equal(fake.probed.length, probed);
+        assert.equal(fake.proxies.length, proxies);
+        assert.equal(fake.mediaData.length, mediaData);
+      }),
+    ),
+  );
+
   it.effect("shows the row before the thumbnail is made", () =>
     withLibrary(({ projectId, desktop, library, fake }) =>
       Effect.gen(function* () {

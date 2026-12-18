@@ -2809,6 +2809,7 @@ export const layerWsRpc = (
         [WS_METHODS.mediaImportPlan]: (input) => mediaLibrary.plan(input),
         [WS_METHODS.mediaImport]: (input) => mediaLibrary.import(input),
         [WS_METHODS.mediaList]: (input) => mediaLibrary.list(input.projectId),
+        [WS_METHODS.mediaSearch]: (input) => mediaLibrary.search(input),
         [WS_METHODS.mediaSubscribe]: (input) => mediaLibrary.subscribe(input.projectId),
         [WS_METHODS.mediaRelink]: (input) => mediaLibrary.relink(input),
         [WS_METHODS.videoProjectSummaries]: () => videoProjects.summaries,

@@ -73,6 +73,30 @@ export type MediaRetryAttachmentInput = typeof MediaRetryAttachmentInput.Type;
 export const MediaLibraryInput = Schema.Struct({ projectId: ProjectId });
 export type MediaLibraryInput = typeof MediaLibraryInput.Type;
 
+/** Search's Media filter (S7V-152): file names across video projects. An empty query lists all. */
+export const MediaSearchInput = Schema.Struct({
+  query: Schema.String.check(Schema.isMaxLength(200)),
+  /** Every project when absent. */
+  projectIds: Schema.optionalKey(Schema.Array(ProjectId)),
+});
+export type MediaSearchInput = typeof MediaSearchInput.Type;
+
+/** At most this many matches come back from one environment. */
+export const MEDIA_SEARCH_LIMIT = 50;
+
+export const MediaSearchMatch = Schema.Struct({
+  projectId: ProjectId,
+  mediaId: EditId,
+  label: Schema.String,
+  kind: EditMediaKind,
+});
+export type MediaSearchMatch = typeof MediaSearchMatch.Type;
+
+export const MediaSearchResult = Schema.Struct({
+  matches: Schema.Array(MediaSearchMatch),
+});
+export type MediaSearchResult = typeof MediaSearchResult.Type;
+
 export const MediaProxyState = Schema.Struct({
   status: Schema.Literals(["none", "preparing", "ready", "failed"]),
   jobId: Schema.optional(EngineJobId),
