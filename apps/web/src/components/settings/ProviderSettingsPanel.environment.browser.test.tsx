@@ -91,7 +91,10 @@ vi.mock(import("../../state/query"), async (original) => ({
 }));
 // T3 Code's provider page; the editor shell hides its Advanced section (S7V-103).
 const shell = vi.hoisted(() => ({ editor: false }));
-vi.mock(import("../../editorShell"), () => ({ useEditorShell: () => shell.editor }));
+vi.mock(import("../../editorShell"), async (original) => ({
+  ...(await original()),
+  useEditorShell: () => shell.editor,
+}));
 
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),

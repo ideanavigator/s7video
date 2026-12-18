@@ -91,12 +91,11 @@ test.describe("video project words UX", () => {
     const setup = await openApp(browser, { server, network, newThread: false });
     const page = setup.page;
     await sidebar(page).getByRole("button", { name: "New video project" }).first().click();
-    const dialog = page.getByRole("dialog");
-    await dialog.getByText("New project", { exact: true }).first().click();
-    await page.keyboard.type(PROJECT);
-    await page.keyboard.press("Enter");
-    await expect(dialog.getByText(`Created ${PROJECT}`)).toBeVisible();
-    await page.keyboard.press("Escape");
+    // S7V-149's dialog; creating the project opens its first chat.
+    const dialog = page.getByRole("dialog", { name: "New video project" });
+    await dialog.getByRole("textbox", { name: "Name" }).fill(PROJECT);
+    await dialog.getByRole("button", { name: "Create project" }).click();
+    await expect(dialog).toBeHidden();
     await expect(composer(page)).toBeVisible();
 
     const clip = synthesizeClip();
