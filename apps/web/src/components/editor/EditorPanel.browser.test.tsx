@@ -325,6 +325,8 @@ describe("EditorPanel", () => {
         consent: "unasked",
         loadedProfile: null,
       } as TranscribeModelsStatus;
+      // Since S7V-105 the notice shows once something needs the model.
+      useSpeechModelRequests.getState().request(EnvironmentId.make("env-1"));
       const workspace = createWorkspaceFocusController(document);
       try {
         const area = sized(TALL_PX);
@@ -338,6 +340,10 @@ describe("EditorPanel", () => {
         await first.unmount();
         area.style.display = "";
         await using screen = await render(panel(), { container: area, router: false });
+        // The panel's first control, where the workspace's own request would leave the keys.
+        await expect
+          .element(screen.getByRole("button", { name: /^Download the speech model/ }))
+          .toBeVisible();
         await expect
           .element(screen.getByRole("tab", { name: "Media" }))
           .toHaveAttribute("aria-selected", "true");
@@ -346,6 +352,7 @@ describe("EditorPanel", () => {
       } finally {
         workspace.dispose();
         state.speech = null;
+        useSpeechModelRequests.getState().clear(EnvironmentId.make("env-1"));
       }
     });
 

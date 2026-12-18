@@ -268,10 +268,15 @@ export function AssetsList(props: AssetsListProps) {
   const [dragging, setDragging] = useState(false);
   const listRef = useRef<LegendListRef | null>(null);
   const listElement = useRef<HTMLDivElement | null>(null);
-  const revealIndex =
+  // The list's index of the row: clips being added come first (S7V-105).
+  const revealItem =
     props.reveal == null || props.state._tag !== "ready"
       ? -1
       : props.state.snapshot.items.findIndex((item) => item.id === props.reveal?.mediaId);
+  const revealIndex =
+    revealItem < 0 || props.state._tag !== "ready"
+      ? -1
+      : props.state.snapshot.importing.length + revealItem;
   const revealed = useEffectEvent(() => props.onRevealed?.());
   const revealedRequest = useRef<AssetsListProps["reveal"]>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the virtual list and moves DOM focus (outside React) to the row asked for
