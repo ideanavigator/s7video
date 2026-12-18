@@ -110,7 +110,11 @@ test.describe("video project shell", () => {
     await expect(app.getByRole("textbox", { name: "Notes" })).toHaveValue(new RegExp(NOTE));
   });
 
-  test("should capture a video project for the UX review", async ({ browser, server, network }) => {
+  test("should follow the project when switching chats, with screenshots for the UX review", async ({
+    browser,
+    server,
+    network,
+  }) => {
     for (const size of Object.keys(WINDOW_SIZES) as WindowSize[]) {
       for (const theme of THEMES) {
         const { context, page } = await openApp(browser, {
@@ -120,8 +124,10 @@ test.describe("video project shell", () => {
           theme,
           newThread: false,
         });
+        const terminalToggle = page.getByRole("button", { name: "Toggle terminal drawer" });
         await chatRow(page, "A video project turn").click();
         await expect(composer(page)).toBeVisible();
+        await expect(terminalToggle).toHaveCount(0);
         await screenshot(page, "video-project-shell-thread");
         await page.getByRole("button", { name: "Add panel surface" }).click();
         await page.getByRole("menuitem", { name: "More tools" }).hover();
@@ -130,6 +136,8 @@ test.describe("video project shell", () => {
         await page.keyboard.press("Escape");
         await chatRow(page, "A code project turn").click();
         await expect(composer(page)).toBeVisible();
+        await expect(terminalToggle).toBeVisible();
+        await expect(page.getByText("Ask anything.", { exact: false })).toBeVisible();
         await screenshot(page, "video-project-shell-code-project");
         await context.close();
       }
