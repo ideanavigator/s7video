@@ -1,4 +1,3 @@
-import { BRAND } from "@t3tools/shared/brand";
 import {
   CommandId,
   type GitManagerServiceError,
@@ -174,15 +173,9 @@ function namedProjectIconSvg(name: string): string {
   ].join("\n");
 }
 
+// The project's notes, shown as plain text in Notes (S7V-102): no HTML and no links.
 function namedProjectReadme(name: string): string {
-  return [
-    `<img src="assets/icon.svg" width="64" height="64" alt="">`,
-    "",
-    `# ${name}`,
-    "",
-    `Created in [${BRAND.app.productName}](${BRAND.urls.homepage}).`,
-    "",
-  ].join("\n");
+  return [name, "", "Write anything you want to remember about this video here.", ""].join("\n");
 }
 
 function describeCommitFailure(stderr: string): string {

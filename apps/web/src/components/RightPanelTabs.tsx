@@ -46,8 +46,10 @@ import {
   Files,
   Globe2,
   MessagesSquare,
+  NotebookPen,
   Plus,
   TerminalSquare,
+  Wrench,
 } from "lucide-react";
 import { Volume2, VolumeOff } from "lucide";
 import {
@@ -107,6 +109,7 @@ import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
+import { MORE_TOOLS_LABEL, splitVideoProjectSurfaces } from "./videoProjectSurfaces";
 
 export interface RightPanelTabsProps {
   mode: PreviewPanelMode;
@@ -148,6 +151,10 @@ export interface RightPanelTabsProps {
   onAddSideChat?: (() => void) | undefined;
   /** s7video's Editor; absent where there is no project to edit. */
   onAddEditor?: (() => void) | undefined;
+  /** s7video's Notes (S7V-102); only video projects offer it. */
+  onAddNotes?: (() => void) | undefined;
+  /** s7video (S7V-102): Editor and Notes first, every other surface under "More tools". */
+  videoProject?: boolean;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -331,6 +338,8 @@ function RightPanelEmptyState(props: {
   onAddSideChat?: (() => void) | undefined;
   /** s7video's Editor; absent where there is no project to edit. */
   onAddEditor?: (() => void) | undefined;
+  onAddNotes?: (() => void) | undefined;
+  videoProject: boolean;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -342,6 +351,7 @@ function RightPanelEmptyState(props: {
   sideChatDisabledReason: string | null;
 }) {
   const [highlight, setHighlight] = useState(-1);
+  const [moreToolsOpen, setMoreToolsOpen] = useState(false);
 
   const actions = [
     ...(props.onAddEditor
@@ -354,6 +364,19 @@ function RightPanelEmptyState(props: {
             available: true,
             disabledReason: "",
             onClick: props.onAddEditor,
+          },
+        ]
+      : []),
+    ...(props.onAddNotes
+      ? [
+          {
+            label: "Notes",
+            description: "Write anything you want to remember about this video.",
+            icon: NotebookPen,
+            shortcut: "N",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddNotes,
           },
         ]
       : []),
@@ -431,9 +454,16 @@ function RightPanelEmptyState(props: {
 
   type SurfaceAction = (typeof actions)[number];
 
+  // Every available surface keeps its key; arrows move only through the rows on screen.
   const availableActions = actions.filter((action) => action.available);
+  const { primary: primaryActions, more: moreActions } = splitVideoProjectSurfaces(
+    actions,
+    props.videoProject,
+  );
+  const shownActions = moreToolsOpen ? [...primaryActions, ...moreActions] : primaryActions;
+  const navigableActions = shownActions.filter((action) => action.available);
   const highlightIndex =
-    availableActions.length === 0 ? -1 : Math.min(highlight, availableActions.length - 1);
+    navigableActions.length === 0 ? -1 : Math.min(highlight, navigableActions.length - 1);
 
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
     const action = surfaceShortcutActionForKey(availableActions, event);
@@ -454,24 +484,24 @@ function RightPanelEmptyState(props: {
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-    if (availableActions.length === 0) return;
+    if (navigableActions.length === 0) return;
     if (event.key === "ArrowDown" || event.key === "ArrowRight") {
       event.preventDefault();
-      setHighlight((highlightIndex + 1) % availableActions.length);
+      setHighlight((highlightIndex + 1) % navigableActions.length);
       return;
     }
     if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
       event.preventDefault();
       setHighlight(
         highlightIndex === -1
-          ? availableActions.length - 1
-          : (highlightIndex - 1 + availableActions.length) % availableActions.length,
+          ? navigableActions.length - 1
+          : (highlightIndex - 1 + navigableActions.length) % navigableActions.length,
       );
       return;
     }
     if (event.key === "Enter") {
       if (event.target !== event.currentTarget) return;
-      const action = availableActions[highlightIndex];
+      const action = navigableActions[highlightIndex];
       if (!action) return;
       event.preventDefault();
       action.onClick();
@@ -479,7 +509,7 @@ function RightPanelEmptyState(props: {
   };
 
   const isHighlighted = (action: SurfaceAction) =>
-    highlightIndex !== -1 && availableActions[highlightIndex] === action;
+    highlightIndex !== -1 && navigableActions[highlightIndex] === action;
 
   const actionIcon = (action: SurfaceAction, iconClassName = "size-4") => {
     const Icon = action.icon;
@@ -487,6 +517,78 @@ function RightPanelEmptyState(props: {
       <span className="relative inline-flex shrink-0">
         <Icon className={iconClassName} />
       </span>
+    );
+  };
+
+  const renderAction = (action: SurfaceAction) => {
+    return action.available ? (
+      <div
+        key={action.label}
+        className="group relative"
+        onMouseEnter={() => setHighlight(navigableActions.indexOf(action))}
+        onMouseLeave={() =>
+          setHighlight((current) => (current === navigableActions.indexOf(action) ? -1 : current))
+        }
+      >
+        <button
+          type="button"
+          onClick={action.onClick}
+          className={cn(
+            "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm transition-colors group-hover:bg-accent/60",
+            isHighlighted(action) && "bg-accent/60",
+          )}
+        >
+          {actionIcon(action, "size-4")}
+          <span
+            className={cn(
+              "min-w-0 flex-1 truncate",
+              action.label === "Browser" && props.browserProfiles.length > 1 && "pr-7",
+            )}
+          >
+            {action.label}
+          </span>
+          <Kbd>{action.shortcut}</Kbd>
+        </button>
+        {action.label === "Browser" && props.browserProfiles.length > 1 ? (
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button
+                  aria-label="Open browser in a profile"
+                  className="absolute top-1/2 right-8 -translate-y-1/2"
+                  size="icon-xs"
+                  variant="ghost-muted"
+                />
+              }
+            >
+              <ChevronDown className="size-3.5" />
+            </MenuTrigger>
+            <MenuPopup align="end" side="bottom" sideOffset={6} className="max-w-56">
+              {props.browserProfiles.map((profile) => (
+                <MenuItem key={profile.id} onClick={() => props.onAddBrowserInProfile(profile.id)}>
+                  <span className="min-w-0 truncate">{profile.name}</span>
+                </MenuItem>
+              ))}
+            </MenuPopup>
+          </Menu>
+        ) : null}
+      </div>
+    ) : (
+      <DisabledReasonTooltip
+        key={action.label}
+        reason={action.disabledReason}
+        trigger={
+          <div
+            tabIndex={0}
+            aria-disabled="true"
+            className="flex h-8 w-full cursor-default items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm opacity-50"
+          >
+            {actionIcon(action, "size-4")}
+            <span className="min-w-0 flex-1 truncate">{action.label}</span>
+            <Kbd>{action.shortcut}</Kbd>
+          </div>
+        }
+      />
     );
   };
 
@@ -505,82 +607,24 @@ function RightPanelEmptyState(props: {
       <div className="w-full max-w-xs py-6">
         <h3 className="mb-3 text-center font-medium text-foreground text-sm">Open a surface</h3>
         <div className="flex flex-col gap-0.5">
-          {actions.map((action) =>
-            action.available ? (
-              <div
-                key={action.label}
-                className="group relative"
-                onMouseEnter={() => setHighlight(availableActions.indexOf(action))}
-                onMouseLeave={() =>
-                  setHighlight((current) =>
-                    current === availableActions.indexOf(action) ? -1 : current,
-                  )
-                }
-              >
-                <button
-                  type="button"
-                  onClick={action.onClick}
-                  className={cn(
-                    "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm transition-colors group-hover:bg-accent/60",
-                    isHighlighted(action) && "bg-accent/60",
-                  )}
-                >
-                  {actionIcon(action, "size-4")}
-                  <span
-                    className={cn(
-                      "min-w-0 flex-1 truncate",
-                      action.label === "Browser" && props.browserProfiles.length > 1 && "pr-7",
-                    )}
-                  >
-                    {action.label}
-                  </span>
-                  <Kbd>{action.shortcut}</Kbd>
-                </button>
-                {action.label === "Browser" && props.browserProfiles.length > 1 ? (
-                  <Menu>
-                    <MenuTrigger
-                      render={
-                        <Button
-                          aria-label="Open browser in a profile"
-                          className="absolute top-1/2 right-8 -translate-y-1/2"
-                          size="icon-xs"
-                          variant="ghost-muted"
-                        />
-                      }
-                    >
-                      <ChevronDown className="size-3.5" />
-                    </MenuTrigger>
-                    <MenuPopup align="end" side="bottom" sideOffset={6} className="max-w-56">
-                      {props.browserProfiles.map((profile) => (
-                        <MenuItem
-                          key={profile.id}
-                          onClick={() => props.onAddBrowserInProfile(profile.id)}
-                        >
-                          <span className="min-w-0 truncate">{profile.name}</span>
-                        </MenuItem>
-                      ))}
-                    </MenuPopup>
-                  </Menu>
-                ) : null}
-              </div>
-            ) : (
-              <DisabledReasonTooltip
-                key={action.label}
-                reason={action.disabledReason}
-                trigger={
-                  <div
-                    tabIndex={0}
-                    aria-disabled="true"
-                    className="flex h-8 w-full cursor-default items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm opacity-50"
-                  >
-                    {actionIcon(action, "size-4")}
-                    <span className="min-w-0 flex-1 truncate">{action.label}</span>
-                    <Kbd>{action.shortcut}</Kbd>
-                  </div>
-                }
-              />
-            ),
-          )}
+          {primaryActions.map(renderAction)}
+          {moreActions.length > 0 ? (
+            <button
+              type="button"
+              aria-expanded={moreToolsOpen}
+              onClick={() => setMoreToolsOpen((open) => !open)}
+              className="mt-1 flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-muted-foreground text-sm transition-colors hover:bg-accent/60"
+            >
+              <Wrench className="size-4 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">{MORE_TOOLS_LABEL}</span>
+              {moreToolsOpen ? (
+                <ChevronDown className="size-4 shrink-0" />
+              ) : (
+                <ChevronRight className="size-4 shrink-0" />
+              )}
+            </button>
+          ) : null}
+          {moreToolsOpen ? moreActions.map(renderAction) : null}
         </div>
       </div>
     </div>
@@ -616,6 +660,8 @@ function surfaceTitle(
       return "Side chat";
     case "editor":
       return "Editor";
+    case "notes":
+      return "Notes";
     case "preview": {
       const snapshot = surface.resourceId ? sessions[surface.resourceId] : null;
       if (!snapshot || snapshot.navStatus._tag === "Idle") return "Browser";
@@ -708,6 +754,8 @@ function SurfaceIcon({
       return <SideChatTabIcon environmentId={environmentId} threadId={surface.threadId} />;
     case "editor":
       return <Clapperboard className="size-3 shrink-0" />;
+    case "notes":
+      return <NotebookPen className="size-3 shrink-0" />;
     case "device":
       return surface.target?.platform === "ios" ? (
         <AppleIcon className="size-3 shrink-0" />
@@ -1127,6 +1175,18 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
           },
         ]
       : []),
+    ...(props.onAddNotes
+      ? [
+          {
+            label: "Notes",
+            icon: NotebookPen,
+            shortcut: "N",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddNotes,
+          },
+        ]
+      : []),
     {
       label: "Browser",
       icon: Globe2,
@@ -1196,6 +1256,58 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
         ]
       : []),
   ] as const;
+
+  const { primary: primarySurfaceActions, more: moreSurfaceActions } = splitVideoProjectSurfaces(
+    addSurfaceActions,
+    props.videoProject === true,
+  );
+
+  const renderAddSurfaceAction = (action: (typeof addSurfaceActions)[number]) => {
+    const Icon = action.icon;
+    if (action.label === "Browser" && action.available) {
+      return (
+        <MenuSub key={action.label}>
+          <MenuSubTrigger
+            className="[&>svg:last-child]:ms-0"
+            aria-keyshortcuts={action.shortcut}
+            onClick={(event) => {
+              const pointerType =
+                "pointerType" in event.nativeEvent &&
+                typeof event.nativeEvent.pointerType === "string"
+                  ? event.nativeEvent.pointerType
+                  : undefined;
+              if (!shouldOpenDefaultBrowserProfileFromMenuClick(pointerType)) return;
+              setAddSurfaceMenuOpen(false);
+              action.onClick();
+            }}
+          >
+            <Icon />
+            {action.label}
+            <MenuShortcut>{action.shortcut}</MenuShortcut>
+          </MenuSubTrigger>
+          <MenuSubPopup className="max-w-56">
+            {browserProfiles.map((profile) => (
+              <MenuItem key={profile.id} onClick={() => props.onAddBrowserInProfile(profile.id)}>
+                <span className="min-w-0 truncate">{profile.name}</span>
+              </MenuItem>
+            ))}
+          </MenuSubPopup>
+        </MenuSub>
+      );
+    }
+    return (
+      <SurfaceMenuItem
+        key={action.label}
+        available={action.available}
+        disabledReason={action.disabledReason}
+        shortcut={action.shortcut}
+        onClick={action.onClick}
+      >
+        <Icon />
+        {action.label}
+      </SurfaceMenuItem>
+    );
+  };
 
   const handleAddSurfaceMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const action = surfaceShortcutActionForKey(addSurfaceActions, event.nativeEvent);
@@ -1454,56 +1566,16 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                   sideOffset={6}
                   onKeyDownCapture={handleAddSurfaceMenuKeyDown}
                 >
-                  {addSurfaceActions.map((action) => {
-                    const Icon = action.icon;
-                    if (action.label === "Browser" && action.available) {
-                      return (
-                        <MenuSub key={action.label}>
-                          <MenuSubTrigger
-                            className="[&>svg:last-child]:ms-0"
-                            aria-keyshortcuts={action.shortcut}
-                            onClick={(event) => {
-                              const pointerType =
-                                "pointerType" in event.nativeEvent &&
-                                typeof event.nativeEvent.pointerType === "string"
-                                  ? event.nativeEvent.pointerType
-                                  : undefined;
-                              if (!shouldOpenDefaultBrowserProfileFromMenuClick(pointerType))
-                                return;
-                              setAddSurfaceMenuOpen(false);
-                              action.onClick();
-                            }}
-                          >
-                            <Icon />
-                            {action.label}
-                            <MenuShortcut>{action.shortcut}</MenuShortcut>
-                          </MenuSubTrigger>
-                          <MenuSubPopup className="max-w-56">
-                            {browserProfiles.map((profile) => (
-                              <MenuItem
-                                key={profile.id}
-                                onClick={() => props.onAddBrowserInProfile(profile.id)}
-                              >
-                                <span className="min-w-0 truncate">{profile.name}</span>
-                              </MenuItem>
-                            ))}
-                          </MenuSubPopup>
-                        </MenuSub>
-                      );
-                    }
-                    return (
-                      <SurfaceMenuItem
-                        key={action.label}
-                        available={action.available}
-                        disabledReason={action.disabledReason}
-                        shortcut={action.shortcut}
-                        onClick={action.onClick}
-                      >
-                        <Icon />
-                        {action.label}
-                      </SurfaceMenuItem>
-                    );
-                  })}
+                  {primarySurfaceActions.map(renderAddSurfaceAction)}
+                  {moreSurfaceActions.length > 0 ? (
+                    <MenuSub>
+                      <MenuSubTrigger>
+                        <Wrench />
+                        {MORE_TOOLS_LABEL}
+                      </MenuSubTrigger>
+                      <MenuSubPopup>{moreSurfaceActions.map(renderAddSurfaceAction)}</MenuSubPopup>
+                    </MenuSub>
+                  ) : null}
                 </MenuPopup>
               </Menu>
             ) : null}
@@ -1582,6 +1654,8 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             onAddDevice={props.onAddDevice}
             onAddSideChat={props.onAddSideChat}
             onAddEditor={props.onAddEditor}
+            onAddNotes={props.onAddNotes}
+            videoProject={props.videoProject === true}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}
             diffAvailable={props.diffAvailable}

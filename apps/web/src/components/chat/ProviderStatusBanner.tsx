@@ -1,6 +1,6 @@
 import { type ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { memo } from "react";
-import { InfoIcon, XIcon } from "lucide-react";
+import { InfoIcon, SettingsIcon, XIcon } from "lucide-react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button, InlineButton } from "../ui/button";
 import { formatProviderDriverKindLabel } from "../../providerModels";
@@ -85,17 +85,67 @@ export function getProviderStatusMessage(status: ServerProvider): string {
       : `${providerName} provider has limited availability.`;
 }
 
+/** s7video (S7V-102): what a video project says instead of the provider's status text. */
+export const VIDEO_PROJECT_ASSISTANT_UNAVAILABLE =
+  "The assistant isn't available right now. Open Settings to fix it.";
+
 export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   onDismiss,
   onOpenProviderSetup,
   status,
+  videoProject = false,
 }: {
   onDismiss: () => void;
   onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
   status: ServerProvider | null;
+  videoProject?: boolean;
 }) {
   if (!status || getProviderStatusBannerKey(status) === null) {
     return null;
+  }
+  if (videoProject) {
+    return (
+      <div className="pointer-events-auto mx-auto w-fit max-w-[calc(100%-2rem)] pt-3">
+        <Alert variant="warning" role="status" surface="glass" controlAlignment="first-line">
+          <InfoIcon />
+          <AlertDescription>{VIDEO_PROJECT_ASSISTANT_UNAVAILABLE}</AlertDescription>
+          <AlertAction>
+            {onOpenProviderSetup ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      aria-label="Open Settings"
+                      onClick={() => onOpenProviderSetup(status.instanceId)}
+                      size="icon-xs"
+                      variant="ghost-muted"
+                    />
+                  }
+                >
+                  <SettingsIcon />
+                </TooltipTrigger>
+                <TooltipPopup side="top">Open Settings</TooltipPopup>
+              </Tooltip>
+            ) : null}
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    aria-label="Dismiss"
+                    onClick={onDismiss}
+                    size="icon-xs"
+                    variant="ghost-muted"
+                  />
+                }
+              >
+                <XIcon />
+              </TooltipTrigger>
+              <TooltipPopup side="top">Dismiss</TooltipPopup>
+            </Tooltip>
+          </AlertAction>
+        </Alert>
+      </div>
+    );
   }
 
   const providerName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);

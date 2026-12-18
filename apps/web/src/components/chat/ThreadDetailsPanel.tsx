@@ -59,6 +59,8 @@ interface ThreadDetailsPanelProps extends Pick<
   keybindings: ResolvedKeybindingsConfig;
   availableEditors: ReadonlyArray<EditorId>;
   showOpenInPicker: boolean;
+  /** s7video (S7V-102): hides the workspace and version-control rows. */
+  videoProject?: boolean;
   openInShortcutEnabled: boolean;
   gitCwd: string | null;
   isGitRepo: boolean;
@@ -149,12 +151,15 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
     >
       {(density) => {
         // Section flags follow the rows that will render, so no empty section steals the divider rule.
+        // s7video (S7V-102): a video project keeps git underneath but shows none of it here.
+        const coding = props.videoProject !== true;
         const show = {
-          environment: density === "full" && visible.environment,
-          openIn: density !== "essential" && visible.openIn && props.showOpenInPicker,
-          scripts: visible.scripts && props.activeProjectScripts !== undefined,
-          branch: props.gitCwd !== null && props.isGitRepo && visible.branch,
+          environment: coding && density === "full" && visible.environment,
+          openIn: coding && density !== "essential" && visible.openIn && props.showOpenInPicker,
+          scripts: coding && visible.scripts && props.activeProjectScripts !== undefined,
+          branch: coding && props.gitCwd !== null && props.isGitRepo && visible.branch,
           git:
+            coding &&
             props.gitCwd !== null &&
             props.activeProjectName !== undefined &&
             (visible.gitActions || (visible.changes && props.isGitRepo)),

@@ -2002,6 +2002,8 @@ export default function ChatView(props: ChatViewProps) {
     threadRef: isServerThread && !embedded ? activeThreadRef : null,
     projectRef: activeProjectRef,
   });
+  // s7video (S7V-102): a video project shows no branch, checkout or access chips.
+  const showCodingContextStrip = showComposerContextStrip && !videoProject;
   useOpenEditorOnModelsMissing({
     threadRef: isServerThread && !embedded ? activeThreadRef : null,
     projectId: activeProject?.id ?? null,
@@ -2363,6 +2365,7 @@ export default function ChatView(props: ChatViewProps) {
     addDiffSurfaceStable,
     addEditorSurfaceStable,
     addFilesSurfaceStable,
+    addNotesSurfaceStable,
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
     closePreviewPanelStable,
@@ -3223,6 +3226,7 @@ export default function ChatView(props: ChatViewProps) {
     />
   ) : null;
   const panelToggleControlProps = {
+    showTerminalControl: !videoProject,
     terminalAvailable: activeProject !== null,
     terminalOpen: terminalUiState.terminalOpen,
     terminalShortcutLabel: shortcutLabelForCommand(keybindings, "terminal.toggle"),
@@ -3349,6 +3353,7 @@ export default function ChatView(props: ChatViewProps) {
             <ThreadFind onClose={focusComposerStable} />
             {isWorkspaceFileDragActive ? <WorkspaceFileDropOverlay /> : null}
             <ChatBannerLane
+              videoProject={videoProject}
               providerStatus={visibleProviderStatus}
               providerStatusBannerKey={providerStatusBannerKey}
               setDismissedProviderStatusBannerKey={setDismissedProviderStatusBannerKey}
@@ -3524,7 +3529,7 @@ export default function ChatView(props: ChatViewProps) {
                     }
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
-                    <ComposerSurface.Shell contextRow={showComposerContextStrip}>
+                    <ComposerSurface.Shell contextRow={showCodingContextStrip}>
                       <ComposerSurface.Host
                         inert={queuedRunEdit.isSaving}
                         aria-busy={queuedRunEdit.isSaving}
@@ -3675,7 +3680,9 @@ export default function ChatView(props: ChatViewProps) {
                               }
                               threadPullRequests={(activeThreadShell ?? activeThread)?.pullRequests}
                               onComposerOverlayHeightChange={publishComposerOverlayHeightStable}
-                              permissionsShownInStrip={showComposerContextStrip && !isServerThread}
+                              permissionsShownInStrip={
+                                videoProject || (showComposerContextStrip && !isServerThread)
+                              }
                               promptRef={promptRef}
                               composerImagesRef={composerImagesRef}
                               composerFilesRef={composerFilesRef}
@@ -3725,7 +3732,7 @@ export default function ChatView(props: ChatViewProps) {
                           data-terminal-open={terminalUiState.terminalOpen ? "true" : undefined}
                           className="relative z-0"
                         >
-                          {showComposerContextStrip && (
+                          {showCodingContextStrip && (
                             <div className="pointer-events-auto">
                               <BranchToolbar
                                 forceNewWorktree={multipleModelSelections !== null}
@@ -3840,6 +3847,7 @@ export default function ChatView(props: ChatViewProps) {
                   keybindings={keybindings}
                   availableEditors={availableEditors}
                   showOpenInPicker={showOpenInPicker}
+                  videoProject={videoProject}
                   openInShortcutEnabled={
                     !(
                       rightPanelOpen &&
@@ -3972,6 +3980,8 @@ export default function ChatView(props: ChatViewProps) {
           onAddDevice={addDeviceSurfaceStable}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           onAddEditor={activeProject !== null ? addEditorSurfaceStable : undefined}
+          onAddNotes={videoProject ? addNotesSurfaceStable : undefined}
+          videoProject={videoProject}
           browserAvailable={canOperatePreview && browserAvailable}
           terminalAvailable={activeProject !== null && canOperateTerminal}
           diffAvailable={isServerThread && isGitRepo}

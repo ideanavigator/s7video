@@ -23,6 +23,7 @@ const RIGHT_PANEL_KINDS = [
   "pull-requests",
   "side-chat",
   "editor",
+  "notes",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -79,7 +80,9 @@ export type RightPanelSurface =
   | { id: "pull-requests"; kind: "pull-requests" }
   | { id: `side-chat:${string}`; kind: "side-chat"; threadId: ThreadId }
   /** s7video's Editor (S7V-029): one per thread panel; the edit itself is the project's. */
-  | { id: "editor"; kind: "editor"; projectId: string };
+  | { id: "editor"; kind: "editor"; projectId: string }
+  /** s7video's Notes (S7V-102): the project's notes file as plain text. */
+  | { id: "notes"; kind: "notes" };
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
 const RIGHT_PANEL_STORAGE_VERSION = 15;
@@ -232,6 +235,8 @@ const singletonSurface = (
       return { id: "pull-requests", kind };
     case "device":
       return { id: "device", kind };
+    case "notes":
+      return { id: "notes", kind };
   }
 };
 
