@@ -66,13 +66,8 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import { NOT_IN_PROJECT, NOT_SHARED } from "../../VideoProjectScope.ts";
-import {
-  cleanupHint,
-  editDurationFrames,
-  KEEP_FORMAT,
-  KEEP_OVERLAP,
-  NO_ROOM_TO_COPY,
-} from "./handlers.ts";
+import { editDurationFrames } from "../../../edit/editLength.ts";
+import { cleanupHint, KEEP_FORMAT, KEEP_OVERLAP, NO_ROOM_TO_COPY } from "./handlers.ts";
 import { LIBRARY_TOOL_NAMES, VideoToolkit } from "./tools.ts";
 
 const environmentId = EnvironmentId.make("environment-video-test");

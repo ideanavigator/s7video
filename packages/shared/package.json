@@ -95,6 +95,10 @@
       "types": "./src/videoCommentContext.ts",
       "import": "./src/videoCommentContext.ts"
     },
+    "./videoThreadTitle": {
+      "types": "./src/videoThreadTitle.ts",
+      "import": "./src/videoThreadTitle.ts"
+    },
     "./commentAnchors": {
       "types": "./src/commentAnchors.ts",
       "import": "./src/commentAnchors.ts"

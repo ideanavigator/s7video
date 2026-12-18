@@ -1,4 +1,5 @@
 import { assert, describe, it, vi } from "@effect/vitest";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
   ChatAttachmentId,
@@ -14,10 +15,12 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 
+import * as EditProjectLayout from "../edit/EditProjectLayout.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -49,6 +52,7 @@ const adapter = {
 function makeHarness(
   options: {
     readonly generateTitle?: TextGeneration.TextGeneration["Service"]["generateThreadTitle"];
+    readonly workspaceRoot?: string;
   } = {},
 ) {
   const layerDatabase = SqlitePersistence.layerMemory;
@@ -75,7 +79,7 @@ function makeHarness(
           ? Option.some({
               projectId,
               title: "Project",
-              workspaceRoot: "/repo",
+              workspaceRoot: options.workspaceRoot ?? "/repo",
               defaultModelSelection: modelSelection,
               defaultThreadEnvMode: null,
               autoPull: false,
@@ -98,6 +102,7 @@ function makeHarness(
         layerProjectedProjects,
         Layer.mock(TextGeneration.TextGeneration)({ generateThreadTitle }),
         layerServerSettings,
+        NodeServices.layer,
       ),
     ),
   );
@@ -312,6 +317,57 @@ describe("ThreadTitleRegenerationService", () => {
           }).pipe(Effect.provide(harness.layer));
         }
       }),
+  );
+
+  it.effect("names a video project's chat from the prompt, never from the clip's name", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "s7v-title-" });
+      yield* fileSystem.writeFileString(
+        `${root}/${EditProjectLayout.PROJECT_FILE}`,
+        EditProjectLayout.projectFileContents(0),
+      );
+      yield* fileSystem.writeFileString(
+        `${root}/${EditProjectLayout.EDIT_FILE}`,
+        EditProjectLayout.editFileContents(EditProjectLayout.STARTING_EDIT),
+      );
+      const clip = {
+        type: "file" as const,
+        id: ChatAttachmentId.make("clip"),
+        name: "talking-head-01.webm",
+        mimeType: "video/webm",
+        sizeBytes: 10,
+      };
+      const text = "[talking-head-01.webm](t3-context://v1/file/clip) put my video on the timeline";
+      const cases = [
+        { generated: "Put my video on the timeline", expected: "Put my video on the timeline" },
+        { generated: "talking-head-01 on the timeline", expected: "Seed title" },
+      ];
+      for (const [index, { generated, expected }] of cases.entries()) {
+        const harness = makeHarness({
+          workspaceRoot: root,
+          generateTitle: () => Effect.succeed({ title: generated }),
+        });
+        yield* Effect.gen(function* () {
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+          const threadId = yield* createThread({
+            command: `video:create:${index}`,
+            thread: `video:thread:${index}`,
+          });
+          const command = `video:message:${index}`;
+          yield* dispatchUserMessage({ command, threadId, text, attachments: [clip] });
+          const requestId = yield* armRegeneration({ command: `video:title:${index}`, threadId });
+          const messageId = MessageId.make(`${command}:message`);
+          yield* service.execute({ threadId, requestId, kind: { type: "initial", messageId } });
+          const call = harness.generateThreadTitle.mock.calls[0]?.[0];
+          assert.equal(call?.message, "put my video on the timeline");
+          assert.deepEqual(call?.attachments, []);
+          const projection = yield* threads.getThreadProjection(threadId);
+          assert.equal(projection.thread.title, expected);
+        }).pipe(Effect.provide(harness.layer));
+      }
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("arms and clears the regeneration marker through metadata commands", () =>

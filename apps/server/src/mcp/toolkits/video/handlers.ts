@@ -29,6 +29,7 @@ import * as Stream from "effect/Stream";
 
 import * as AgentComments from "../../../comments/AgentComments.ts";
 import { RE_DUCK_REMINDER } from "../../../edit/audioPlacement.ts";
+import { editDurationFrames } from "../../../edit/editLength.ts";
 import { changedItems, itemEditOps, listItems } from "../../../edit/itemEdits.ts";
 import * as AudioTrackService from "../../../edit/AudioTrackService.ts";
 import { CANVAS_FOR_RATIO } from "../../../edit/canvasForClip.ts";
@@ -183,15 +184,6 @@ const parseKeep = (text: string) => {
     return { error: KEEP_OVERLAP };
   }
   return { ranges };
-};
-
-/** The edit's length: the end of its last item on any track. */
-export const editDurationFrames = (document: EditDocument) => {
-  let end = 0;
-  for (const track of document.tracks) {
-    for (const item of track.items) end = Math.max(end, item.start + item.duration);
-  }
-  return end;
 };
 
 /** Running jobs are in the first event of a fresh subscription, its snapshot. */
