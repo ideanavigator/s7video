@@ -109,6 +109,7 @@ import { useExportResult } from "./ExportResult";
 import { IconAction } from "./IconAction";
 import { listRoom, PLAYER_CAP_SHARE, TAB_ROW_PX } from "./listRoom";
 import { HistoryCleanupBanner } from "./HistoryCleanupBanner";
+import { focusFirstNotice, focusIsLost, handFocusOn } from "./noticeFocus";
 import { ImportDialog } from "./ImportDialog";
 import { MultiClipPlayer, type MultiClipSource } from "./MultiClipPlayer";
 import { SpeechModelPrompt } from "./SpeechModelPrompt";
@@ -1020,24 +1021,6 @@ function useTranscriptEditing(
 }
 
 /**
- * Focuses the first notice in view, else "Show more notices", else the player or the open tab, so
- * the Editor keeps its keys.
- */
-function focusFirstNotice() {
-  const notice = [...document.querySelectorAll<HTMLElement>("[data-notice]")].find(
-    (candidate) => candidate.offsetHeight > 0 && !candidate.inert,
-  );
-  const target =
-    notice ??
-    document.querySelector<HTMLElement>("[data-testid=editor-notices-cue] button") ??
-    document.querySelector<HTMLElement>('[data-testid=editor-player-area] [tabindex="0"]') ??
-    document.querySelector<HTMLElement>(
-      '[data-testid=editor-panel] [role="tab"][aria-selected="true"]',
-    );
-  target?.focus({ preventScroll: true });
-}
-
-/**
  * Why an outside change to the edit was not kept (S7V-054), until dismissed or the next snapshot:
  * a change, or a history choice such as "Not now" on old versions (S7V-108).
  */
@@ -1050,7 +1033,14 @@ function RefusedChangeNotice(props: { readonly snapshot: EditSnapshot | null }) 
       <TriangleAlertIcon aria-hidden />
       <AlertDescription>{snapshot.notice}</AlertDescription>
       <AlertAction>
-        <Button size="compact" variant="ghost" onClick={() => setDismissed(snapshot)}>
+        <Button
+          size="compact"
+          variant="ghost"
+          onClick={() => {
+            setDismissed(snapshot);
+            handFocusOn();
+          }}
+        >
           Dismiss
         </Button>
       </AlertAction>
@@ -1426,26 +1416,13 @@ export default function EditorPanel(props: {
     const byUser = toggledByUser.current;
     toggledByUser.current = false;
     if (openedFor !== null || byUser || !focusInNotices.current) return;
-    const frame = window.requestAnimationFrame(focusFirstNotice);
-    return () => window.cancelAnimationFrame(frame);
-  }, [openedFor]);
-  // A notice closed from its own button takes focus with it, and the page body has none of the
-  // Editor's keys (S7V-108): focus moves on to what is still up, or into the Editor.
-  const noticeKeys = notices.keys.join();
-  const shownNoticeKeys = useRef(noticeKeys);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus, outside React, off a notice that went away while it held focus
-  useEffect(() => {
-    const before = shownNoticeKeys.current.split(",");
-    shownNoticeKeys.current = noticeKeys;
-    const after = noticeKeys.split(",");
-    if (!focusInNotices.current || before.every((key) => after.includes(key))) return;
     const frame = window.requestAnimationFrame(() => {
-      const active = document.activeElement;
-      if (active !== null && active !== document.body && active.isConnected) return;
-      focusFirstNotice();
+      // Only focus still in the notices, or fallen to the page, moves (S7V-108).
+      const inNotices = document.activeElement?.closest("[data-testid=editor-notices-group]");
+      if (focusIsLost() || inNotices) focusFirstNotice();
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [noticeKeys]);
+  }, [openedFor]);
   const tabPanelStyle = {
     height:
       tabRoomPx === null || tabRoomPx < TAB_ROW_PX
@@ -1939,7 +1916,7 @@ export default function EditorPanel(props: {
                 <div
                   data-notice="refused"
                   tabIndex={-1}
-                  className="outline-none empty:hidden"
+                  className="rounded-xl outline-none empty:hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                   inert={noticeOutOfView("refused")}
                 >
                   <RefusedChangeNotice snapshot={edit._tag === "ready" ? edit.snapshot : null} />
@@ -1947,7 +1924,7 @@ export default function EditorPanel(props: {
                 <div
                   data-notice="old-versions"
                   tabIndex={-1}
-                  className="outline-none empty:hidden"
+                  className="rounded-xl outline-none empty:hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                   inert={noticeOutOfView("old-versions")}
                 >
                   <HistoryCleanupBanner
@@ -1958,7 +1935,7 @@ export default function EditorPanel(props: {
                 <div
                   data-notice="speech-model"
                   tabIndex={-1}
-                  className="outline-none empty:hidden"
+                  className="rounded-xl outline-none empty:hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                   inert={noticeOutOfView("speech-model")}
                 >
                   <SpeechModelPrompt

@@ -473,25 +473,79 @@ describe("EditorPanel", () => {
     });
 
     // S7V-108: the question goes at once now, and must not take the Editor's keys with it.
-    it("hands focus on when the notice holding it goes away", async () => {
+    it("hands focus on when a notice's own button takes it away", async () => {
       withCleanup({ versions: 51, bytes: 1024 * 1024 });
       const ready = state.edit as Extract<ProjectEditState, { _tag: "ready" }>;
       const notice = "That change was not kept; the edit is back to its last saved version.";
       state.edit = { _tag: "ready", snapshot: { ...ready.snapshot, notice } };
+      commands.historyDismiss.mockReset();
+      commands.historyDismiss.mockResolvedValueOnce({ _tag: "Success", value: {} });
       await using screen = await renderPanel(TALL_PX);
       // The refusal is dismissed by keyboard: focus moves to the old-versions question.
       (await screen.getByRole("button", { name: "Dismiss" }).findElement()).focus();
       await userEvent.keyboard("{Enter}");
       const question = banner(screen).element().closest("[data-notice]");
       await expect.poll(() => document.activeElement).toBe(question);
-      // The question goes too (the server's snapshot after "Not now"): focus stays in the Editor.
+      // "Not now" by keyboard; the server's snapshot takes the question away. Focus stays in the
+      // Editor, where its keys work, not on the page.
       (await screen.getByRole("button", { name: "Not now" }).findElement()).focus();
+      await userEvent.keyboard("{Enter}");
       withCleanup();
       await screen.rerender(panel());
       await expect
         .poll(() => document.activeElement?.closest("[data-editor-keys]") ?? null)
         .not.toBeNull();
       expect(document.activeElement?.closest("[data-notice]")).toBeNull();
+      // Focus that later falls to the page is left there when a notice arrives. Any focus move
+      // is a frame later: fake the timers and run that frame.
+      (document.activeElement as HTMLElement).blur();
+      using _timers = fakeTimers();
+      const current = state.edit as Extract<ProjectEditState, { _tag: "ready" }>;
+      state.edit = {
+        _tag: "ready",
+        snapshot: { ...current.snapshot, revision: current.snapshot.revision + 1, notice },
+      };
+      await screen.rerender(panel());
+      await expect.element(screen.getByText(notice)).toBeVisible();
+      await act(() => vi.runOnlyPendingTimers());
+      expect(document.activeElement).toBe(document.body);
+    });
+
+    it("hands focus on after Remove all, and leaves focus that is elsewhere alone", async () => {
+      withCleanup({ versions: 51, bytes: 1024 * 1024 });
+      const freed = { removedVersions: 50, removedSteps: 50, freedBytes: 1024 * 1024 };
+      commands.historyClean.mockReset();
+      commands.historyClean.mockResolvedValueOnce({ _tag: "Success", value: freed });
+      // The server publishes the snapshot before it replies: the question goes while the
+      // confirmation is still open.
+      let reply: (value: unknown) => void = () => {};
+      commands.historyClean.mockReturnValueOnce(new Promise((resolve) => (reply = resolve)));
+      await using screen = await renderPanel(TALL_PX);
+      (await screen.getByRole("button", { name: "Remove all old versions" }).findElement()).focus();
+      await userEvent.keyboard("{Enter}");
+      const confirm = screen.getByRole("button", { name: "Remove all", exact: true });
+      await expect.element(confirm).toBeEnabled();
+      (await confirm.findElement()).focus();
+      await userEvent.keyboard("{Enter}");
+      withCleanup();
+      await screen.rerender(panel());
+      await act(async () => reply({ _tag: "Success", value: freed }));
+      await expect.element(screen.getByRole("alertdialog")).not.toBeInTheDocument();
+      await expect
+        .poll(() => document.activeElement?.closest("[data-editor-keys]") ?? null)
+        .not.toBeNull();
+      // Asked again, then taken away by the chat while focus is on Export: it stays there.
+      withCleanup({ versions: 51, bytes: 1024 * 1024 });
+      await screen.rerender(panel());
+      const exportButton = (await screen
+        .getByRole("button", { name: "Export" })
+        .findElement()) as HTMLElement;
+      exportButton.focus();
+      using _timers = fakeTimers();
+      withCleanup();
+      await screen.rerender(panel());
+      await act(() => vi.runOnlyPendingTimers());
+      expect(document.activeElement).toBe(exportButton);
     });
   });
 
