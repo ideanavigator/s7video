@@ -700,7 +700,8 @@ A new video project's first minutes (S7V-105) touch these upstream files:
 - `chat/TimelineUserMessageRow.tsx` puts `SentMediaStatus` (adding, in Media, or failed with Try
   again) under each sent video or audio attachment.
 - `chat/DraftHeroHeadline.tsx` shows `VideoDraftHero` (the heading and example requests) on a video
-  project's draft, without T3's project picker line.
+  project's draft, without T3's project picker line. `chat/MessagesTimeline.tsx` takes an
+  `emptyState`, so `ChatView.tsx` shows it in the empty first chat New video project opens (S7V-149).
 - `AppSidebarLayout.tsx` mounts `FoldSidebarInSmallWindow`. Under 1280 px with the Editor open, it
   folds the sidebar away and keeps a separate choice for small windows.
 - `ChatView.tsx`: in video projects the chat list fades out above the composer and the "Scroll to

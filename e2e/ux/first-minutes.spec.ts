@@ -33,26 +33,20 @@ async function shot(page: Page, name: string): Promise<void> {
 }
 
 async function newVideoProject(page: Page, name: string): Promise<void> {
-  const palette = page.getByRole("dialog");
+  const option = page.getByRole("option", { name: "New video project" });
   await expect(async () => {
-    await page.keyboard.press("Meta+k");
-    await expect(palette).toBeVisible({ timeout: 1_000 });
+    await page.keyboard.press("ControlOrMeta+k");
+    await expect(option).toBeVisible({ timeout: 1_000 });
   }).toPass();
-  await page.keyboard.type("New project");
-  await palette.getByText("New project", { exact: true }).first().click();
-  const nameField = palette.getByRole("combobox").or(palette.getByRole("textbox")).first();
-  await expect(nameField).toHaveValue("");
-  await page.keyboard.type(name);
-  await expect(nameField).toHaveValue(name);
-  await page.keyboard.press("Enter");
+  await option.click();
+  // The New video project dialog (S7V-149).
+  const dialog = page.getByRole("dialog", { name: "New video project" });
+  await dialog.getByRole("textbox", { name: "Name" }).fill(name);
+  await dialog.getByRole("button", { name: "Create project" }).click();
+  await expect(dialog).toBeHidden();
   await expect(
     page.getByRole("heading", { name: `What should we make with ${name}?` }),
   ).toBeVisible();
-  // The "Created" notice would sit over the Editor in later screens.
-  const created = page.getByText(`Created ${name}`);
-  await expect(created).toBeVisible();
-  await page.getByRole("button", { name: "Dismiss notification" }).first().click();
-  await expect(created).toHaveCount(0);
 }
 
 /** The Editor's share of the workspace beside the chat. */
@@ -123,9 +117,9 @@ for (const theme of THEMES) {
       await expect(app.getByText(REPLAY_REPLY)).toHaveCount(0);
 
       // Before any clip: empty states that name a thing to say, and no speech-model notice.
-      await app.getByRole("button", { name: "Toggle right panel" }).click();
-      await app.getByRole("button", { name: /^Editor/u }).click();
+      // A new video project opens its first chat with the Editor (S7V-149).
       const editor = app.getByTestId("editor-panel");
+      await expect(editor).toBeVisible();
       await expect(editor.getByText("Drop a video into the chat.").first()).toBeVisible();
       await expect(
         editor.getByText('Drop a clip, or say "put my video on the timeline".'),
@@ -138,7 +132,7 @@ for (const theme of THEMES) {
       await editorTab(app, "Media").click();
       await expect(editor.getByText("No clips yet.")).toBeVisible();
       await shot(app, "03-editor-empty-media");
-      // The new project's draft folds the project list away in a small window too.
+      // The new project's first chat folds the project list away in a small window too.
       await app.setViewportSize(WINDOW_SIZES.minimum);
       await expect(sidebar(app)).toHaveAttribute("data-state", "collapsed");
       await expect(async () =>
@@ -147,9 +141,8 @@ for (const theme of THEMES) {
       await shot(app, "03b-draft-small-window");
       await app.setViewportSize(WINDOW_SIZES.large);
       await expect(sidebar(app)).toHaveAttribute("data-state", "expanded");
-      // A first message with an attachment sent while the draft shows the Editor stays "Sending…"
-      // in the chat (on the base too; filed as its own ticket), so the Editor closes first, as a
-      // new draft has it. Sending opens it again.
+      // A first message with an attachment sent with the Editor open can stay "Sending…" (S7V-158,
+      // on the base too), so the Editor closes first. Sending opens it again.
       await app.getByRole("button", { name: "Toggle right panel" }).click();
       await expect(editor).toHaveCount(0);
 
@@ -213,6 +206,8 @@ for (const theme of THEMES) {
       test.use({ size: "minimum" });
 
       test("should keep the pill and the composer clear of every reply", async ({ app }) => {
+        // The app opens in the code project; this needs a video project and its Editor.
+        await newVideoProject(app, theme === "dark" ? "Night reel" : "Day reel");
         await composer(app).click();
         await app.keyboard.type("Show me the showcase");
         await app.keyboard.press("Enter");

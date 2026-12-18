@@ -416,7 +416,7 @@ export function DraftHeroHeadline({
   }
 
   if (videoProject && hasResolvedProject && !isScratchDraft) {
-    return <VideoDraftHero name={activeProjectDisplayName} draftId={draftId} />;
+    return <VideoDraftHero name={activeProjectDisplayName} target={draftId} />;
   }
 
   return (
