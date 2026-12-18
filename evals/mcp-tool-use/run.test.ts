@@ -717,6 +717,11 @@ it("lets a video project use the shell but fails a control-file write or a silen
       { step: 0, tool: "Bash", input: { command: "echo '{}' > edit.json && git commit -am x" } },
       {
         step: 1,
+        tool: "Bash",
+        input: { command: `python3 -c "open('project.json','w').write('{}')"` },
+      },
+      {
+        step: 2,
         tool: "Write",
         input: { file_path: "/home/user/clip/project.json", content: "{}" },
       },
@@ -728,9 +733,10 @@ it("lets a video project use the shell but fails a control-file write or a silen
     'callsMustNot Write {"file_path":"~project.json"}',
     "textMustNot /```/",
   ]);
+  // Any shell use of a control file fails, whichever program writes it.
   assert.lengthOf(
     failed(vid03.expect, bypass).filter((check) => check.startsWith("shellMustNot")),
-    2,
+    3,
   );
 
   const vid14 = videoCase("VID-14");
