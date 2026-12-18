@@ -307,6 +307,10 @@ describe("LibraryService", () => {
             true,
           );
         }
+        // The picker's line (S7V-149): logos, fonts and brand colours all count as brand.
+        yield* libraries.setBrandColours({ id: acme.id, colours: ["#aa3300", "#1f2933"] });
+        const [summary] = yield* libraries.list;
+        expect(summary?.holds).toEqual({ brand: 6, templates: 1, music: 1, sounds: 1 });
         // The same files again are not copied twice.
         const again = yield* addAll(acme.id, [mixedFolder(base, "Acme")]);
         expect(again.result.added).toEqual([]);

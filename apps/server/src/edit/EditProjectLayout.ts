@@ -100,7 +100,7 @@ export const projectFileContents = (revision: number, extras: ProjectFileExtras 
     2,
   )}\n`;
 
-/** The extras of a `project.json` text; none when it is missing or damaged. */
+/** What a decoded `project.json` carries into the next write: its library link and description. */
 export const projectFileExtras = (file: EditProjectFile): ProjectFileExtras => ({
   ...(file.libraryIds === undefined ? {} : { libraryIds: file.libraryIds }),
   ...(file.description === undefined ? {} : { description: file.description }),

@@ -85,7 +85,10 @@ const make = Effect.gen(function* () {
       Effect.map((text) =>
         Option.match(decodeCommentStates(text), {
           onNone: () => 0,
-          onSome: (file) => file.comments.filter((comment) => comment.state === "open").length,
+          // The Editor's "waiting": open, or sent to the assistant and not yet resolved.
+          onSome: (file) =>
+            file.comments.filter((comment) => comment.state === "open" || comment.state === "sent")
+              .length,
         }),
       ),
       Effect.orElseSucceed(() => 0),

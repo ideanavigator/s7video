@@ -37,10 +37,10 @@ interface Engine {
   readonly frames: Array<{ readonly timelineFrame: number; readonly maxSide: number }>;
 }
 
-/** A PNG header, then which render wrote it. */
 /** The 500 ms budget is checked only with `S7V_PROJECTS_BENCH=1`, so runner load cannot fail it. */
 const BENCH = process.env.S7V_PROJECTS_BENCH === "1";
 
+/** A PNG header, then which render wrote it. */
 const png = (note: string) => {
   const header = Buffer.alloc(24);
   Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(header);
@@ -217,7 +217,7 @@ describe("VideoProjectService", () => {
           hasPicture: true,
           versionCount: 2,
           currentVersion: 2,
-          openComments: 2,
+          openComments: 3,
           libraryId: acme.id,
         } satisfies Partial<VideoProjectSummary>);
         expect(all.find((summary) => summary.projectId === empty.projectId)).toEqual({
@@ -233,7 +233,7 @@ describe("VideoProjectService", () => {
   );
 
   it.live("should handle 50 projects within 500 ms", () =>
-    withProjects(({ base }) =>
+    withProjects(({ base, engine }) =>
       Effect.gen(function* () {
         const layout = yield* EditProjectLayout.EditProjectLayout;
         const projects = yield* ProjectService.ProjectService;
@@ -262,6 +262,8 @@ describe("VideoProjectService", () => {
         const elapsed = performance.now() - started;
         expect(all).toHaveLength(50);
         expect(all.every((summary) => summary.openComments === 1)).toBe(true);
+        // Summaries read files only; pictures are drawn per card, later, by `poster`.
+        expect(engine.frames).toEqual([]);
         if (BENCH) expect(elapsed).toBeLessThan(500);
       }),
     ),

@@ -11,7 +11,7 @@ import { NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.
 import { LibraryId } from "./library.ts";
 
 /** One line on the project page; longer text is refused rather than cut. */
-const VIDEO_PROJECT_DESCRIPTION_MAX = 200;
+export const VIDEO_PROJECT_DESCRIPTION_MAX = 200;
 export const VideoProjectDescription = Schema.String.check(
   Schema.isMaxLength(VIDEO_PROJECT_DESCRIPTION_MAX),
   Schema.isPattern(/^[^\n\r]*$/u),
@@ -33,7 +33,7 @@ export const VideoProjectSummary = Schema.Struct({
   currentVersion: Schema.optionalKey(Schema.Int),
   /** When the current version was saved, epoch milliseconds. */
   currentVersionAt: Schema.optionalKey(Schema.Int),
-  /** Review comments not yet sent to the assistant, resolved or dismissed. */
+  /** Review comments waiting: open, or sent to the assistant and not yet resolved or dismissed. */
   openComments: NonNegativeInt,
   libraryId: Schema.NullOr(LibraryId),
   description: Schema.optionalKey(Schema.String),
