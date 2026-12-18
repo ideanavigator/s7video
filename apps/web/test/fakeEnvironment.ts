@@ -30,6 +30,7 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
+  type ServerConfigStreamEvent,
   type TerminalMetadataStreamEvent,
   type MediaSearchInput,
   type MediaSearchMatch,
@@ -412,7 +413,7 @@ let extraHandlers: FakeRpcHandlers = {};
 let onDispatch: ((command: OrchestrationV2Command) => void) | undefined;
 let configChange: ((config: ServerConfig) => ServerConfig) | undefined;
 const currentServerConfig = () => configChange?.(serverConfig) ?? serverConfig;
-const serverConfigSubscribers = new Set<Queue.Queue<unknown>>();
+const serverConfigSubscribers = new Set<Queue.Queue<ServerConfigStreamEvent>>();
 
 /** Answers for RPCs the fixtures above leave pending, keyed by method (S7V-149). */
 export type FakeRpcHandlers = Readonly<Record<string, (input: never) => unknown>>;
@@ -432,8 +433,8 @@ const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>
 
 /** The config snapshot, then whatever `emitProviderStatuses` sends while subscribed. */
 const subscribeServerConfig = () =>
-  subscribe<unknown>(
-    [{ version: 1 as const, type: "snapshot" as const, config: configNow() }],
+  subscribe<ServerConfigStreamEvent>(
+    [{ version: 1, type: "snapshot", config: configNow() }],
     (queue) => {
       serverConfigSubscribers.add(queue);
       return () => serverConfigSubscribers.delete(queue);
