@@ -58,6 +58,7 @@ import {
   projectCount,
   shows,
 } from "./libraryModel";
+import { useRovingFocus } from "./rovingFocus";
 import {
   type ConfirmRequest,
   ConfirmDialog,
@@ -107,6 +108,8 @@ export interface LibrariesActions {
   readonly openProject: (id: ProjectId) => void;
   /** Said when files are dropped in a web browser. */
   readonly refuseBrowserDrop: () => void;
+  /** Says what just changed, with an Undo that puts it back. */
+  readonly offerUndo: (title: string, undo: () => void) => void;
 }
 
 /** A library's own colour, or its slot in the theme's project colours when it has none. */
@@ -183,7 +186,14 @@ function LibraryCards(props: {
             >
               <LibraryMark library={library} />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium">{library.name}</span>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <span className="block truncate text-sm font-medium">{library.name}</span>
+                    }
+                  />
+                  <TooltipPopup>{library.name}</TooltipPopup>
+                </Tooltip>
                 <span className="block text-xs text-muted-foreground tabular-nums">
                   {projectCount(library.linkedProjects.length)}
                   {library.missingCount > 0 && ` · ${library.missingCount} missing`}
@@ -302,12 +312,23 @@ function ChosenLibrary(props: {
       library.brand.colours.includes(hex)
         ? Promise.resolve(true)
         : props.actions.setBrandColours(library.id, [...library.brand.colours, hex]),
-    onRemoveColour: (hex: string) =>
-      void props.actions.setBrandColours(
-        library.id,
-        library.brand.colours.filter((colour) => colour !== hex),
-      ),
+    onRemoveColour: (hex: string) => {
+      const before = library.brand.colours;
+      void props.actions
+        .setBrandColours(
+          library.id,
+          before.filter((colour) => colour !== hex),
+        )
+        .then((removed) => {
+          if (!removed) return;
+          props.actions.offerUndo(`Removed ${hex} from ${library.name}`, () => {
+            void props.actions.setBrandColours(library.id, before);
+          });
+        });
+    },
   };
+  const { ref: templateRef, ...templateKeys } = useRovingFocus<HTMLDivElement>("rows");
+  const { ref: audioRef, ...audioKeys } = useRovingFocus<HTMLDivElement>("rows");
   const nothingFound =
     searching && logos.length + fonts.length + templates.length + audio.length === 0;
   return (
@@ -347,6 +368,7 @@ function ChosenLibrary(props: {
           <LibraryBrandSection
             library={library}
             logos={logos}
+            fonts={fonts}
             showAll={!searching}
             canFind={props.canAddFiles}
             itemActions={props.itemActions}
@@ -364,7 +386,13 @@ function ChosenLibrary(props: {
           {templates.length === 0 ? (
             <SectionEmpty>Drop After Effects templates (.aep or .mogrt) here.</SectionEmpty>
           ) : (
-            <div role="list" aria-label="After Effects templates" className="flex flex-col">
+            <div
+              role="list"
+              aria-label="After Effects templates"
+              className="flex flex-col"
+              ref={templateRef}
+              {...templateKeys}
+            >
               {templates.map((item) => (
                 <LibraryTemplateRow
                   key={item.id}
@@ -382,7 +410,13 @@ function ChosenLibrary(props: {
           {audio.length === 0 ? (
             <SectionEmpty>Drop music or sound effects here.</SectionEmpty>
           ) : (
-            <div role="list" aria-label="Music and sounds" className="flex flex-col">
+            <div
+              role="list"
+              aria-label="Music and sounds"
+              className="flex flex-col"
+              ref={audioRef}
+              {...audioKeys}
+            >
               {audio.map((item) => (
                 <LibraryAudioRow
                   key={item.id}
@@ -444,6 +478,23 @@ export function LibrariesView(props: {
 
   const library = props.chosen._tag === "ready" ? props.chosen.library : null;
   const libraries = props.list._tag === "ready" ? props.list.libraries : [];
+  const busy = adding?._tag === "adding";
+  // Another library (chosen here, or by Back and Forward) stops what played and drops the last
+  // add's summary; an add still running keeps its line.
+  const [shownId, setShownId] = useState(props.chosenId);
+  if (props.chosenId !== shownId) {
+    setShownId(props.chosenId);
+    setPlaying(null);
+    if (adding?._tag === "done") setAdding(null);
+  }
+  // A row hidden by a filter or a search stops, so it doesn't start again when it comes back.
+  const stopIfHidden = (nextFilter: LibraryFilter, nextSearch: string) => {
+    if (playing === null || library === null) return;
+    const audible =
+      shows(nextFilter, "audio") &&
+      itemsIn(library, ["music", "sound"], nextSearch).some((item) => item.id === playing);
+    if (!audible) setPlaying(null);
+  };
   const onToggle = (item: LibraryItem) =>
     setPlaying((current) => (current === item.id ? null : item.id));
   const onEnded = (item: LibraryItem) =>
@@ -492,6 +543,8 @@ export function LibrariesView(props: {
     setDragging(false);
     if (!acceptsDrop(event) || library === null) return;
     event.preventDefault();
+    // One add at a time: a second one would talk over the first's progress line.
+    if (busy) return;
     const paths = actions.pathsOf([...event.dataTransfer.files]);
     if (paths === null) {
       actions.refuseBrowserDrop();
@@ -501,15 +554,16 @@ export function LibrariesView(props: {
   };
 
   const askDelete = (target: Library) => {
-    const names = target.linkedProjects.map(
-      (id) => props.projects.get(id)?.name ?? "A project on this Mac",
-    );
+    const names = target.linkedProjects.map((id) => ({
+      id,
+      name: props.projects.get(id)?.name ?? "A project on this Mac",
+    }));
     setConfirm({
       title: `Delete ${target.name}?`,
       description:
         names.length === 0
-          ? "No projects use it. Its logos, fonts, templates and music are deleted from the library."
-          : `${names.length === 1 ? "This project uses it and will" : `These ${names.length} projects use it and will`} have no library. Files they already use stay in their Media.`,
+          ? "No projects use it. Its logos, fonts, templates and music are deleted with it."
+          : `Its logos, fonts, templates and music are deleted with it. ${names.length === 1 ? "This project" : `These ${names.length} projects`} will have no library; anything ${names.length === 1 ? "it" : "they"} already used stays in the project.`,
       list: names,
       confirmLabel: "Delete library",
       onConfirm: async () => {
@@ -607,11 +661,14 @@ export function LibrariesView(props: {
               />
               <ToggleGroup
                 aria-label="Show"
+                size="sm"
                 className="ms-auto"
                 value={[filter]}
                 onValueChange={(next) => {
                   const value = LIBRARY_FILTERS.find((entry) => entry.id === next[0]);
-                  if (value !== undefined) setFilter(value.id);
+                  if (value === undefined) return;
+                  stopIfHidden(value.id, searchOpen ? search : "");
+                  setFilter(value.id);
                 }}
               >
                 {LIBRARY_FILTERS.map((entry) => (
@@ -669,7 +726,10 @@ export function LibrariesView(props: {
                     placeholder={`Search ${library.name}`}
                     className="w-56"
                     value={search}
-                    onChange={(event) => setSearch(event.target.value)}
+                    onChange={(event) => {
+                      stopIfHidden(filter, event.target.value);
+                      setSearch(event.target.value);
+                    }}
                     onKeyDown={(event) => {
                       if (event.key === "Escape") {
                         setSearch("");
@@ -696,7 +756,7 @@ export function LibrariesView(props: {
               <AddButton
                 library={library}
                 canAddFiles={props.canAddFiles}
-                busy={adding?._tag === "adding"}
+                busy={busy}
                 onAdd={() => void actions.pick(true).then((paths) => add(library, paths))}
               />
             </div>
@@ -709,7 +769,9 @@ export function LibrariesView(props: {
           aria-hidden
           className="pointer-events-none absolute inset-2 flex items-center justify-center rounded-xl border-2 border-dashed border-ring bg-background/80 text-sm font-medium"
         >
-          Drop to add to {library.name}
+          {busy
+            ? "Still adding files. Drop these when that's done."
+            : `Drop to add to ${library.name}`}
         </div>
       )}
       <LibraryDialog mode={dialog} onSubmit={submitDialog} onClose={() => setDialog(null)} />
@@ -781,7 +843,7 @@ function AddingLine(props: { readonly state: AddingState; readonly onDismiss: ()
           <ul aria-label="Not added" className="mt-1 space-y-0.5 text-muted-foreground">
             {summary.notAdded.map((entry) => (
               <li key={entry.path} className="break-words">
-                <span className="font-medium text-foreground">{entry.path}</span>: {entry.reason}
+                <span className="font-medium text-foreground">{entry.name}</span>: {entry.reason}
               </li>
             ))}
           </ul>

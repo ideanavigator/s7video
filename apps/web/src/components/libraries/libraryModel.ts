@@ -7,7 +7,6 @@ import type {
   LibraryAddFilesResult,
   LibraryItem,
   LibraryItemKind,
-  LibraryNotAdded,
 } from "@t3tools/contracts";
 
 export type LibrarySection = "brand" | "styles" | "templates" | "audio";
@@ -32,16 +31,42 @@ export interface FontFamily {
   readonly weights: ReadonlyArray<number>;
 }
 
-/** Brand fonts grouped by family, weights in order: "Inter · 400, 700". */
-export function fontFamilies(library: Pick<Library, "brand">): ReadonlyArray<FontFamily> {
+/** Brand fonts grouped by family, weights in order: "Inter · 400, 700". Only files that are there
+ * count, and with `files` only those files (a search's matches). */
+export function fontFamilies(
+  library: Pick<Library, "brand" | "items">,
+  files?: ReadonlySet<string>,
+): ReadonlyArray<FontFamily> {
+  const present = new Set(
+    library.items
+      .filter((item) => item.kind === "font" && item.state === "ok")
+      .map((item) => item.file),
+  );
   const byFamily = new Map<string, Set<number>>();
   for (const font of library.brand.fonts) {
+    if (!present.has(font.file) || (files !== undefined && !files.has(font.file))) continue;
     byFamily.set(font.family, (byFamily.get(font.family) ?? new Set()).add(font.weight));
   }
   return [...byFamily]
     .map(([family, weights]) => ({ family, weights: [...weights].toSorted((a, b) => a - b) }))
     .toSorted((left, right) => left.family.localeCompare(right.family));
 }
+
+const WEIGHT_NAMES: Readonly<Record<number, string>> = {
+  100: "Thin",
+  200: "Extra Light",
+  300: "Light",
+  400: "Regular",
+  500: "Medium",
+  600: "Semibold",
+  700: "Bold",
+  800: "Extra Bold",
+  900: "Black",
+};
+
+/** "Regular, Bold": a family's weights as editors name them; odd weights stay numbers. */
+export const weightNames = (weights: ReadonlyArray<number>) =>
+  weights.map((weight) => WEIGHT_NAMES[weight] ?? String(weight)).join(", ");
 
 /** The items a section lists, filtered by the search words (name, any case). */
 export function itemsIn(
@@ -92,7 +117,8 @@ export function addingLine(libraryName: string, total: number): string {
 
 export interface AddSummary {
   readonly line: string;
-  readonly notAdded: ReadonlyArray<LibraryNotAdded>;
+  /** `name` is the file's name; `path`, where it was, tells two same-named files apart. */
+  readonly notAdded: ReadonlyArray<{ path: string; name: string; reason: string }>;
 }
 
 /** One line after adding, then each file that was not added with its reason. */
@@ -112,7 +138,8 @@ export function addSummary(libraryName: string, result: LibraryAddFilesResult): 
     notAdded: result.notAdded.map((entry) => {
       const reason = entry.reason.replace(/^Not added:\s*/u, "");
       return {
-        path: fileNameOf(entry.path),
+        path: entry.path,
+        name: fileNameOf(entry.path),
         reason: reason.charAt(0).toUpperCase() + reason.slice(1),
       };
     }),

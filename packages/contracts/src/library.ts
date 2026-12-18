@@ -189,7 +189,6 @@ export const LibrarySetBrandColoursInput = Schema.Struct({
 });
 export type LibrarySetBrandColoursInput = typeof LibrarySetBrandColoursInput.Type;
 
-/** `libraryId: null` unlinks. A link takes effect in the project's next new chat. */
 /** The library's own colour, shown on its card (S7V-151). */
 export const LibrarySetColourInput = Schema.Struct({ id: LibraryId, colour: LibraryColour });
 export type LibrarySetColourInput = typeof LibrarySetColourInput.Type;
@@ -212,6 +211,7 @@ export type LibraryLocateInput = typeof LibraryLocateInput.Type;
 export const LibraryLocation = Schema.Struct({ path: Schema.String });
 export type LibraryLocation = typeof LibraryLocation.Type;
 
+/** `libraryId: null` unlinks. A link takes effect in the project's next new chat. */
 export const LibraryLinkProjectInput = Schema.Struct({
   projectId: ProjectId,
   libraryId: Schema.NullOr(LibraryId),

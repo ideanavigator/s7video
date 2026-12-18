@@ -13,6 +13,7 @@ import {
   parseHex,
   projectCount,
   shows,
+  weightNames,
 } from "./libraryModel";
 
 const item = (id: string, kind: LibraryItem["kind"], name = id): LibraryItem => ({
@@ -26,7 +27,12 @@ const item = (id: string, kind: LibraryItem["kind"], name = id): LibraryItem => 
 });
 
 describe("libraryModel", () => {
-  it("groups brand fonts by family with weights in order", () => {
+  it("groups present brand fonts by family with weights in order, named as editors say", () => {
+    const font = (id: string, state: LibraryItem["state"] = "ok"): LibraryItem => ({
+      ...item(id, "font"),
+      file: `fonts/${id}`,
+      state,
+    });
     const library = {
       brand: {
         colours: [],
@@ -36,13 +42,21 @@ describe("libraryModel", () => {
           { family: "Acme Display", file: "fonts/b.otf", weight: 800 },
           { family: "Inter", file: "fonts/c.ttf", weight: 400 },
           { family: "Inter", file: "fonts/d.ttf", weight: 400 },
+          { family: "Gone Sans", file: "fonts/e.ttf", weight: 400 },
         ],
       },
-    } satisfies Pick<Library, "brand">;
+      items: [font("a.ttf"), font("b.otf"), font("c.ttf"), font("d.ttf"), font("e.ttf", "missing")],
+    } satisfies Pick<Library, "brand" | "items">;
+    // A family whose files are all missing is left out: it has nothing to show or act on.
     expect(fontFamilies(library)).toEqual([
       { family: "Acme Display", weights: [800] },
       { family: "Inter", weights: [400, 700] },
     ]);
+    // A search shows only the families of the matching files.
+    expect(fontFamilies(library, new Set(["fonts/a.ttf"]))).toEqual([
+      { family: "Inter", weights: [700] },
+    ]);
+    expect(weightNames([400, 700, 350])).toBe("Regular, Bold, 350");
   });
 
   it("filters a section's items by kind and search words", () => {
@@ -101,7 +115,8 @@ describe("libraryModel", () => {
       line: "Added 2 files to Acme Studio. 1 file wasn't added:",
       notAdded: [
         {
-          path: "notes.txt",
+          path: "/Users/me/Acme drop/notes.txt",
+          name: "notes.txt",
           reason: "A library keeps logos, fonts, After Effects templates, music and sound effects.",
         },
       ],

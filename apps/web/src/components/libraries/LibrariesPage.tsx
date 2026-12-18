@@ -194,6 +194,19 @@ export function LibrariesPage(props: { readonly libraryId: LibraryId | null }) {
         title: "Use the desktop app to add files to a library",
         description: "A web browser can't hand the app a file's place on your Mac.",
       }),
+    offerUndo: (title, undo) => {
+      const id = toastManager.add({
+        type: "success",
+        title,
+        actionProps: {
+          children: "Undo",
+          onClick: () => {
+            toastManager.close(id);
+            undo();
+          },
+        },
+      });
+    },
   };
 
   const contentArea = workspaceAreaProps("home", 1, "Libraries");

@@ -22,7 +22,8 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { type LibraryItemActions, LibraryItemMenu, MissingMark } from "./LibraryAudioRow";
 import { useLibraryItemUrl } from "./libraryItemUrl";
-import { fontFamilies, parseHex } from "./libraryModel";
+import { fontFamilies, parseHex, weightNames } from "./libraryModel";
+import { useRovingFocus } from "./rovingFocus";
 
 export interface BrandColourActions {
   readonly onCopyColour: (hex: string) => void;
@@ -53,8 +54,13 @@ function LogoTile(props: {
         )}
       </div>
       <div className="flex min-w-0 items-center gap-1">
-        <span className="min-w-0 flex-1 truncate text-xs">{item.name}</span>
-        <LibraryItemMenu item={item} actions={props.actions} />
+        <Tooltip>
+          <TooltipTrigger
+            render={<span className="min-w-0 flex-1 truncate text-xs">{item.name}</span>}
+          />
+          <TooltipPopup>{item.name}</TooltipPopup>
+        </Tooltip>
+        <LibraryItemMenu item={item} canShowInFinder={props.canFind} actions={props.actions} />
       </div>
       {item.state === "missing" && (
         <div className="flex flex-wrap items-center gap-1">
@@ -69,6 +75,7 @@ function LogoTile(props: {
 function FontFamilyMenu(props: {
   readonly family: string;
   readonly items: ReadonlyArray<LibraryItem>;
+  readonly canShowInFinder: boolean;
   readonly actions: LibraryItemActions;
 }) {
   return (
@@ -91,10 +98,12 @@ function FontFamilyMenu(props: {
         {props.items.map((item) => (
           <MenuGroup key={item.id}>
             <MenuGroupLabel>{item.name}</MenuGroupLabel>
-            <MenuItem onClick={() => props.actions.onShowInFinder(item)}>
-              <FolderOpenIcon aria-hidden />
-              Show in Finder
-            </MenuItem>
+            {props.canShowInFinder && (
+              <MenuItem onClick={() => props.actions.onShowInFinder(item)}>
+                <FolderOpenIcon aria-hidden />
+                Show in Finder
+              </MenuItem>
+            )}
             <MenuItem variant="destructive" onClick={() => props.actions.onRemove(item)}>
               <Trash2Icon aria-hidden />
               Remove from library
@@ -167,17 +176,23 @@ function AddColour(props: { readonly onAdd: (hex: string) => Promise<boolean> })
 export function LibraryBrandSection(props: {
   readonly library: Library;
   readonly logos: ReadonlyArray<LibraryItem>;
-  /** Shows fonts and colours; false while searching, which lists only matching items. */
+  /** The font files to show: all of them, or a search's matches. */
+  readonly fonts: ReadonlyArray<LibraryItem>;
+  /** Shows colours and the empty sentence; false while searching, which lists only matches. */
   readonly showAll: boolean;
   readonly canFind: boolean;
   readonly itemActions: LibraryItemActions;
   readonly colourActions: BrandColourActions;
 }) {
   const { library } = props;
-  const families = props.showAll ? fontFamilies(library) : [];
+  const families = fontFamilies(library, new Set(props.fonts.map((item) => item.file)));
   const colours = props.showAll ? library.brand.colours : [];
   const fontItems = library.items.filter((item) => item.kind === "font");
-  const missingFonts = props.showAll ? fontItems.filter((item) => item.state === "missing") : [];
+  const missingFonts = props.fonts.filter((item) => item.state === "missing");
+  const { ref: logoRef, ...logoKeys } = useRovingFocus<HTMLDivElement>("flow");
+  const { ref: colourRef, ...colourKeys } = useRovingFocus<HTMLDivElement>("flow");
+  const { ref: fontRef, ...fontKeys } = useRovingFocus<HTMLUListElement>("flow");
+  const { ref: missingRef, ...missingKeys } = useRovingFocus<HTMLDivElement>("rows");
   const empty = props.logos.length === 0 && colours.length === 0 && families.length === 0;
   return (
     <div className="flex flex-col gap-4">
@@ -185,7 +200,13 @@ export function LibraryBrandSection(props: {
         <p className="text-sm text-muted-foreground">Drop a logo, colours or fonts.</p>
       )}
       {props.logos.length > 0 && (
-        <div role="list" aria-label="Logos" className="flex flex-wrap gap-3">
+        <div
+          role="list"
+          aria-label="Logos"
+          className="flex flex-wrap gap-3"
+          ref={logoRef}
+          {...logoKeys}
+        >
           {props.logos.map((item) => (
             <LogoTile
               key={item.id}
@@ -200,7 +221,13 @@ export function LibraryBrandSection(props: {
       {props.showAll && (
         <div className="flex flex-col gap-2">
           <h3 className="text-xs font-medium text-muted-foreground">Colours</h3>
-          <div role="list" aria-label="Brand colours" className="flex flex-wrap items-center gap-2">
+          <div
+            role="list"
+            aria-label="Brand colours"
+            className="flex flex-wrap items-center gap-2"
+            ref={colourRef}
+            {...colourKeys}
+          >
             {colours.map((colour) => (
               <div role="listitem" key={colour} className="group flex items-center gap-1">
                 <Tooltip>
@@ -238,7 +265,7 @@ export function LibraryBrandSection(props: {
       {families.length > 0 && (
         <div className="flex flex-col gap-2">
           <h3 className="text-xs font-medium text-muted-foreground">Fonts</h3>
-          <ul aria-label="Fonts" className="flex flex-wrap gap-2">
+          <ul aria-label="Fonts" className="flex flex-wrap gap-2" ref={fontRef} {...fontKeys}>
             {families.map((family) => (
               <li
                 key={family.family}
@@ -247,7 +274,7 @@ export function LibraryBrandSection(props: {
                 <TypeIcon aria-hidden className="size-4 text-muted-foreground" />
                 <span className="font-medium">{family.family}</span>
                 <span className="text-xs text-muted-foreground tabular-nums">
-                  {family.weights.join(", ")}
+                  {weightNames(family.weights)}
                 </span>
                 <FontFamilyMenu
                   family={family.family}
@@ -258,6 +285,7 @@ export function LibraryBrandSection(props: {
                         (font) => font.family === family.family && font.file === item.file,
                       ),
                   )}
+                  canShowInFinder={props.canFind}
                   actions={props.itemActions}
                 />
               </li>
@@ -266,7 +294,13 @@ export function LibraryBrandSection(props: {
         </div>
       )}
       {missingFonts.length > 0 && (
-        <div role="list" aria-label="Missing fonts" className="flex flex-col gap-1">
+        <div
+          role="list"
+          aria-label="Missing fonts"
+          className="flex flex-col gap-1"
+          ref={missingRef}
+          {...missingKeys}
+        >
           {missingFonts.map((item) => (
             <div
               role="listitem"
@@ -277,7 +311,11 @@ export function LibraryBrandSection(props: {
               <TypeIcon aria-hidden className="size-4 text-muted-foreground" />
               <span className="min-w-0 truncate">{item.name}</span>
               <MissingMark item={item} canFind={props.canFind} onFind={props.itemActions.onFind} />
-              <LibraryItemMenu item={item} actions={props.itemActions} />
+              <LibraryItemMenu
+                item={item}
+                canShowInFinder={props.canFind}
+                actions={props.itemActions}
+              />
             </div>
           ))}
         </div>

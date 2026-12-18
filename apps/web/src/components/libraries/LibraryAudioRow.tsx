@@ -32,6 +32,8 @@ export interface LibraryItemActions {
 
 export function LibraryItemMenu(props: {
   readonly item: LibraryItem;
+  /** False in a web browser, which has no Finder to show the file in. */
+  readonly canShowInFinder: boolean;
   readonly actions: LibraryItemActions;
 }) {
   const { item, actions } = props;
@@ -56,7 +58,7 @@ export function LibraryItemMenu(props: {
           <PencilIcon aria-hidden />
           Rename
         </MenuItem>
-        {item.state === "ok" && (
+        {item.state === "ok" && props.canShowInFinder && (
           <MenuItem onClick={() => actions.onShowInFinder(item)}>
             <FolderOpenIcon aria-hidden />
             Show in Finder
@@ -151,7 +153,7 @@ export function LibraryAudioRow(props: AudioRowProps) {
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         <MissingMark item={item} canFind={props.canFind} onFind={props.actions.onFind} />
-        <LibraryItemMenu item={item} actions={props.actions} />
+        <LibraryItemMenu item={item} canShowInFinder={props.canFind} actions={props.actions} />
       </div>
     </div>
   );
@@ -196,7 +198,7 @@ export function LibraryTemplateRow(props: {
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         <MissingMark item={item} canFind={props.canFind} onFind={props.actions.onFind} />
-        <LibraryItemMenu item={item} actions={props.actions} />
+        <LibraryItemMenu item={item} canShowInFinder={props.canFind} actions={props.actions} />
       </div>
     </div>
   );

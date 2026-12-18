@@ -37,6 +37,8 @@ function libraryColourChoices(): ReadonlyArray<string> {
 
 function ColourChoices(props: {
   readonly choices: ReadonlyArray<string>;
+  /** The library's own colour when the theme doesn't offer it; listed first as "Current colour". */
+  readonly current: string | null;
   readonly value: string | null;
   readonly onChange: (colour: string) => void;
   readonly labelledBy: string;
@@ -51,7 +53,11 @@ function ColourChoices(props: {
             type="button"
             role="radio"
             aria-checked={chosen}
-            aria-label={`Colour ${index + 1}`}
+            aria-label={
+              colour === props.current
+                ? "Current colour"
+                : `Colour ${props.current === null ? index + 1 : index}`
+            }
             data-colour={colour}
             // One Tab stop: the chosen colour, or the first when none is chosen.
             tabIndex={chosen || (props.value === null && index === 0) ? 0 : -1}
@@ -115,13 +121,19 @@ function LibraryDialogBody(props: {
 }) {
   const { mode } = props;
   const id = useId();
-  const [choices] = useState(libraryColourChoices);
+  const [{ choices, current }] = useState(() => {
+    const offered = libraryColourChoices();
+    const own = mode.kind === "colour" ? (mode.colour?.toUpperCase() ?? null) : null;
+    return own === null || offered.includes(own)
+      ? { choices: offered, current: null }
+      : { choices: [own, ...offered], current: own };
+  });
   const [name, setName] = useState(mode.kind === "new" ? "" : mode.name);
   const [colour, setColour] = useState<string | null>(
     mode.kind === "new"
       ? (mode.suggestedColour ?? choices[0] ?? null)
       : mode.kind === "colour"
-        ? mode.colour
+        ? (mode.colour?.toUpperCase() ?? null)
         : null,
   );
   const [saving, setSaving] = useState(false);
@@ -176,6 +188,7 @@ function LibraryDialogBody(props: {
                 </span>
                 <ColourChoices
                   choices={choices}
+                  current={current}
                   value={colour}
                   onChange={setColour}
                   labelledBy={`${id}-colour`}
@@ -265,7 +278,7 @@ export interface ConfirmRequest {
   readonly title: string;
   readonly description: string;
   /** Names listed under the description, such as the projects that use a library. */
-  readonly list?: ReadonlyArray<string>;
+  readonly list?: ReadonlyArray<{ readonly id: string; readonly name: string }>;
   readonly confirmLabel: string;
   readonly onConfirm: () => Promise<void>;
 }
@@ -289,7 +302,7 @@ export function ConfirmDialog(props: {
             <DialogPanel>
               <ul className="list-disc space-y-1 ps-5 text-sm">
                 {request.list.map((entry) => (
-                  <li key={entry}>{entry}</li>
+                  <li key={entry.id}>{entry.name}</li>
                 ))}
               </ul>
             </DialogPanel>

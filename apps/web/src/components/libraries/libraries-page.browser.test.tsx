@@ -14,7 +14,7 @@ import {
 } from "@t3tools/contracts";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -132,6 +132,7 @@ interface Calls {
   readonly copied: string[];
   refusedDrops: number;
   readonly opened: ProjectId[];
+  readonly undos: Array<{ readonly title: string; readonly undo: () => void }>;
 }
 
 /** What the page asked of the host, recorded outside React. */
@@ -139,6 +140,7 @@ interface Recorder {
   readonly copy: (hex: string) => void;
   readonly refuse: () => void;
   readonly open: (id: ProjectId) => void;
+  readonly offerUndo: (title: string, undo: () => void) => void;
 }
 
 /** The page over a store held in React state, changed only through the page's actions. */
@@ -245,6 +247,7 @@ function Harness(props: {
     },
     openProject: props.record.open,
     refuseBrowserDrop: props.record.refuse,
+    offerUndo: props.record.offerUndo,
   };
   const chosen = libraries.find((entry) => entry.id === chosenId) ?? null;
   return (
@@ -269,7 +272,7 @@ const sized = (width = 1440, height = 900) => {
   return container;
 };
 
-const newCalls = (): Calls => ({ copied: [], refusedDrops: 0, opened: [] });
+const newCalls = (): Calls => ({ copied: [], refusedDrops: 0, opened: [], undos: [] });
 
 const renderPage = (
   initial: ReadonlyArray<Library>,
@@ -282,6 +285,7 @@ const renderPage = (
       calls.refusedDrops += 1;
     },
     open: (id) => calls.opened.push(id),
+    offerUndo: (title, undo) => calls.undos.push({ title, undo }),
   };
   return {
     calls,
@@ -365,7 +369,7 @@ describe("Libraries page", () => {
     await using screen = await rendering;
     await expect.element(screen.getByRole("img", { name: "acme-logo.png" })).toBeVisible();
     await expect.element(screen.getByText("Acme Sans")).toBeVisible();
-    await expect.element(screen.getByText("400, 700")).toBeVisible();
+    await expect.element(screen.getByText("Regular, Bold")).toBeVisible();
     await screen.getByRole("button", { name: "Copy #112233" }).click();
     expect(calls.copied).toEqual(["#112233"]);
 
@@ -374,7 +378,15 @@ describe("Libraries page", () => {
     await press("Add colour");
     await expect.element(screen.getByRole("button", { name: "Copy #4ADE80" })).toBeVisible();
     await screen.getByRole("button", { name: "Remove #112233" }).click();
-    expect(screen.getByRole("button", { name: "Copy #112233" }).query()).toBeNull();
+    await expect
+      .poll(() => screen.getByRole("button", { name: "Copy #112233" }).query())
+      .toBeNull();
+    // Removing a colour says so with an Undo that brings the hex back.
+    await expect
+      .poll(() => calls.undos.map((entry) => entry.title))
+      .toEqual(["Removed #112233 from Acme Studio"]);
+    await act(() => calls.undos[0]!.undo());
+    await expect.element(screen.getByRole("button", { name: "Copy #112233" })).toBeVisible();
   });
 
   it("filter chips should show one section", async () => {
@@ -397,6 +409,39 @@ describe("Libraries page", () => {
     await expect.element(screen.getByText("whoosh.wav")).toBeVisible();
     expect(screen.getByText("Acme theme.wav").query()).toBeNull();
     expect(screen.getByText("lower-third.aep").query()).toBeNull();
+    // A search for a font's name lists its family under Brand.
+    await screen.getByRole("textbox", { name: "Search Acme Studio" }).fill("sans-bold");
+    await expect.element(screen.getByRole("heading", { name: "Brand" })).toBeVisible();
+    await expect.element(screen.getByText("Acme Sans")).toBeVisible();
+    await expect.element(screen.getByText("Bold", { exact: true })).toBeVisible();
+  });
+
+  it("gives each list one Tab stop, and arrows move within it", async () => {
+    const { screen: rendering } = renderPage([ACME]);
+    await using screen = await rendering;
+    const theme = screen.getByRole("button", { name: "Play Acme theme.wav" });
+    const whoosh = screen.getByRole("button", { name: "Play whoosh.wav" });
+    const whooshMore = screen.getByRole("button", { name: "More for whoosh.wav" });
+    await expect.element(theme).toHaveAttribute("tabindex", "0");
+    await expect.element(whoosh).toHaveAttribute("tabindex", "-1");
+    await expect
+      .element(screen.getByRole("button", { name: "More for Acme theme.wav" }))
+      .toHaveAttribute("tabindex", "-1");
+    await act(() => (theme.element() as HTMLElement).focus());
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(whoosh).toHaveFocus();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(whooshMore).toHaveFocus();
+    // Tab comes back to where the list was left.
+    await expect.element(whooshMore).toHaveAttribute("tabindex", "0");
+    await expect.element(theme).toHaveAttribute("tabindex", "-1");
+    // Swatches and their Remove buttons are one stop too.
+    await expect
+      .element(screen.getByRole("button", { name: "Copy #112233" }))
+      .toHaveAttribute("tabindex", "0");
+    await expect
+      .element(screen.getByRole("button", { name: "Remove #112233" }))
+      .toHaveAttribute("tabindex", "-1");
   });
 
   it("styles shows its empty sentence and no inactive controls", async () => {
@@ -449,6 +494,17 @@ describe("Libraries page", () => {
       await expect.element(screen.getByRole("button", { name: "Play whoosh.wav" })).toBeVisible();
       const whoosh = screen.getByTestId(/^audio-whoosh/u).element() as HTMLAudioElement;
       await expect.poll(() => whoosh.paused).toBe(true);
+
+      // Hiding the playing row stops it for good: it doesn't start again when it comes back.
+      await screen.getByRole("button", { name: "Play Acme theme.wav" }).click();
+      await expect.poll(() => themeAudio.paused).toBe(false);
+      await screen.getByRole("button", { name: "Templates" }).click();
+      await screen.getByRole("button", { name: "All" }).click();
+      await expect
+        .element(screen.getByRole("button", { name: "Play Acme theme.wav" }))
+        .toHaveAttribute("aria-pressed", "false");
+      const again = screen.getByTestId(/^audio-acme-theme/u).element() as HTMLAudioElement;
+      expect(again.paused).toBe(true);
     });
 
     it("should show Missing and relink", async () => {
@@ -487,6 +543,17 @@ describe("Libraries page", () => {
     it("refuses a drop in a web browser and keeps Add disabled with the way forward", async () => {
       const { screen: rendering, calls } = renderPage([ACME], { canAddFiles: false });
       await using screen = await rendering;
+      // No Finder in a web browser: no menu offers it.
+      await openMenu("More for acme-logo.png");
+      await expect.element(page.getByRole("menuitem", { name: "Rename" })).toBeVisible();
+      expect(page.getByRole("menuitem", { name: "Show in Finder" }).query()).toBeNull();
+      await userEvent.keyboard("{Escape}");
+      await openMenu("More for Acme Sans");
+      await expect
+        .element(page.getByRole("menuitem", { name: "Remove from library" }).first())
+        .toBeVisible();
+      expect(page.getByRole("menuitem", { name: "Show in Finder" }).query()).toBeNull();
+      await userEvent.keyboard("{Escape}");
       await expect
         .element(screen.getByRole("button", { name: "Add to Acme Studio" }))
         .toBeDisabled();
@@ -494,6 +561,19 @@ describe("Libraries page", () => {
       expect(calls.refusedDrops).toBe(1);
       expect(screen.getByRole("status").query()).toBeNull();
     });
+  });
+
+  it("change colour ticks the library's own colour when the theme doesn't offer it", async () => {
+    using _theme = themeColours();
+    const { screen: rendering } = renderPage([ACME]);
+    await using _screen = await rendering;
+    await openMenu("More for Acme Studio");
+    await page.getByRole("menuitem", { name: "Change colour" }).click();
+    const current = page.getByRole("radio", { name: "Current colour" });
+    await expect.element(current).toHaveAttribute("aria-checked", "true");
+    await expect.element(current).toHaveAttribute("data-colour", "#FB923C");
+    await expect.element(page.getByRole("radio", { name: "Colour 1" })).toBeVisible();
+    await press("Cancel");
   });
 
   it("new library, drop a mixed folder, sections fill, rename and colour, delete with confirm", async () => {
@@ -559,7 +639,10 @@ describe("Libraries page", () => {
     const confirm = page.getByRole("dialog", { name: "Delete Acme Studio?" });
     await expect
       .element(
-        confirm.getByText("These 2 projects use it and will have no library.", { exact: false }),
+        confirm.getByText(
+          "Its logos, fonts, templates and music are deleted with it. These 2 projects will have no library",
+          { exact: false },
+        ),
       )
       .toBeVisible();
     await expect.element(confirm.getByText("Spring launch film")).toBeVisible();
