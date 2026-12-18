@@ -223,6 +223,26 @@ describe("CodexAdapterV2 runtime policy", () => {
     }),
   );
 
+  // S7V-096: the shell stays in a video project (PO, 2026-11-18); only the instructions differ.
+  it.effect("gives a video turn the same sandbox and approvals as a code turn", () =>
+    Effect.gen(function* () {
+      const turn = (videoToolsAvailable: boolean) =>
+        CodexAdapterV2.buildCodexTurnStartParams({
+          nativeThreadId: "native-video-tools",
+          codexInput: [{ type: "text", text: "open acme.example" }],
+          runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          hasT3Mcp: true,
+          videoToolsAvailable,
+        });
+      const video = yield* turn(true);
+      const code = yield* turn(false);
+      assert.deepEqual(video.sandboxPolicy, code.sandboxPolicy);
+      assert.equal(video.approvalPolicy, code.approvalPolicy);
+      assert.include(video.additionalContext?.["t3_code_tools"]?.value, "one plain sentence");
+    }),
+  );
+
   it.effect("sends MCP app model context as untrusted Codex context", () =>
     Effect.gen(function* () {
       const policy = { runtimeMode: "full-access", interactionMode: "default", cwd: null } as const;

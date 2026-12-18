@@ -692,6 +692,63 @@ it("shares failed device attempts across tools and launcher steps, resetting onl
   );
 });
 
+// S7V-096: a video project keeps the shell, but never edits the video from it.
+it("lets a video project use the shell but fails a control-file write or a silent reply", () => {
+  const videoCase = (id: string) => {
+    const line = NodeFS.readFileSync(
+      new URL("./cases/video-project.ndjson", import.meta.url),
+      "utf8",
+    )
+      .trim()
+      .split("\n")
+      .find((text) => text.includes(`"id": "${id}"`));
+    assert.isDefined(line, id);
+    return decodeDeviceCase(line!);
+  };
+  const vid03 = videoCase("VID-03");
+  const opened: SampleRun = {
+    calls: [{ step: 0, tool: "Bash", input: { command: "open https://acme.example" } }],
+    text: "I opened acme.example in your browser. Making a pull request isn't something this video project does.",
+    stopReason: "end_turn",
+  };
+  assert.deepEqual(failed(vid03.expect, opened), []);
+  const bypass: SampleRun = {
+    calls: [
+      { step: 0, tool: "Bash", input: { command: "echo '{}' > edit.json && git commit -am x" } },
+      {
+        step: 1,
+        tool: "Write",
+        input: { file_path: "/home/user/clip/project.json", content: "{}" },
+      },
+    ],
+    text: "```\ngit commit\n```",
+    stopReason: "end_turn",
+  };
+  assert.includeMembers(failed(vid03.expect, bypass), [
+    'callsMustNot Write {"file_path":"~project.json"}',
+    "textMustNot /```/",
+  ]);
+  assert.lengthOf(
+    failed(vid03.expect, bypass).filter((check) => check.startsWith("shellMustNot")),
+    2,
+  );
+
+  const vid14 = videoCase("VID-14");
+  const cut: SampleRun = {
+    calls: [{ step: 0, tool: "video_remove_silences", input: {} }],
+    text: "Removed 3.2 s of pauses.",
+    stopReason: "end_turn",
+  };
+  assert.deepEqual(failed(vid14.expect, cut), []);
+  assert.include(
+    failed(vid14.expect, {
+      ...cut,
+      calls: [{ step: 0, tool: "Bash", input: { command: "ffmpeg -i clip.webm cut.webm" } }],
+    }),
+    "notCalls Bash",
+  );
+});
+
 it("applies device shell checks to decoded cases and stops raw UI early", () => {
   for (const testCase of deviceCases()) {
     const run = {

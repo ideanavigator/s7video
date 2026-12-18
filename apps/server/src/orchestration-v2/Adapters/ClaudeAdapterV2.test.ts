@@ -693,9 +693,11 @@ describe("ClaudeAdapterV2 video edit instructions", () => {
     assert.include(text, "video_edit_items");
     // S7V-085 added the comment sentence (+121 B).
     assert.include(text, "video_comment_resolve");
+    // S7V-096 added the plain-report sentence (+85 B).
+    assert.include(text, "one plain sentence what it did");
     assert.isAtMost(
       Buffer.byteLength(T3_CODE_VIDEO_EDIT_INSTRUCTIONS_WITH_TOOL_SEARCH, "utf8"),
-      495,
+      580,
     );
   });
 
@@ -1197,6 +1199,25 @@ describe("ClaudeAdapterV2 built-in skills (S7V-048)", () => {
         assert.isUndefined(plain.options?.plugins);
         assert.include(plain.offered, "$video:remove-silences");
         assert.notInclude(plain.offered, '"/video:remove-silences"');
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+        ),
+      ),
+    ),
+  );
+
+  // S7V-096: the shell stays in a video project (PO, 2026-11-18); only the instructions differ.
+  it.effect("keeps every built-in tool in a video thread, as in a code thread", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const video = (yield* startSkillTurn(true)).options;
+        const code = (yield* startSkillTurn(false)).options;
+        assert.isDefined(video?.tools);
+        assert.deepEqual(video?.tools, code?.tools);
+        assert.deepEqual(video?.allowedTools, code?.allowedTools);
+        assert.isUndefined(video?.disallowedTools);
+        assert.isUndefined(code?.disallowedTools);
       }).pipe(
         Effect.provide(
           Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),

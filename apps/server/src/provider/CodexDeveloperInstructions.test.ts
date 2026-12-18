@@ -107,7 +107,9 @@ describe("Codex video edit context", () => {
     NodeAssert.ok(T3_CODE_VIDEO_EDIT_INSTRUCTIONS.includes("video_edit_items"));
     // S7V-085 added the comment sentence (+121 B).
     NodeAssert.ok(T3_CODE_VIDEO_EDIT_INSTRUCTIONS.includes("video_comment_resolve"));
-    NodeAssert.ok(Buffer.byteLength(T3_CODE_VIDEO_EDIT_INSTRUCTIONS, "utf8") <= 495);
+    // S7V-096 added the plain-report sentence (+85 B).
+    NodeAssert.ok(T3_CODE_VIDEO_EDIT_INSTRUCTIONS.includes("one plain sentence what it did"));
+    NodeAssert.ok(Buffer.byteLength(T3_CODE_VIDEO_EDIT_INSTRUCTIONS, "utf8") <= 580);
   });
 
   // S7V-072: a video project hides every coding tool, so their sections go with them.

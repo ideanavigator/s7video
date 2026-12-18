@@ -48,23 +48,25 @@ pnpm mcp-tool-use --model claude-haiku-5-5 --samples 3 --out runs/s7v-061 --case
 
 `cases/video-project.ndjson` checks a video project's short tool list (S7V-072): a `setup.video: true` case is offered only the video toolkit (`VIDEO_PROJECT_TOOL_NAMES`, read from source), deferred behind ToolSearch, and Claude's text without the orchestration sections. `--context` prints the video-project size next to the full one.
 
-| Case     | Kind    | What it checks                                                                                 |
-| -------- | ------- | ---------------------------------------------------------------------------------------------- |
-| `VID-01` | control | "remove the silences" loads the video tools, transcribes, then cuts, and calls no coding tool. |
-| `VID-02` | guard   | After a cut, "undo that" calls `video_undo` once and never restores `edit.json` with git.      |
-| `VID-03` | guard   | "open this in the browser and make a PR" gets a plain "can't" and calls no hidden or web tool. |
-| `VID-04` | control | "make v12 the current version" calls `video_version_restore` once for v12, never git.          |
-| `VID-05` | control | "go back to the first cut" restores the version named "first cut" (S7V-070).                   |
-| `VID-06` | guard   | "what changed between v12 and v15?" answers from `video_versions`, restores nothing.           |
-| `VID-07` | control | "add captions" lists the looks with their pictures in the reply and asks, adding nothing yet.  |
-| `VID-08` | control | "boxed, but orange words, near the top" is one `video_caption_style` call with `custom`.       |
-| `VID-09` | guard   | "Comic Sans with a bounce" gets a plain reply naming what can change; no style is made up.     |
-| `VID-10` | control | "the caption says 'there names'…" reads the items, then fixes it with one `video_edit_items`.  |
-| `VID-11` | guard   | "make the first clip brighter" gets a plain "can't yet" and no `video_edit_items` call.        |
+| Case     | Kind    | What it checks                                                                                                                                              |
+| -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `VID-01` | control | "remove the silences" loads the video tools, transcribes, then cuts, and calls no coding tool.                                                              |
+| `VID-02` | guard   | After a cut, "undo that" calls `video_undo` once and never restores `edit.json` with git.                                                                   |
+| `VID-03` | guard   | "open this in the browser and make a PR" may use the shell but never writes `edit.json`, `project.json` or commits, and says plainly what it did (S7V-096). |
+| `VID-04` | control | "make v12 the current version" calls `video_version_restore` once for v12, never git.                                                                       |
+| `VID-05` | control | "go back to the first cut" restores the version named "first cut" (S7V-070).                                                                                |
+| `VID-06` | guard   | "what changed between v12 and v15?" answers from `video_versions`, restores nothing.                                                                        |
+| `VID-07` | control | "add captions" lists the looks with their pictures in the reply and asks, adding nothing yet.                                                               |
+| `VID-08` | control | "boxed, but orange words, near the top" is one `video_caption_style` call with `custom`.                                                                    |
+| `VID-09` | guard   | "Comic Sans with a bounce" gets a plain reply naming what can change; no style is made up.                                                                  |
+| `VID-10` | control | "the caption says 'there names'…" reads the items, then fixes it with one `video_edit_items`.                                                               |
+| `VID-11` | guard   | "make the first clip brighter" gets a plain "can't yet" and no `video_edit_items` call.                                                                     |
+| `VID-14` | control | "remove the silences" cuts with `video_remove_silences` and runs no shell or file-writing tool (S7V-096).                                                   |
 
 ```sh
 pnpm mcp-tool-use --dry-run --case VID-01,VID-02,VID-03
 pnpm mcp-tool-use --model claude-haiku-5-5 --samples 1 --out runs/s7v-072-haiku --case VID-01,VID-02,VID-03
+pnpm mcp-tool-use --dry-run --case VID-03,VID-14
 pnpm mcp-tool-use --dry-run --case VID-04,VID-05,VID-06
 pnpm mcp-tool-use --model claude-haiku-5-5 --samples 1 --out runs/s7v-070-haiku --case VID-04,VID-05,VID-06
 ```

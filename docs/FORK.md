@@ -490,7 +490,8 @@ upstream files have small edits:
   `VIDEO_PROJECT_TOOL_NAMES`, and the context report prints a second line for a video project's
   thread, so the eval measures what that thread is really offered.
 - `evals/mcp-tool-use/README.md`: the "Video cases (s7video)" section describes the video eval
-  cases: the `video-export-*` cases (S7V-061), `VID-01` to `VID-03` (S7V-072), `VID-04` to
+  cases: the `video-export-*` cases (S7V-061), `VID-01` to `VID-03` (S7V-072; `VID-03` rewritten by
+  S7V-096: the shell stays, but never edits the video), `VID-14` (S7V-096), `VID-04` to
   `VID-06` for restoring and comparing versions from chat (S7V-070), and `VID-07` to `VID-09` for
   captions shaped in the chat (S7V-099).
 
