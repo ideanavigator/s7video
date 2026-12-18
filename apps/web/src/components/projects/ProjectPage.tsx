@@ -45,6 +45,7 @@ import {
   refreshVideoProjects,
   useLibraries,
   useLibrary,
+  useFreshVideoProjectSummaries,
   useVideoProjectSummaries,
   videoProjectEnvironment,
 } from "../../state/videoProjects";
@@ -85,6 +86,7 @@ export function ProjectPage(props: {
     summaries._tag === "ready" ? (summaries.value.get(projectRef.projectId) ?? null) : null;
   const contentArea = workspaceAreaProps("home", 1, group.displayName);
   useFollowVideoProjectEdits(projectRef);
+  useFreshVideoProjectSummaries(projectRef.environmentId);
   const newChatId = useId();
   // Lives here so the no-chats examples can fill the new-chat box.
   const [draft, setDraft] = useState("");

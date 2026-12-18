@@ -12,6 +12,7 @@ import {
   ProjectId,
   type VideoProjectSummary,
   WS_METHODS,
+  type CommentsSnapshot,
   type EditSnapshot,
   type EditVersion,
   emptyEditDocument,
@@ -172,6 +173,21 @@ export async function emitEdit(projectId: ProjectId, revision: number, version: 
   await Effect.runPromise(Queue.offer(queue, editSnapshot(revision, version)));
 }
 
+const commentStreams = new Map<ProjectId, Queue.Queue<CommentsSnapshot>>();
+
+const commentsSnapshot = (revision: number): CommentsSnapshot => ({
+  revision,
+  editRevision: 1,
+  comments: [],
+});
+
+/** Sends the comment list again, as the server does after a comment is added or resolved. */
+export async function emitComments(projectId: ProjectId, revision: number) {
+  const queue = commentStreams.get(projectId);
+  if (queue === undefined) throw new Error(`Nothing follows ${projectId}'s comments.`);
+  await Effect.runPromise(Queue.offer(queue, commentsSnapshot(revision)));
+}
+
 /** The RPCs the Projects page, the project page and the dialog use, answered from fixtures. */
 export function videoProjectRpc(
   state: {
@@ -204,6 +220,22 @@ export function videoProjectRpc(
           yield* Effect.addFinalizer(() =>
             Effect.sync(() => {
               if (editStreams.get(input.projectId) === queue) editStreams.delete(input.projectId);
+            }),
+          );
+          return Stream.fromQueue(queue);
+        }),
+      ),
+    [WS_METHODS.commentsSubscribe]: (input: { readonly projectId: ProjectId }) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const queue = yield* Queue.unbounded<CommentsSnapshot>();
+          yield* Queue.offer(queue, commentsSnapshot(1));
+          commentStreams.set(input.projectId, queue);
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              if (commentStreams.get(input.projectId) === queue) {
+                commentStreams.delete(input.projectId);
+              }
             }),
           );
           return Stream.fromQueue(queue);

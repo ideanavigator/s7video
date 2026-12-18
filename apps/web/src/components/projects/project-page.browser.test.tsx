@@ -39,6 +39,7 @@ import {
   LIBRARIES,
   NORTHWIND,
   SPRING,
+  emitComments,
   emitEdit,
   SPRING_MEDIA,
   SUMMARIES,
@@ -69,7 +70,9 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 let shellSequence = 1_000;
 /** What the server's summary of Spring says after a cut made during a test. */
 const SPRING_SUMMARY_NOW: {
-  current: Partial<Pick<VideoProjectSummary, "currentVersion" | "versionCount">> | null;
+  current: Partial<
+    Pick<VideoProjectSummary, "currentVersion" | "versionCount" | "openComments">
+  > | null;
 } = { current: null };
 
 /** One environment per file, as the in-process connection keeps its first fixture. */
@@ -239,6 +242,39 @@ describe("project page", () => {
     SPRING_SUMMARY_NOW.current = { currentVersion: 15, versionCount: 15 };
     await emitEdit(SPRING.id, 2, 15);
     await expect.element(latest.getByText("Latest cut: v15")).toBeVisible();
+  });
+
+  it("should follow comments added and resolved without a reload", async () => {
+    const { environment } = install();
+    using _environment = environment;
+    settings();
+    const { screen } = await openProject("Spring launch film");
+    await using _app = screen;
+    const latest = panel().getByRole("region", { name: "Latest cut" });
+    await expect.element(latest.getByText("14 versions · 3 comments waiting")).toBeVisible();
+    // A comment is added in the Editor; the server sends the comment list again.
+    SPRING_SUMMARY_NOW.current = { openComments: 4 };
+    await emitComments(SPRING.id, 2);
+    await expect.element(latest.getByText("14 versions · 4 comments waiting")).toBeVisible();
+    // Then one is resolved.
+    SPRING_SUMMARY_NOW.current = { openComments: 3 };
+    await emitComments(SPRING.id, 3);
+    await expect.element(latest.getByText("14 versions · 3 comments waiting")).toBeVisible();
+  });
+
+  it("should read the summaries again when Projects opens", async () => {
+    const { environment } = install();
+    using _environment = environment;
+    settings();
+    const { screen } = await openProject("Spring launch film");
+    await using _app = screen;
+    await expect
+      .element(panel().getByRole("region", { name: "Latest cut" }).getByText("Latest cut: v14"))
+      .toBeVisible();
+    // Changed where nothing here follows it; going back to Projects shows it.
+    SPRING_SUMMARY_NOW.current = { currentVersion: 16, versionCount: 16 };
+    await main().getByRole("link", { name: "All projects" }).click();
+    await expect.element(main().getByText("v16 · 2 chats")).toBeVisible();
   });
 
   it("sending from the new-chat box should make a chat in this project and open it", async () => {

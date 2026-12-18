@@ -9,31 +9,46 @@ import { useEffect, useRef } from "react";
 
 import { useRightPanelStore } from "../rightPanelStore";
 import { useMediaLibrary } from "../state/media";
-import { noteVideoProjectEdited } from "../state/videoProjects";
+import { noteVideoProjectEdited, refreshVideoProjectSummaries } from "../state/videoProjects";
+import { useProjectCommentsRevision } from "./commentStore";
 import { useIsVideoProject, useProjectEditMark } from "./editStore";
 
 /** The Editor's default share of the workspace in a video project. */
 export const VIDEO_PROJECT_EDITOR_WIDTH_FRACTION = 0.6;
 
 /**
- * Tells Projects and the project page (S7V-149) when a project's edit moves on while something here
- * follows it, so a card's version, length and picture are never older than the Editor's.
+ * Tells Projects and the project page (S7V-149) when a project's edit or comments move on while
+ * something here follows them, so a card's version, length, picture and comment count are never
+ * older than the Editor's.
  */
 export function useFollowVideoProjectEdits(projectRef: ScopedProjectRef | null): void {
   const mark = useProjectEditMark(projectRef);
-  const seen = useRef<{ readonly project: string; readonly mark: string } | null>(null);
+  const comments = useProjectCommentsRevision(projectRef);
+  const seen = useRef<{
+    readonly project: string;
+    readonly mark: string | null;
+    readonly comments: number | null;
+  } | null>(null);
   const environmentId = projectRef?.environmentId ?? null;
   const projectId = projectRef?.projectId ?? null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes an edit change to the Projects page's queries, which live outside React
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes an edit or comment change to the Projects page's queries, which live outside React
   useEffect(() => {
-    if (mark === null || environmentId === null || projectId === null) return;
+    if (environmentId === null || projectId === null) return;
     const project = `${environmentId}:${projectId}`;
-    const before = seen.current;
-    seen.current = { project, mark };
-    if (before !== null && before.project === project && before.mark !== mark) {
+    const before = seen.current?.project === project ? seen.current : null;
+    // A list that is reloading (null) keeps the last one seen, so no change is missed across it.
+    seen.current = {
+      project,
+      mark: mark ?? before?.mark ?? null,
+      comments: comments ?? before?.comments ?? null,
+    };
+    if (before === null) return;
+    if (mark !== null && before.mark !== null && before.mark !== mark) {
       noteVideoProjectEdited({ environmentId, projectId });
+    } else if (comments !== null && before.comments !== null && before.comments !== comments) {
+      refreshVideoProjectSummaries(environmentId);
     }
-  }, [mark, environmentId, projectId]);
+  }, [mark, comments, environmentId, projectId]);
 }
 
 /** Returns whether the thread's project is a video project. Null thread: nothing opens. */

@@ -26,7 +26,11 @@ import { shortcutLabelForCommand } from "../../keybindings";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { primaryServerKeybindingsAtom } from "../../state/server";
-import { refreshVideoProjects, useLibraries } from "../../state/videoProjects";
+import {
+  refreshVideoProjects,
+  useFreshVideoProjectSummaries,
+  useLibraries,
+} from "../../state/videoProjects";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
@@ -59,6 +63,7 @@ const GRID_CLASS = "grid grid-cols-[repeat(auto-fill,minmax(13.5rem,1fr))] gap-5
 export function ProjectsPage() {
   const cards = useVideoProjectCards();
   const environmentId = usePrimaryEnvironmentId();
+  useFreshVideoProjectSummaries(environmentId);
   const [sort, setSort] = useLocalStorage<ProjectSort, ProjectSort>(
     SORT_KEY,
     "recent",

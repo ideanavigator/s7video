@@ -20,6 +20,7 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { useEffect } from "react";
 
 import { resolveAssetUrl } from "../assets/assetUrls";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -35,32 +36,45 @@ const refreshOf = (environmentId: EnvironmentId) => changesAtom(environmentId);
 /** Bumped when a project's edit moves on (a cut, a version), so its poster is drawn again. */
 const editedAtom = Atom.family((_key: string) => Atom.make(0).pipe(Atom.keepAlive));
 
+/** Bumped when Projects or a project page opens, or a project's comments change: summaries only. */
+const summariesAskedAtom = Atom.family((_environmentId: string) =>
+  Atom.make(0).pipe(Atom.keepAlive),
+);
+
 /**
- * The environment's finished turns. An agent can cut a project in a chat nobody has open, so
- * summaries and posters on screen are read again whenever a turn ends there, without polling.
+ * Finished turns, keyed by `[environmentId, projectId | null]` as JSON (null: every project). An
+ * agent can cut a project in a chat nobody has open, so summaries, and that project's poster, are
+ * read again when a turn ends there, without polling.
  */
-const settledTurnsAtom = Atom.family((environmentId: string) =>
+const settledTurnsAtom = Atom.family((key: string) =>
   Atom.make((get) => {
+    const [environmentId, projectId] = JSON.parse(key) as [string, string | null];
     const runs: string[] = [];
     for (const thread of get(environmentThreadShells.quietThreadShellsAtom)) {
       const run = thread.latestRun;
-      if (thread.environmentId === environmentId && run !== null && run.completedAt !== null) {
-        runs.push(run.runId);
+      if (thread.environmentId !== environmentId || run === null || run.completedAt === null) {
+        continue;
       }
+      if (projectId === null || thread.projectId === projectId) runs.push(run.runId);
     }
     return runs.toSorted().join(" ");
   }),
 );
 
 const summariesTrigger = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get) => `${get(changesAtom(environmentId))} ${get(settledTurnsAtom(environmentId))}`),
+  Atom.make(
+    (get) =>
+      `${get(changesAtom(environmentId))} ${get(summariesAskedAtom(environmentId))} ${get(
+        settledTurnsAtom(JSON.stringify([environmentId, null])),
+      )}`,
+  ),
 );
 
 /** Keyed by `[environmentId, projectId]` as JSON; a description or a link never changes a poster. */
 const posterTrigger = Atom.family((key: string) =>
   Atom.make((get) => {
     const [environmentId, projectId] = JSON.parse(key) as [string, string];
-    return `${get(editedAtom(`${environmentId}:${projectId}`))} ${get(settledTurnsAtom(environmentId))}`;
+    return `${get(editedAtom(`${environmentId}:${projectId}`))} ${get(settledTurnsAtom(key))}`;
   }),
 );
 
@@ -112,6 +126,20 @@ export const videoProjectEnvironment = {
 export function refreshVideoProjects(environmentId: EnvironmentId): void {
   const atom = changesAtom(environmentId);
   appAtomRegistry.set(atom, appAtomRegistry.get(atom) + 1);
+}
+
+/** Reads the summaries again: Projects or a project page opened, or a project's comments changed. */
+export function refreshVideoProjectSummaries(environmentId: EnvironmentId): void {
+  const atom = summariesAskedAtom(environmentId);
+  appAtomRegistry.set(atom, appAtomRegistry.get(atom) + 1);
+}
+
+/** Reads the summaries again each time a page showing them opens: one small request. */
+export function useFreshVideoProjectSummaries(environmentId: EnvironmentId | null): void {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the summaries are a server query outside React; opening Projects or a project page asks for them again
+  useEffect(() => {
+    if (environmentId !== null) refreshVideoProjectSummaries(environmentId);
+  }, [environmentId]);
 }
 
 /** A project's edit moved on: its card, its page and its poster read it again (S7V-149). */
