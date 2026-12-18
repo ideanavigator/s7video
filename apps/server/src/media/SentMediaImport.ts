@@ -37,10 +37,15 @@ const make = Effect.gen(function* () {
       if (media.length === 0) return;
       const shell = yield* orchestrator.getThreadShell(message.threadId);
       if (shell === null) return;
-      // Only video projects have Media; a code project's attachments stay as they are.
+      // Only video projects have Media; a code project's attachments stay as they are. A video
+      // project whose edit can't be read still tries, so the chip shows why it failed.
       const isVideoProject = yield* edits.read(shell.projectId).pipe(
         Effect.as(true),
-        Effect.orElseSucceed(() => false),
+        Effect.catch((error) =>
+          Effect.succeed(
+            error.reason !== "not-an-edit-project" && error.reason !== "unknown-project",
+          ),
+        ),
       );
       if (!isVideoProject) return;
       for (const attachment of media) {
@@ -58,15 +63,25 @@ const make = Effect.gen(function* () {
             name: attachment.name,
             sourcePath,
           })
-          .pipe(Effect.ignore, Effect.forkIn(scope));
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("sent clip not added to Media", { cause }),
+            ),
+            Effect.forkIn(scope),
+          );
       }
     },
-    (effect) => effect.pipe(Effect.ignoreCause),
+    (effect) =>
+      effect.pipe(
+        Effect.catchCause((cause) => Effect.logWarning("sent clip import skipped", { cause })),
+      ),
   );
 
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
       event.type === "message.updated" ? onMessage(event.payload) : Effect.void,
+    ).pipe(
+      Effect.catchCause((cause) => Effect.logWarning("sent clip event stream failed", { cause })),
     ),
   );
 });

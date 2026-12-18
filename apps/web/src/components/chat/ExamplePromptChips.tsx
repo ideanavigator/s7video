@@ -34,7 +34,7 @@ export function ExamplePromptChips(props: {
       {props.prompts.map((prompt) => (
         <Button
           key={prompt}
-          size="xs"
+          size="compact"
           variant="outline"
           onClick={() => fillComposer(target, prompt)}
         >

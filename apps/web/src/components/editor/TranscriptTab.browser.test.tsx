@@ -374,6 +374,29 @@ describe("TranscriptTab", () => {
       expect(requested()).toBe(false);
       await screen.rerender(tab(true));
       await expect.poll(requested).toBe(true);
+      // "Not now", then playback crosses into another clip without words: no new ask.
+      useSpeechModelRequests.getState().clear(environmentId);
+      await screen.rerender(
+        <TranscriptTab projectRef={projectRef} mediaId="clip-1" playback={null} open />,
+      );
+      await expect.element(screen.getByText("Not transcribed yet.")).toBeInTheDocument();
+      expect(requested()).toBe(false);
+    } finally {
+      state.speechModel = null;
+      useSpeechModelRequests.getState().clear(environmentId);
+    }
+  });
+
+  it("doesn't ask for the speech model when the clip already has words (S7V-105)", async () => {
+    ready(SHORT);
+    state.speechModel = modelsStatus(false, "default");
+    try {
+      await using screen = await render(
+        <TranscriptTab projectRef={projectRef} mediaId="clip-0" playback={null} open />,
+        { container: sized(), router: false },
+      );
+      await expect.element(screen.getByRole("listbox")).toBeInTheDocument();
+      expect(useSpeechModelRequests.getState().requested[environmentId]).not.toBe(true);
     } finally {
       state.speechModel = null;
       useSpeechModelRequests.getState().clear(environmentId);

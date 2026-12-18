@@ -62,10 +62,14 @@ import { proxyReasons } from "./ProxyPolicy.ts";
 const ASSETS_DIR = "assets";
 /** Copy is the default only while this much space stays free after the copy. */
 const COPY_FREE_MARGIN_BYTES = 15 * 1024 ** 3;
+/** A clip sent in the chat is always copied; this keeps the disk from filling to the last byte. */
+const ATTACHMENT_FREE_MARGIN_BYTES = 1024 ** 3;
 
 export interface MediaLibraryOptions {
   /** Tests lower or raise it to reach both defaults without huge files. */
   readonly copyFreeMarginBytes?: number;
+  /** Tests raise it to reach "no room" for a sent clip without a full disk. */
+  readonly attachmentFreeMarginBytes?: number;
 }
 const THUMBNAIL_WIDTH = 320;
 const APPLY_ATTEMPTS = 3;
@@ -239,8 +243,10 @@ interface AttachmentRun {
   readonly explanation?: string;
 }
 
-const NO_ROOM_FOR_ATTACHMENT =
-  "There isn't room on this Mac to copy this clip into the project. Free some space, then try again.";
+const gb = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+
+const noRoomForAttachment = (needs: number, free: number) =>
+  `This clip needs ${gb(needs)} and this Mac has ${gb(free)} free. Free some space, then try again.`;
 
 interface MediaDataRun {
   readonly status: "preparing" | "failed";
@@ -256,6 +262,8 @@ interface ProxyRun {
 
 const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibraryOptions) {
   const copyFreeMarginBytes = options.copyFreeMarginBytes ?? COPY_FREE_MARGIN_BYTES;
+  const attachmentFreeMarginBytes =
+    options.attachmentFreeMarginBytes ?? ATTACHMENT_FREE_MARGIN_BYTES;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const crypto = yield* Crypto.Crypto;
@@ -905,7 +913,6 @@ const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibr
       if (freeBytes >= totalBytes + copyFreeMarginBytes) {
         return { suggestedMode: "copy", totalBytes, freeBytes } satisfies MediaImportPlan;
       }
-      const gb = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
       return {
         suggestedMode: "reference",
         reason: `A copy needs ${gb(totalBytes)} and should leave ${gb(copyFreeMarginBytes)} free, but this Mac has ${gb(freeBytes)} free. s7video will use the file where it is.`,
@@ -923,24 +930,33 @@ const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibr
   ) {
     yield* Effect.annotateCurrentSpan({ mode: input.mode });
     const { real } = yield* sourceFile(input.sourcePath);
-    const key = `${input.projectId}\0${real}`;
-    const running = inFlight.get(key);
-    if (running !== undefined) {
-      // The same file is on its way in (a chat attachment the assistant imports as it lands).
-      const shared = yield* Deferred.await(running).pipe(Effect.option);
-      if (Option.isSome(shared)) return shared.value;
-    }
-    const mine = yield* Deferred.make<MediaImportResult, MediaLibraryError>();
-    inFlight.set(key, mine);
-    return yield* importOnce(input, real, progressKey).pipe(
-      Effect.onExit((exit) => {
-        if (inFlight.get(key) === mine) inFlight.delete(key);
-        return Exit.isSuccess(exit)
-          ? Deferred.succeed(mine, exit.value)
-          : Deferred.fail(mine, fail("copy-failed", "The other import of this file stopped."));
+    return yield* joinOrImport(`${input.projectId}\0${real}`, importOnce(input, real, progressKey));
+  });
+
+  // The same file can be on its way in twice (a chat attachment the assistant imports as it
+  // lands). Checking and claiming happen in one step, and the claim is always released.
+  const joinOrImport = (
+    key: string,
+    run: Effect.Effect<MediaImportResult, MediaLibraryError>,
+  ): Effect.Effect<MediaImportResult, MediaLibraryError> =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.suspend(() => {
+        const running = inFlight.get(key);
+        if (running !== undefined) {
+          return restore(Deferred.await(running)).pipe(Effect.catch(() => joinOrImport(key, run)));
+        }
+        const mine = Deferred.makeUnsafe<MediaImportResult, MediaLibraryError>();
+        inFlight.set(key, mine);
+        return restore(run).pipe(
+          Effect.onExit((exit) => {
+            if (inFlight.get(key) === mine) inFlight.delete(key);
+            return Exit.isSuccess(exit)
+              ? Deferred.succeed(mine, exit.value)
+              : Deferred.fail(mine, fail("copy-failed", "The other import of this file stopped."));
+          }),
+        );
       }),
     );
-  });
 
   const importOne: MediaLibraryService["Service"]["import"] = (input) => importMedia(input);
 
@@ -1049,8 +1065,9 @@ const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibr
         projectId: source.projectId,
         sourcePaths: [source.sourcePath],
       });
-      if (planned.suggestedMode !== "copy") {
-        return yield* fail("copy-failed", NO_ROOM_FOR_ATTACHMENT);
+      const needs = planned.totalBytes + attachmentFreeMarginBytes;
+      if (planned.freeBytes < needs) {
+        return yield* fail("copy-failed", noRoomForAttachment(needs, planned.freeBytes));
       }
       return yield* importMedia(
         {

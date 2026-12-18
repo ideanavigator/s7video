@@ -55,6 +55,13 @@ async function newVideoProject(page: Page, name: string): Promise<void> {
   await expect(created).toHaveCount(0);
 }
 
+/** The Editor's share of the workspace beside the chat. */
+async function editorShare(page: Page): Promise<number> {
+  const chat = await box(page.locator("[data-chat-composer-overlay]").locator(".."));
+  const panel = await box(page.getByTestId("editor-panel"));
+  return panel.width / (panel.x + panel.width - chat.x);
+}
+
 function sidebar(page: Page): Locator {
   return page.locator('[data-slot="sidebar"]').first();
 }
@@ -125,12 +132,21 @@ for (const theme of THEMES) {
       ).toBeVisible();
       await expect(editor.getByText(SPEECH_NOTICE)).toHaveCount(0);
       await expect(
-        editor.getByText("Each change you or the assistant make is saved here."),
+        editor.getByText("Each change you or the assistant makes is saved here."),
       ).toBeVisible();
       await shot(app, "02-editor-empty-versions");
       await editorTab(app, "Media").click();
       await expect(editor.getByText("No clips yet.")).toBeVisible();
       await shot(app, "03-editor-empty-media");
+      // The new project's draft folds the project list away in a small window too.
+      await app.setViewportSize(WINDOW_SIZES.minimum);
+      await expect(sidebar(app)).toHaveAttribute("data-state", "collapsed");
+      await expect(async () =>
+        expect(await editorShare(app)).toBeGreaterThanOrEqual(0.64),
+      ).toPass();
+      await shot(app, "03b-draft-small-window");
+      await app.setViewportSize(WINDOW_SIZES.large);
+      await expect(sidebar(app)).toHaveAttribute("data-state", "expanded");
       // A first message with an attachment sent while the draft shows the Editor stays "Sending…"
       // in the chat (on the base too; filed as its own ticket), so the Editor closes first, as a
       // new draft has it. Sending opens it again.
@@ -150,6 +166,10 @@ for (const theme of THEMES) {
         await app.keyboard.press("Enter");
         await expect(composer(app)).toHaveText("", { timeout: 500 });
       }).toPass();
+      // Within 2 s of the send, with the Editor closed: the clip is being added, or is in Media.
+      await expect(
+        app.getByRole("status").filter({ hasText: /Adding to Media|In Media/u }),
+      ).toBeVisible({ timeout: 2_000 });
       // Media lists the clip, adding or added.
       await app.getByRole("button", { name: "Toggle right panel" }).click();
       await editorTab(app, "Media").click();
@@ -176,10 +196,7 @@ for (const theme of THEMES) {
       // A small window: the project list folds away and the Editor takes 65%; it can come back.
       await app.setViewportSize(WINDOW_SIZES.minimum);
       await expect(sidebar(app)).toHaveAttribute("data-state", "collapsed");
-      const chat = await box(app.locator("[data-chat-composer-overlay]").locator(".."));
-      const panel = await box(editor);
-      const share = panel.width / (panel.x + panel.width - chat.x);
-      expect(share).toBeGreaterThanOrEqual(0.64);
+      expect(await editorShare(app)).toBeGreaterThanOrEqual(0.64);
       await shot(app, "08-small-window");
       await app.getByRole("button", { name: "Toggle main sidebar" }).first().click();
       await expect(sidebar(app)).toHaveAttribute("data-state", "expanded");

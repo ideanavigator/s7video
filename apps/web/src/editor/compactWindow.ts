@@ -6,15 +6,17 @@
  * sidebar can still be opened; that choice is kept for small windows, and the wide window's own
  * choice comes back when the window grows or the Editor closes.
  */
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useParams } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { useEffect, useRef } from "react";
 
+import { useComposerDraftStore } from "../composerDraftStore";
 import { useSidebar } from "../components/ui/sidebar";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { getLocalStorageItem, setLocalStorageItem } from "../hooks/useLocalStorage";
 import { selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
-import { resolveThreadRouteRef } from "../threadRoutes";
+import { resolveThreadRouteTarget } from "../threadRoutes";
 import { VIDEO_PROJECT_EDITOR_WIDTH_FRACTION } from "./videoProjectLayout";
 
 /** Windows narrower than this are "small" (a 13-inch laptop's default window is 1180 px). */
@@ -83,9 +85,18 @@ function useFoldSidebarInSmallWindow(editorOpen: boolean) {
   }, [folding, setOpen]);
 }
 
-/** Mounted once inside the app's sidebar provider; follows the chat on screen. */
+/** Mounted once inside the app's sidebar provider; follows the chat or new chat on screen. */
 export function FoldSidebarInSmallWindow() {
-  const threadRef = resolveThreadRouteRef(useParams({ strict: false }));
+  const target = resolveThreadRouteTarget(useParams({ strict: false }));
+  const draft = useComposerDraftStore((state) =>
+    target?.kind === "draft" ? state.getDraftSession(target.draftId) : null,
+  );
+  const threadRef =
+    target?.kind === "server"
+      ? target.threadRef
+      : draft
+        ? (draft.promotedTo ?? scopeThreadRef(draft.environmentId, draft.threadId))
+        : null;
   const editorOpen = useRightPanelStore(
     (state) => selectActiveRightPanel(state.byThreadKey, threadRef) === "editor",
   );

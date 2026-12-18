@@ -38,7 +38,6 @@ import {
   useSpeechModelStatus,
   useTranscriptionJobs,
 } from "../../editor/editStore";
-import { EditorPhraseChip } from "./EditorPhraseChip";
 import { MediaProgressBar } from "./MediaProgressBar";
 import { TabMessage } from "./TabMessage";
 import {
@@ -99,8 +98,7 @@ function Message(props: {
 }
 
 /** "Not transcribed yet", Transcribe, its progress, and the one-time model question. */
-const TRANSCRIPT_EMPTY_HINT =
-  'Say "transcribe my video", or add captions, and the words appear here.';
+const TRANSCRIPT_EMPTY_HINT = 'Say "transcribe my video" or press Transcribe.';
 
 function TranscribePrompt(props: {
   readonly projectRef: ScopedProjectRef;
@@ -110,13 +108,15 @@ function TranscribePrompt(props: {
   const { environmentId, projectId } = props.projectRef;
   const modelStatus = useSpeechModelStatus(environmentId);
   const needsModel = modelStatus !== null && !anySpeechModelReady(modelStatus);
-  const { mediaId, open } = props;
+  const { open } = props;
+  const hasClip = props.mediaId !== "";
+  // Asked when the tab opens, not each time playback crosses into another clip without words.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opening a clip with no words is an action that needs the speech model, so the Editor's one-line notice offers it (S7V-105)
   useEffect(() => {
-    if (open && needsModel && mediaId !== "") {
+    if (open && needsModel && hasClip) {
       useSpeechModelRequests.getState().request(environmentId);
     }
-  }, [open, needsModel, environmentId, mediaId]);
+  }, [open, needsModel, environmentId, hasClip]);
   const run = useAtomCommand(editEnvironment.transcribeRun, { reportFailure: false });
   const readStatus = useAtomCommand(editEnvironment.modelsStatus, { reportFailure: false });
   const jobs = useTranscriptionJobs(environmentId, projectId);
@@ -198,7 +198,6 @@ function TranscribePrompt(props: {
             )
           }
         >
-          <EditorPhraseChip phrase="Transcribe my video" />
           <Button size="sm" variant="outline" onClick={() => void transcribe()}>
             Transcribe
           </Button>

@@ -26,6 +26,14 @@ const videoProject = ProjectId.make("video-project");
 const codeProject = ProjectId.make("code-project");
 const videoThread = ThreadId.make("thread-video");
 const codeThread = ThreadId.make("thread-code");
+const damagedProject = ProjectId.make("damaged-project");
+const damagedThread = ThreadId.make("thread-damaged");
+const projectOf = (threadId: ThreadId) =>
+  threadId === videoThread
+    ? videoProject
+    : threadId === damagedThread
+      ? damagedProject
+      : codeProject;
 
 const file = (id: string, name: string, mimeType: string): ChatAttachment => ({
   type: "file",
@@ -66,7 +74,7 @@ const withReactor = <A, E>(
             getThreadShell: (threadId) =>
               Effect.succeed({
                 id: threadId,
-                projectId: threadId === videoThread ? videoProject : codeProject,
+                projectId: projectOf(threadId),
               } as unknown as OrchestrationV2ThreadShell),
           }),
           Layer.mock(MediaLibraryService.MediaLibraryService)({
@@ -86,8 +94,8 @@ const withReactor = <A, E>(
                 : Effect.fail(
                     new EditUnavailableError({
                       projectId,
-                      reason: "not-an-edit-project",
-                      explanation: "Not a video project.",
+                      reason: projectId === damagedProject ? "unreadable" : "not-an-edit-project",
+                      explanation: "Not readable.",
                     }),
                   ),
           }),
@@ -169,12 +177,14 @@ describe("SentMediaImport", () => {
         );
         yield* send(message(videoThread, [clip]));
         yield* send(message(videoThread, [clip]));
+        // A video project whose edit can't be read still tries, so the chip says why it failed.
+        yield* send(message(damagedThread, [file("thread-damaged-clip", "d.mp4", "video/mp4")]));
         // Events are handled in order, so this one landing means the ones before it were seen.
         yield* send(message(videoThread, [file("thread-video-last", "last.mp4", "video/mp4")]));
-        yield* awaitImports(2);
+        yield* awaitImports(3);
         assert.deepEqual(
           imports.map((entry) => entry.attachmentId),
-          ["thread-video-once", "thread-video-last"],
+          ["thread-video-once", "thread-damaged-clip", "thread-video-last"],
         );
       }),
     ),

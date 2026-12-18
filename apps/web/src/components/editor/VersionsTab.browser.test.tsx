@@ -233,7 +233,7 @@ describe("VersionsTab", () => {
     await using screen = await renderTab();
     await expect.element(screen.getByText("No versions yet.")).toBeVisible();
     await expect
-      .element(screen.getByText("Each change you or the assistant make is saved here."))
+      .element(screen.getByText("Each change you or the assistant makes is saved here."))
       .toBeVisible();
   });
 

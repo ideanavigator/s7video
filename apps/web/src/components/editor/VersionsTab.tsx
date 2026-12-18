@@ -203,7 +203,7 @@ function VersionsList(props: VersionsListProps) {
       <TabMessage
         icon={<HistoryIcon />}
         title="No versions yet."
-        description="Each change you or the assistant make is saved here."
+        description="Each change you or the assistant makes is saved here."
       />
     );
   }

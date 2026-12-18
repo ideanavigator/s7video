@@ -1533,10 +1533,32 @@ describe("MediaLibraryService sent attachments (S7V-105)", () => {
             })
             .pipe(Effect.flip);
           assert.equal(error.reason, "copy-failed");
+          assert.match(error.explanation, /^This clip needs .+ GB and this Mac has .+ GB free\./);
           assert.equal(editJson(root).media.length, 0);
           assert.equal((yield* library.list(projectId)).attachments?.[0]?.status, "failed");
         }),
-      { copyFreeMarginBytes: Number.MAX_SAFE_INTEGER },
+      { attachmentFreeMarginBytes: Number.MAX_SAFE_INTEGER },
+    ),
+  );
+
+  it.effect("a sent clip is copied whenever it fits, not only with 15 GB to spare", () =>
+    withLibrary(
+      ({ projectId, root, desktop, library }) =>
+        Effect.gen(function* () {
+          const clip = writeClip(desktop, "thread-d-clip.mp4");
+          const sent = yield* library.importAttachment({
+            projectId,
+            attachmentId: "thread-d-clip",
+            name: "Small.mp4",
+            sourcePath: clip,
+          });
+          const media = editJson(root).media;
+          assert.equal(media.length, 1);
+          assert.equal(media[0]?.id, sent.mediaId);
+          assert.match(String(media[0]?.path), /^assets\//u);
+        }),
+      // The planner would suggest using the file in place for the assistant's imports.
+      { copyFreeMarginBytes: Number.MAX_SAFE_INTEGER, attachmentFreeMarginBytes: 0 },
     ),
   );
 });

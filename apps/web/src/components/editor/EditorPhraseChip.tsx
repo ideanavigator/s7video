@@ -16,7 +16,7 @@ export function EditorPhraseChip(props: { readonly phrase: string }) {
   const threadRef = use(EditorChatTarget);
   if (threadRef === null) return null;
   return (
-    <Button size="xs" variant="outline" onClick={() => fillComposer(threadRef, props.phrase)}>
+    <Button size="compact" variant="outline" onClick={() => fillComposer(threadRef, props.phrase)}>
       {props.phrase}
     </Button>
   );
