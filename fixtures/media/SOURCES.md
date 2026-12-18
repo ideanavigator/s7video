@@ -5,7 +5,7 @@ SPDX-License-Identifier: MIT
 
 # Media fixtures
 
-No audio or video is committed here. `pnpm media:fetch` downloads each clip in
+No audio or video is committed here; the app's one bundled clip is described below. `pnpm media:fetch` downloads each clip in
 [manifest.json](manifest.json) into the test-media cache (`$S7VIDEO_TEST_MEDIA_DIR`, or
 `~/Library/Caches/s7video-test-media/`) and checks its sha256 and size; a mismatch fails and leaves
 nothing in the cache. `pnpm licenses:check` fails if a clip or model weights are ever tracked.
@@ -34,6 +34,29 @@ Attribution text:
 > "WikiConference North America - 2025 - Jiaxu Zhao - Wikipedia's Arbitration Committee" by Lane
 > Rasberry (Bluerasberry), videography by Rabbit Hole Productions, LLC, via Wikimedia Commons,
 > licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+## Bundled sample clip
+
+`apps/desktop/resources/sample/sample-interview.mp4` is the one video the app ships: set-up's and
+the empty Projects page's **Try a sample clip** (S7V-147). It is `talking-head-01` above, under the
+same CC-BY-4.0 licence and attribution, made smaller once with the developer's FFmpeg 7.1.1:
+
+```sh
+ffmpeg -i talking-head-01.webm -map 0:v:0 -map 0:a:0 \
+  -vf "crop=1894:1066,scale=1280:720:flags=lanczos,setsar=1" \
+  -c:v libx264 -preset slow -crf 23 -profile:v high -pix_fmt yuv420p \
+  -c:a aac -b:a 128k -ac 2 -ar 48000 -movflags +faststart -map_metadata -1 sample-interview.mp4
+```
+
+| Field   | Value                                                                                                  |
+| ------- | ------------------------------------------------------------------------------------------------------ |
+| Changes | Cropped from 1894x1080 to 16:9 (7 rows off the top and bottom), re-encoded; nothing cut                |
+| File    | MP4, H.264 High 1280x720 at 24000/1001 fps (3,356 frames, 140.0 s), AAC 48 kHz stereo; 7,504,136 bytes |
+| sha256  | `bf5afa75aca02519ae0ec3578509ee76c6532bd2d294afb44db6685ce182f285`                                     |
+| Credit  | `NOTICE`, the generated notices (Settings > About > Open source licenses) and the sample card itself   |
+
+`scripts/check-no-media.ts` allows this one path; REUSE.toml records its licence. The licence was
+read again from the source page on 2026-12-18 (`{{self|cc-by-4.0}}`, no other conditions).
 
 ## Our files
 

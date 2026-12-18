@@ -154,6 +154,14 @@ precedence = "override"
 SPDX-FileCopyrightText = "Tonik1105 (https://freesound.org/people/Tonik1105/)"
 SPDX-License-Identifier = "CC0-1.0"
 
+# The set-up's sample clip (S7V-147): talking-head-01 from Wikimedia Commons, CC BY 4.0, cropped
+# to 16:9 and re-encoded to H.264 720p. Credit in NOTICE and fixtures/media/SOURCES.md.
+[[annotations]]
+path = "apps/desktop/resources/sample/sample-interview.mp4"
+precedence = "override"
+SPDX-FileCopyrightText = "2025 Lane Rasberry (Bluerasberry); videography by Rabbit Hole Productions, LLC"
+SPDX-License-Identifier = "CC-BY-4.0"
+
 # Licence templates from the SPDX License List, used to render generated notices.
 [[annotations]]
 path = "third-party-licenses/spdx/**"

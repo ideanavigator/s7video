@@ -231,6 +231,10 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         S7VIDEO_SKILLS_DIR: environment.isPackaged
           ? environment.path.join(environment.resourcesPath, "skills")
           : undefined,
+        // The set-up's sample clip (S7V-147) ships as an extra resource too.
+        S7VIDEO_SAMPLE_DIR: environment.isPackaged
+          ? environment.path.join(environment.resourcesPath, "sample")
+          : undefined,
         // The video engine, its Python runtime (S7V-112) and the LGPL FFmpeg helper (S7V-016) ship
         // as extra resources; a packaged server runs that Python directly and never looks for uv,
         // Python or FFmpeg elsewhere.

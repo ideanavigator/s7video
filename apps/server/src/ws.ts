@@ -272,11 +272,13 @@ import * as SessionStore from "./auth/SessionStore.ts";
 import { failEnvironmentAuthInvalid, failEnvironmentInternal } from "./auth/http.ts";
 import { isNetworkPath } from "@t3tools/shared/path";
 import { isTelemetryIdHash } from "@t3tools/shared/telemetryId";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
 } from "@t3tools/shared/usageLimits";
 import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
+import { resolveSampleClipPath } from "./media/SampleClip.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 
@@ -1322,6 +1324,8 @@ export const layerWsRpc = (
       const scratchThreadPromotion = yield* ScratchThreadPromotion.ScratchThreadPromotion;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
       const threadSearch = yield* ThreadSearch.ThreadSearch;
+      // The set-up's sample clip (S7V-147) ships with the app, so it is looked up once.
+      const sampleClipPath = yield* resolveSampleClipPath(yield* HostProcess.Environment);
 
       const providerSessionsV2 = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
@@ -1886,6 +1890,7 @@ export const layerWsRpc = (
             onSome: (root) => ({ scratchWorkspaceRoot: root }),
           }),
           newProjectsRoot: managedFolders.namedProjectsRoot,
+          ...(sampleClipPath === undefined ? {} : { sampleClipPath }),
           systemGit: (yield* systemGit.status).available,
           ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
         };

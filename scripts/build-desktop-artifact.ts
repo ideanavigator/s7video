@@ -934,6 +934,9 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   // Shipped once, as the `skills` extra resource (S7V-048).
   "!apps/server/skills",
   "!apps/server/skills/**/*",
+  // Shipped once, as the `sample` extra resource (S7V-147).
+  "!apps/desktop/resources/sample",
+  "!apps/desktop/resources/sample/**/*",
   // Shipped once, as the `python` and `engine` extra resources (S7V-112).
   "!engine-runtime",
   "!engine-runtime/**/*",
@@ -1031,6 +1034,11 @@ export const DESKTOP_EXTRA_RESOURCES = [
   {
     from: "apps/server/skills",
     to: "skills",
+  },
+  // The set-up's sample clip (S7V-147): the engine reads it with FFmpeg, so it stays outside app.asar.
+  {
+    from: "apps/desktop/resources/sample",
+    to: "sample",
   },
 ] as const;
 /** Where `scripts/build-engine-runtime.ts --out` stages the runtime, inside the stage app dir. */
