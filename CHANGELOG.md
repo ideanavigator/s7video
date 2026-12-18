@@ -137,6 +137,8 @@ from; the per-ticket entries and how this file is compiled are in
   and library, and a short New video project dialog that links a library. (S7V-149)
 - Clips dropped in the chat appear in Media straight away; empty screens suggest what to say; the
   speech model is asked for only when needed; small windows fold the project list away. (S7V-105)
+- The caption looks the assistant shows are drawn over a moment from your own clip, each at the
+  size it will really be, so Minimal shows smaller than Plain. (S7V-107)
 
 ### Changed
 
