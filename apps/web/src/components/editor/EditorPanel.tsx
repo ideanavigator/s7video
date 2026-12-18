@@ -133,6 +133,7 @@ import {
 import { cn } from "../../lib/utils";
 import { type TranscriptEditing, TranscriptTab } from "./TranscriptTab";
 import { VersionsTab } from "./VersionsTab";
+import { useVersionRequestStore } from "../../editor/versionRequest";
 
 type EditorTab = "versions" | "comments" | "transcript" | "media";
 
@@ -1078,6 +1079,24 @@ export default function EditorPanel(props: {
         ?.scrollIntoView({ block: "nearest" });
     });
   };
+  // A chat's "→ vN" (S7V-103), also when it opened this panel: the tab now, the row once laid out.
+  const versionRequest = useVersionRequestStore((state) => state.byProjectKey[projectKey]);
+  const [shownRequestNonce, setShownRequestNonce] = useState(0);
+  if (versionRequest !== undefined && versionRequest.nonce !== shownRequestNonce) {
+    setShownRequestNonce(versionRequest.nonce);
+    setTab("versions");
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the requested row into view and clears the request in its store
+  useEffect(() => {
+    if (versionRequest === undefined || versionRequest.nonce !== shownRequestNonce) return;
+    const frame = window.requestAnimationFrame(() => {
+      document
+        .querySelector(`[role=list][aria-label=Versions] [data-version="${versionRequest.n}"]`)
+        ?.scrollIntoView({ block: "nearest" });
+      useVersionRequestStore.getState().settle(projectKey, versionRequest.nonce);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [projectKey, versionRequest, shownRequestNonce]);
   const [panelSize, setPanelSize] = useState<PanelSize | null>(null);
   const panelElement = useRef<HTMLDivElement | null>(null);
   // The panel's tab above hands the keys back (S7V-123): to the note while a comment is written,

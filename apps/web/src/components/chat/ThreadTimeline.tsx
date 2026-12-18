@@ -1,5 +1,6 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 import { type ComponentProps, useLayoutEffect } from "react";
+import { useVideoWorkLog } from "../../editor/useVideoWorkLog";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
 import { useTimelineVisibleTurnItems } from "../../state/entities";
@@ -24,8 +25,11 @@ export function ThreadTimeline({
   activeThreadKey,
   syncing,
   detailLoading,
+  videoProjectRef,
   ...timelineProps
-}: Omit<ComponentProps<typeof MessagesTimeline>, "timelineEntries"> & {
+}: Omit<ComponentProps<typeof MessagesTimeline>, "timelineEntries" | "videoWorkLog"> & {
+  /** The chat's project: a video project's log speaks in editing words (S7V-103). */
+  videoProjectRef?: ScopedProjectRef | null;
   /** Null until the thread's detail may load; see resolveThreadDetailRef. */
   threadDetailRef: ScopedThreadRef | null;
   entriesInput: Omit<TimelineEntriesInput, "visibleTurnItems">;
@@ -36,6 +40,7 @@ export function ThreadTimeline({
   detailLoading: boolean;
 }) {
   const visibleTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
+  const videoWorkLog = useVideoWorkLog(videoProjectRef ?? null, threadDetailRef?.threadId ?? null);
   const serverEntries = useIncrementalTimelineEntries(activeThreadKey, {
     ...entriesInput,
     visibleTurnItems,
@@ -54,5 +59,11 @@ export function ThreadTimeline({
     }
     rememberReadyThreadTimeline({ threadKey: activeThreadKey, entries });
   }, [activeThreadKey, detailLoading, entries]);
-  return <MessagesTimeline {...timelineProps} timelineEntries={displayedEntries} />;
+  return (
+    <MessagesTimeline
+      {...timelineProps}
+      videoWorkLog={videoWorkLog}
+      timelineEntries={displayedEntries}
+    />
+  );
 }

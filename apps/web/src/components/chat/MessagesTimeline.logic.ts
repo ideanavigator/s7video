@@ -75,6 +75,12 @@ import {
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivity";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
+import {
+  type VideoWorkLog,
+  videoFoldLabel,
+  videoToolGroupSummary,
+  videoWorkedForLabel,
+} from "../../editor/videoWorkLog";
 
 function timelineEntryRunId(entry: TimelineEntry): RunId | null {
   if (entry.kind === "message") {
@@ -718,6 +724,8 @@ interface TurnFold {
   /** Every entry in the segment, including the cards a fold never hides. */
   entryIds: ReadonlySet<string>;
   label: string;
+  /** The whole turn's time and whether it was stopped, for a video project's own words. */
+  turn?: { readonly elapsedMs: number | null; readonly stopped: boolean };
 }
 
 interface SupersededAttemptFold {
@@ -1197,6 +1205,7 @@ function deriveTurnFolds(input: {
       hiddenEntryIds: segmentHiddenIds(firstSegment),
       entryIds: new Set(firstSegment.map((entry) => entry.id)),
       label,
+      turn: { elapsedMs, stopped: isLatestInterruptedTurn },
     });
     for (const [index, { startIndex, steer }] of group.steerSegments.entries()) {
       const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
@@ -1218,6 +1227,16 @@ function deriveTurnFolds(input: {
     }
   }
   return foldsByAnchorEntryId;
+}
+
+/** A video project's fold row names what changed in the video; a code project's keeps its time. */
+function turnFoldLabel(fold: TurnFold, videoWorkLog: VideoWorkLog | null): string {
+  if (videoWorkLog === null || fold.turn === undefined) return fold.label;
+  const versions = videoWorkLog.versionsByRunId.get(fold.runId);
+  return (
+    (versions === undefined ? null : videoFoldLabel(versions, videoWorkLog.fps)) ??
+    videoWorkedForLabel(fold.turn.elapsedMs, fold.turn.stopped)
+  );
 }
 
 function attachTrailingToolGroupsToAssistant(
@@ -1410,6 +1429,8 @@ export function deriveMessagesTimelineRows(input: {
   threadStartCheckpointReady?: boolean;
   availableRevertTurnCounts?: ReadonlySet<number> | undefined;
   worktreeSetup?: WorktreeSetupSnapshot | null;
+  /** Set in a video project: the turn's versions name its fold row (S7V-103). */
+  videoWorkLog?: VideoWorkLog | null;
 }): MessagesTimelineRow[] {
   const timelineEntries = timelineRowEntries(input.timelineEntries);
   const isPendingApproval = (entry: WorkLogEntry) => {
@@ -1725,7 +1746,7 @@ export function deriveMessagesTimelineRows(input: {
         ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
         createdAt: turnFold.createdAt,
         runId: turnFold.runId,
-        label: turnFold.label,
+        label: turnFoldLabel(turnFold, input.videoWorkLog ?? null),
         expanded: input.expandedRunIds?.has(turnFold.runId) ?? false,
       });
     }
@@ -1886,7 +1907,9 @@ export function deriveMessagesTimelineRows(input: {
             isExpandedToolGroup: false,
             displayLabel:
               toolGroupAction(singleEntry) === "edit"
-                ? summarizeToolGroup(visibleGroupedEntries).summary
+                ? input.videoWorkLog
+                  ? videoToolGroupSummary(visibleGroupedEntries)
+                  : summarizeToolGroup(visibleGroupedEntries).summary
                 : singleToolCallLabel(singleEntry),
           });
         } else {
@@ -1923,7 +1946,9 @@ export function deriveMessagesTimelineRows(input: {
             summary:
               singleEntry !== null && !workLogEntryIsToolLike(singleEntry)
                 ? singleEntry.label
-                : summarizeToolGroup(visibleGroupedEntries).summary,
+                : input.videoWorkLog
+                  ? videoToolGroupSummary(visibleGroupedEntries)
+                  : summarizeToolGroup(visibleGroupedEntries).summary,
             summaryKind,
             ...(groupToolSurface ? { toolSurface: groupToolSurface } : {}),
             ...(groupToolIcon ? { toolIcon: groupToolIcon } : {}),

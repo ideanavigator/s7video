@@ -1505,7 +1505,8 @@ export function useComposerSend(input: ComposerSendInput) {
         ) {
           handleNewThreadInActiveProject();
         }
-        void recordPromptSent(environmentId);
+        // S7V-103: no "star us on GitHub" over the player in a video project.
+        if (!videoProject) void recordPromptSent(environmentId);
       }
     }
 
