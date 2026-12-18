@@ -125,8 +125,9 @@ chats past the newest 25 (`ShellStream.ts`) are left out there too. Cards and a 
 follow its edit and comments while a chat or the page has it open (`useFollowVideoProjectEdits`),
 read summaries again each time Projects or a project page opens, and read summaries (and that
 project's poster) again whenever a turn ends, so a cut made in a chat nobody has open still
-reaches them without polling (`state/videoProjects.ts`). Until
-S7V-151 builds it, `/libraries` redirects to Projects. New video project (sidebar, Projects, the
+reaches them without polling (`state/videoProjects.ts`). The library picker and the project
+page's Library use the Libraries page's queries (`state/libraries.ts`), so both show one list.
+New video project (sidebar, Projects, the
 command palette and anything that asks the palette to add a project) opens
 `NewVideoProjectDialog`; the palette's folder and Git sources come back with the Developer setting.
 In the editor shell, pinned chats list under Pinned after

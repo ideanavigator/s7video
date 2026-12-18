@@ -26,12 +26,11 @@ import { resolveAssetUrl } from "../assets/assetUrls";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { usePreparedConnection } from "./session";
+import { libraryEnvironment } from "./libraries";
 import { environmentThreadShells } from "./threads";
 
-/** Bumped after a change made here (a new project, a description, a library link). */
+/** Bumped after a change made here (a new project, a description, a library link): summaries. */
 const changesAtom = Atom.family((_environmentId: string) => Atom.make(0).pipe(Atom.keepAlive));
-
-const refreshOf = (environmentId: EnvironmentId) => changesAtom(environmentId);
 
 /** Bumped when a project's edit moves on (a cut, a version), so its poster is drawn again. */
 const editedAtom = Atom.family((_key: string) => Atom.make(0).pipe(Atom.keepAlive));
@@ -92,18 +91,9 @@ export const videoProjectEnvironment = {
     refreshTrigger: ({ environmentId, input }) =>
       posterTrigger(JSON.stringify([environmentId, input.projectId])),
   }),
-  libraries: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
-    label: "environment-data:library:list",
-    tag: WS_METHODS.libraryList,
-    staleTimeMs: 2_000,
-    refreshTrigger: ({ environmentId }) => refreshOf(environmentId),
-  }),
-  library: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
-    label: "environment-data:library:get",
-    tag: WS_METHODS.libraryGet,
-    staleTimeMs: 2_000,
-    refreshTrigger: ({ environmentId }) => refreshOf(environmentId),
-  }),
+  // The Libraries page's own queries and create (S7V-151), so both pages show one list.
+  libraries: libraryEnvironment.list,
+  library: libraryEnvironment.get,
   create: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-data:video-project:create",
     tag: WS_METHODS.videoProjectCreate,
@@ -112,20 +102,19 @@ export const videoProjectEnvironment = {
     label: "environment-data:video-project:set-description",
     tag: WS_METHODS.videoProjectSetDescription,
   }),
-  createLibrary: createEnvironmentRpcCommand(connectionAtomRuntime, {
-    label: "environment-data:library:create",
-    tag: WS_METHODS.libraryCreate,
-  }),
+  createLibrary: libraryEnvironment.create,
   linkLibrary: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-data:library:link-project",
     tag: WS_METHODS.libraryLinkProject,
   }),
 };
 
-/** Refetches summaries, posters and libraries after a change made from this client. */
+/** Refetches summaries and libraries after a change made from this client. */
 export function refreshVideoProjects(environmentId: EnvironmentId): void {
   const atom = changesAtom(environmentId);
   appAtomRegistry.set(atom, appAtomRegistry.get(atom) + 1);
+  // A new project or link changes what a library is used by.
+  appAtomRegistry.refresh(libraryEnvironment.list({ environmentId, input: undefined }));
 }
 
 /** Reads the summaries again: Projects or a project page opened, or a project's comments changed. */
