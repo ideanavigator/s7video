@@ -57,6 +57,13 @@ To add a scenario, point a `SCENARIOS` entry at a generic ACP replay fixture
 The agent replays session updates, permission requests, and questions. It drops session setup
 and vendor frames, so recordings lose any vendor-only behavior.
 
+The `Video showcase` scenario (S7V-103) is for video projects. Put a clip (`.mp4`, `.mov`, `.m4v`
+or `.webm`) in the project folder first: its tool calls, marked `t3DevReplayLiveCall` in
+[video_showcase_transcript.ndjson](../../apps/server/scripts/dev-replay/video_showcase_transcript.ndjson),
+run the app's real video tools on the first such clip through `acp-mcp-call`, so the turn makes real
+versions. It imports, places the clip, cuts its pauses and makes it 9:16; captions are left out
+because they need the speech model.
+
 ### Profiling dev startup
 
 Run `vp run profile:startup` to capture the first 20 seconds of inherited Node processes under

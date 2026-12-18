@@ -82,7 +82,7 @@ it("shows the editor's pages and keeps Developer closed until its switch is on (
   expect(page.getByRole("tree", { name: "Developer settings" }).query()).toBeNull();
 
   // Browser tests run without the app's CSS, so the switch has no size to click.
-  await act(() => showDeveloper.element().click());
+  await act(() => (showDeveloper.element() as HTMLElement).click());
   const developerTree = page.getByRole("tree", { name: "Developer settings" });
   await expect.element(developerTree.getByRole("treeitem", { name: "Diffs" })).toBeVisible();
   await expect.element(developerTree.getByRole("treeitem", { name: "Keybindings" })).toBeVisible();
