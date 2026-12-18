@@ -1765,6 +1765,7 @@ export default function EditorPanel(props: {
       const confirmed =
         (await requestConfirmDialog("Discard this comment? Its note and marks will be lost.", {
           variant: "destructive",
+          confirmLabel: "Discard",
         })) ?? false;
       if (!confirmed) {
         noteRef.current?.focus({ preventScroll: true });

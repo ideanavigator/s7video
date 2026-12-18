@@ -42,10 +42,13 @@ const ADDED: Record<TrackKind, string> = {
   music: "Added music",
 };
 
-/** `m:ss` on the timeline, as the Editor shows a place: 1:33. */
+/** A place on the timeline as the player shows it: 1:33, or 1:02:05 from an hour up. */
 const clockAt = (frames: number, fps: EditRational) => {
   const seconds = Math.floor((frames * fps.den) / fps.num);
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  const ss = String(seconds % 60).padStart(2, "0");
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}:${ss}`;
+  const mm = String(Math.floor(seconds / 60) % 60).padStart(2, "0");
+  return `${Math.floor(seconds / 3600)}:${mm}:${ss}`;
 };
 
 /** A length in whole seconds, or tenths under ten: "14 s", "0.7 s". */
@@ -108,7 +111,7 @@ function itemPropsLine(document: EditDocument, itemId: string, props: EditItemPr
   if (props.text !== undefined || props.words !== undefined) return "Changed a caption's words";
   if (props.style !== undefined) return `Changed ${article(kind)} ${noun}'s look`;
   if (props.transform !== undefined) return `Moved or resized ${article(kind)} ${noun}`;
-  if (props.opacity !== undefined) return `Changed ${article(kind)} ${noun}'s see-through`;
+  if (props.opacity !== undefined) return `Changed ${article(kind)} ${noun}'s transparency`;
   if (props.label !== undefined) return `Renamed ${article(kind)} ${noun}`;
   if (props.linkId !== undefined) return `Linked ${article(kind)} ${noun}'s sound`;
   return `Changed ${article(kind)} ${noun}`;
@@ -190,13 +193,27 @@ function countedLine(document: EditDocument, ops: ReadonlyArray<EditOp>): string
   );
   const kind = kinds.size === 1 ? [...kinds][0] : "video";
   const noun = NOUN[kind ?? "video"].many;
+  // One place shared by every op (S splitting each clip under the playhead) keeps its time.
+  const at = (frames: ReadonlyArray<string | number>, frame: number, word = "at") =>
+    new Set(frames).size === 1 ? ` ${word} ${clockAt(frame, document.fps)}` : "";
   switch (first._tag) {
     case "moveItem":
-      return `Moved ${ops.length} ${noun}`;
+      return `Moved ${ops.length} ${noun}${at(
+        ops.map((op) => (op._tag === "moveItem" ? op.start : -1)),
+        first.start,
+        "to",
+      )}`;
     case "trimItem":
-      return `Trimmed ${ops.length} ${noun}`;
+      return `Trimmed ${ops.length} ${noun}${at(
+        ops.map((op) => (op._tag === "trimItem" ? `${op.edge}@${op.frame}` : "")),
+        first.frame,
+        "to",
+      )}`;
     case "splitItem":
-      return `Split ${ops.length} ${noun}`;
+      return `Split ${ops.length} ${noun}${at(
+        ops.map((op) => (op._tag === "splitItem" ? op.atFrame : -1)),
+        first.atFrame,
+      )}`;
     case "setItemProps":
       return `Changed ${ops.length} ${noun}`;
     case "deleteItem": {

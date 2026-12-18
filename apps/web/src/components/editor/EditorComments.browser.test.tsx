@@ -580,7 +580,7 @@ describe("Editor comments", () => {
     await vi.waitFor(() =>
       expect(confirm.request).toHaveBeenCalledWith(
         "Discard this comment? Its note and marks will be lost.",
-        { variant: "destructive" },
+        { variant: "destructive", confirmLabel: "Discard" },
       ),
     );
     await expect.element(note()).toHaveValue("cuts");

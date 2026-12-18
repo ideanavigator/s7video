@@ -468,6 +468,15 @@ export function VersionsTab(props: {
       return;
     }
     props.onShowCurrent();
+    // The server makes no version when the edit already matches (S7V-104 UX review).
+    if (result.value.revision === edit.snapshot.revision) {
+      toastManager.add({
+        type: "info",
+        title: `v${version.n} is already the same as the main version`,
+        description: "Nothing changed.",
+      });
+      return;
+    }
     // The new Main version is the newest, at the top of the list (S7V-104).
     window.requestAnimationFrame(() =>
       document.querySelector("[role=list][aria-label=Versions]")?.scrollTo({ top: 0 }),

@@ -15,6 +15,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import type { ProjectEditState, ProjectVersionsState } from "../../editor/editStore";
+import { toastManager } from "../ui/toast";
 
 const state = vi.hoisted(() => ({
   versions: { _tag: "loading" } as ProjectVersionsState,
@@ -453,6 +454,26 @@ describe("VersionsTab", () => {
       environmentId,
       input: { projectId, n: 1, baseRevision: 4 },
     });
+  });
+
+  // UX review: a version that matches the edit makes no new version, and says so.
+  it("says when Make main changes nothing", async () => {
+    setReady(LIST);
+    commands.restore.mockResolvedValueOnce({ _tag: "Success", value: { revision: 4 } });
+    using toast = vi.spyOn(toastManager, "add");
+    await using screen = await renderTab();
+    await screen
+      .getByRole("listitem")
+      .nth(2)
+      .getByRole("button", { name: "Make v1 the main version" })
+      .click();
+    await vi.waitFor(() =>
+      expect(toast).toHaveBeenCalledWith({
+        type: "info",
+        title: "v1 is already the same as the main version",
+        description: "Nothing changed.",
+      }),
+    );
   });
 
   // S7V-104 AC-2: the new Main version is the newest, so the list goes back to the top.

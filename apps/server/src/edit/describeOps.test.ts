@@ -82,6 +82,7 @@ const CASES: ReadonlyArray<readonly [EditOp, string]> = [
   [{ _tag: "deleteItem", itemIds: ["a"], ripple: false }, "Deleted a clip"],
   [{ _tag: "deleteItem", itemIds: ["a"], ripple: true }, "Deleted a clip and closed the gap"],
   [{ _tag: "setItemProps", itemId: "s", props: { gainDb: -6 } }, "Changed the volume"],
+  [{ _tag: "setItemProps", itemId: "a", props: { opacity: 0.5 } }, "Changed a clip's transparency"],
   [
     {
       _tag: "setItemProps",
@@ -129,10 +130,50 @@ describe("describeOps", () => {
 
   it("names a split's time at 29.97 fps too", () => {
     const ntsc = { num: 30000, den: 1001 };
-    // 1:33 at 29.97 fps is frame 2787 (93 s × 29.97).
+    // 93 s × 29.97 = 2787.2, so frame 2787 is still 1:32 and 2788 is the first at 1:33.
+    expect(describeOps([{ _tag: "splitItem", itemId: "b", atFrame: 2787 }], document(ntsc))).toBe(
+      "Split the clip at 1:32",
+    );
     expect(describeOps([{ _tag: "splitItem", itemId: "b", atFrame: 2788 }], document(ntsc))).toBe(
       "Split the clip at 1:33",
     );
+  });
+
+  it("says hours the way the player does", () => {
+    const op: EditOp = {
+      _tag: "insertItem",
+      trackId: "M1",
+      item: { id: "m", media: "whoosh", start: 30 * 3725, duration: 21, in: 0 },
+    };
+    expect(describeOps([op], document(), "timeline")).toBe("Added music at 1:02:05");
+  });
+
+  it("keeps the time when one press splits every clip under the playhead", () => {
+    const withMusic = document();
+    const bed = { id: "bed", media: "whoosh", start: 0, duration: 6000, in: 0 };
+    const tracks = withMusic.tracks.map((track) =>
+      track.kind === "music" ? { ...track, items: [bed] } : track,
+    );
+    expect(
+      describeOps(
+        [
+          { _tag: "splitItem", itemId: "b", atFrame: 3150 },
+          { _tag: "splitItem", itemId: "bed", atFrame: 3150 },
+        ],
+        { ...withMusic, tracks },
+        "timeline",
+      ),
+    ).toBe("Split 2 clips at 1:45");
+    expect(
+      describeOps(
+        [
+          { _tag: "trimItem", itemId: "b", edge: "end", frame: 3900 },
+          { _tag: "trimItem", itemId: "bed", edge: "end", frame: 3900 },
+        ],
+        { ...withMusic, tracks },
+        "timeline",
+      ),
+    ).toBe("Trimmed 2 clips to 2:10");
   });
 
   it("counts a group gesture in one line", () => {

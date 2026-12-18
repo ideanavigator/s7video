@@ -271,9 +271,9 @@ export function QueuedRunsControl({
                   <>
                     <Tooltip>
                       <TooltipTrigger render={<span className="flex shrink-0" />}>
-                        {/* s7video (S7V-104): an icon, like Edit beside it; the tooltip says what it does. */}
+                        {/* s7video (S7V-104): 28 px icons, like Edit beside it, with plain tooltips. */}
                         <Button
-                          size="icon-xs"
+                          size="icon-sm"
                           variant="ghost-muted"
                           aria-label="Send now"
                           disabled={item.runId === null || busyRunId !== null}
@@ -287,7 +287,7 @@ export function QueuedRunsControl({
                         </Button>
                       </TooltipTrigger>
                       <TooltipPopup>
-                        {`${workflow?.canSendNow ? "Start a turn with this message" : workflow?.promoteSkipsCompaction ? "Skip compaction and send this message" : "Send into the current turn"}${item.serverIndex === 0 && props.steerShortcutLabel ? ` (${props.steerShortcutLabel})` : ""}`}
+                        {`${workflow?.canSendNow || workflow?.promoteSkipsCompaction ? "Send now" : "Send now, while the assistant is still working"}${item.serverIndex === 0 && props.steerShortcutLabel ? ` (${props.steerShortcutLabel})` : ""}`}
                       </TooltipPopup>
                     </Tooltip>
                   </>
@@ -316,7 +316,7 @@ export function QueuedRunsControl({
                       {/* The span keeps the tooltip, and its reason, on a disabled button. */}
                       <TooltipTrigger render={<span className="flex shrink-0" />}>
                         <Button
-                          size="icon-xs"
+                          size="icon-sm"
                           variant="ghost-muted"
                           aria-label="Edit queued message"
                           disabled={
@@ -348,7 +348,7 @@ export function QueuedRunsControl({
                       <TooltipTrigger
                         render={
                           <Button
-                            size="icon-xs"
+                            size="icon-sm"
                             variant="ghost-muted"
                             aria-label="Remove queued message"
                             disabled={item.runId === null || busyRunId !== null}

@@ -210,7 +210,7 @@ export function Timeline(props: {
             tabIndex={0}
             data-testid="timeline-scroller"
             data-px-per-frame={snapshot.pxPerFrame}
-            className="relative min-h-0 flex-1 overflow-auto overscroll-contain bg-background outline-none select-none [contain:strict] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="peer relative min-h-0 flex-1 overflow-auto overscroll-contain bg-background outline-none select-none [contain:strict]"
           >
             <div
               ref={attachContent}
@@ -307,6 +307,12 @@ export function Timeline(props: {
               />
             </div>
           </div>
+          {/* The scroller's focus ring, drawn above its sticky ruler and track names (S7V-104). */}
+          <div
+            aria-hidden
+            data-testid="timeline-focus-ring"
+            className="pointer-events-none absolute inset-0 z-40 hidden ring-2 ring-ring ring-inset peer-focus-visible:block"
+          />
           {/*
           A refused drop says why over the clip lanes, under the ruler and beside the track names
           (S7V-106). The status area is always there, so its sentence is announced when it comes.

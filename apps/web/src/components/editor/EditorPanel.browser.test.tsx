@@ -2595,7 +2595,14 @@ describe("EditorPanel", () => {
           // T from anywhere in the Editor: here, a version row.
           (screen.getByRole("listitem").first().element() as HTMLElement).focus();
           await userEvent.keyboard("t");
-          expect(document.activeElement?.getAttribute("data-testid")).toBe("timeline-scroller");
+          const scroller = document.activeElement as HTMLElement;
+          expect(scroller.getAttribute("data-testid")).toBe("timeline-scroller");
+          // Its ring is drawn on all four sides, above the sticky ruler and track names.
+          const ring = document.querySelector<HTMLElement>("[data-testid=timeline-focus-ring]")!;
+          expect(getComputedStyle(ring).display).toBe("block");
+          expect(Number(getComputedStyle(ring).zIndex)).toBeGreaterThan(30);
+          const [box, drawn] = [scroller.getBoundingClientRect(), ring.getBoundingClientRect()];
+          expect([drawn.top, drawn.left, drawn.width]).toEqual([box.top, box.left, box.width]);
           // The timeline says so on hover.
           const hint = document.querySelector<HTMLElement>("[data-timeline-key-hint]")!;
           await userEvent.hover(hint);
