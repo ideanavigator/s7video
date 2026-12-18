@@ -123,6 +123,15 @@ test.describe("video project shell", () => {
     await expect
       .poll(() => NodeFS.existsSync(readme) && NodeFS.readFileSync(readme, "utf8"))
       .toBe(NOTE);
+
+    // A new chat in the project starts as a draft with the same video shell (S7V-102 AC-1).
+    await app.getByRole("button", { name: `New chat in ${VIDEO_PROJECT}` }).click();
+    await expect(app).toHaveURL(/\/draft\//);
+    await expect(
+      app.getByText("Tell me what to change, e.g. 'cut the pauses' or 'add captions'"),
+    ).toBeVisible();
+    const draft = codingControls(app);
+    for (const control of Object.values(draft)) await expect(control).toHaveCount(0);
   });
 
   test("should follow the project when switching chats, with screenshots for the UX review", async ({

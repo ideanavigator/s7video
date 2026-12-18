@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // S7V-149: a video project's page in the whole app: its chats, the new-chat box, the latest cut,
 // Media and the library, against the in-process environment.
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   type LibraryId,
@@ -9,6 +10,7 @@ import {
   type OrchestrationV2Command,
   type ProjectId,
   type VideoProjectSummary,
+  ThreadId,
   VIDEO_PROJECT_NAME_MAX,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -24,6 +26,7 @@ import { AppRoot } from "~/AppRoot";
 // The chat route loads ChatView lazily; importing it keeps its first transform out of the test.
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
@@ -315,6 +318,27 @@ describe("project page", () => {
     await panel().getByRole("button", { name: "Open editor" }).click();
     await expect.poll(() => router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/chat-notes`);
     await expect.element(page.getByRole("button", { name: "Close Editor" })).toBeInTheDocument();
+  });
+
+  it("Open editor should show the Editor when the chat was left on Notes", async () => {
+    using _environment = install().environment;
+    settings();
+    const saved = useRightPanelStore.getState();
+    using _panels = { [Symbol.dispose]: () => useRightPanelStore.setState(saved, true) };
+    // The latest chat was last left with Notes in front.
+    useRightPanelStore
+      .getState()
+      .open(scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("chat-notes")), "notes");
+    const { screen, router } = await openProject("Spring launch film");
+    await using _app = screen;
+    await panel().getByRole("button", { name: "Open editor" }).click();
+    await expect.poll(() => router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/chat-notes`);
+    await expect.element(page.getByRole("tab", { name: "Versions" })).toBeVisible();
+    expect(
+      useRightPanelStore.getState().byThreadKey[
+        scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("chat-notes")))
+      ]?.activeSurfaceId,
+    ).toBe("editor");
   });
 
   it("Change should link another library and say it applies to new chats", async () => {

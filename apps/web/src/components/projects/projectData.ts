@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: MIT
 // What the Projects page and the project page read (S7V-149): cards built from the project groups,
 // the video project summaries and the chats, and the actions both pages share.
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { getThreadSortTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import type { EnvironmentId, ProjectId, ScopedProjectRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 
 import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
+import { useRightPanelStore } from "../../rightPanelStore";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import {
   readThreadShells,
@@ -108,6 +109,10 @@ export function useOpenProjectEditor() {
         to: "/$environmentId/$threadId",
         params: { environmentId: latest.environmentId, threadId: latest.id },
       });
+      // The chat may have been left on another panel (Notes, Files); Open editor means the Editor.
+      useRightPanelStore
+        .getState()
+        .openEditor(scopeThreadRef(latest.environmentId, latest.id), projectRef.projectId);
       return;
     }
     const opened = await startChat(projectRef);
