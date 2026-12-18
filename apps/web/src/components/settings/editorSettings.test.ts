@@ -50,6 +50,7 @@ describe("settings search in the editor build (S7V-103)", () => {
     expect(found.map((item) => item.id)).toEqual(
       expect.arrayContaining(["editing-notifications", "speech-model", "storage-projects-folder"]),
     );
+    expect(found.find((item) => item.id === "archive")?.title).toBe("Archived chats");
   });
 
   it("finds Developer pages and rows once the switch is on", () => {

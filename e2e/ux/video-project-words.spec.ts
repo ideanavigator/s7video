@@ -28,7 +28,8 @@ useFreshHome();
 
 const SIZES = Object.keys(WINDOW_SIZES) as WindowSize[];
 const PROJECT = "Charger reel";
-const PROMPT = "Put my clip on the timeline and make it vertical";
+// Short, so a title that kept the attached clip's name would show it within 50 characters.
+const PROMPT = "Make it vertical";
 const REPLY = "This turn is a video replay.";
 const SECOND_PROMPT = "Trim the end";
 const ATTACHED_CLIP = "talking-head-01.mp4";
@@ -143,7 +144,7 @@ test.describe("video project words UX", () => {
     await expect(versions.locator('[data-version="2"]')).toBeInViewport();
 
     // AC-5: the chat is named from the prompt, not the clip attached to it.
-    await expect(recentRows(page).first()).toContainText("Put my clip on the timeline");
+    await expect(recentRows(page).first()).toContainText(PROMPT);
     await expect(recentRows(page).first()).not.toContainText("talking-head");
     await setup.context.close();
 
