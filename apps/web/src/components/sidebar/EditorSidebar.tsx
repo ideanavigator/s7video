@@ -231,10 +231,15 @@ function PinnedProjectRow(props: {
           }
         }}
       >
-        <ProjectSwatch project={group} />
-        <span className="min-w-0 flex-1 truncate" dir={textDirection(group.displayName)}>
-          {group.displayName}
-        </span>
+        <Tooltip>
+          <TooltipTrigger render={<span className="flex min-w-0 flex-1 items-center gap-2" />}>
+            <ProjectSwatch project={group} shape="folder" />
+            <span className="min-w-0 flex-1 truncate" dir={textDirection(group.displayName)}>
+              {group.displayName}
+            </span>
+          </TooltipTrigger>
+          <TooltipPopup side="right">Project · {group.displayName}</TooltipPopup>
+        </Tooltip>
         {props.canUnpin ? (
           <span className="flex shrink-0 items-center opacity-0 transition-opacity group-hover/pinned-row:opacity-100 group-focus-within/pinned-row:opacity-100">
             <Tooltip>

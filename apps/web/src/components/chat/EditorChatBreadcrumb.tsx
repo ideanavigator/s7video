@@ -9,6 +9,7 @@ import { Link } from "@tanstack/react-router";
 import { ChevronLeftIcon, SquarePenIcon } from "lucide-react";
 
 import { useProjectPageKey } from "~/hooks/useProjectPageKey";
+import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { ProjectSwatch } from "../ProjectSwatch";
 import { Button } from "../ui/button";
@@ -23,8 +24,10 @@ import { EDITOR_SIDEBAR_PATHS } from "../sidebar/EditorSidebar.logic";
 /** Set on the breadcrumb's `WorkspaceBreadcrumb` so the lead below can give way to the chat name. */
 export const CHAT_BREADCRUMB_CONTAINER = "@container/chat-breadcrumb";
 
+// When a link shrinks to its icon, a pseudo-element reaches over the gap after it (not the item
+// before it, which the breadcrumb clips) so the target stays 28x28 without moving the layout.
 const LINK_CLASS_NAME =
-  "inline-flex min-h-7 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+  "relative inline-flex min-h-7 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 export function EditorChatBreadcrumbLead(props: { readonly project: EnvironmentProject }) {
   const { project } = props;
@@ -34,7 +37,15 @@ export function EditorChatBreadcrumbLead(props: { readonly project: EnvironmentP
       <WorkspaceBreadcrumbItem>
         <Tooltip>
           <TooltipTrigger
-            render={<Link to={EDITOR_SIDEBAR_PATHS.projects} className={LINK_CLASS_NAME} />}
+            render={
+              <Link
+                to={EDITOR_SIDEBAR_PATHS.projects}
+                className={cn(
+                  LINK_CLASS_NAME,
+                  "@max-xl/chat-breadcrumb:before:absolute @max-xl/chat-breadcrumb:before:inset-y-0 @max-xl/chat-breadcrumb:before:left-0 @max-xl/chat-breadcrumb:before:-right-3",
+                )}
+              />
+            }
           >
             <ChevronLeftIcon
               aria-hidden
@@ -59,7 +70,10 @@ export function EditorChatBreadcrumbLead(props: { readonly project: EnvironmentP
                 to="/projects/$projectKey"
                 params={{ projectKey }}
                 aria-label={`Open project ${project.title}`}
-                className={LINK_CLASS_NAME}
+                className={cn(
+                  LINK_CLASS_NAME,
+                  "@max-sm/chat-breadcrumb:before:absolute @max-sm/chat-breadcrumb:before:inset-y-0 @max-sm/chat-breadcrumb:before:left-0 @max-sm/chat-breadcrumb:before:-right-4 @max-sm/chat-breadcrumb:before:z-10",
+                )}
               />
             }
           >

@@ -206,6 +206,14 @@ describe("editor sidebar", () => {
         LONG_TITLE,
       ]);
     expect(recentTitles()).not.toContain(PINNED_CHAT);
+    // Under Pinned, a project is a folder in its colour and a chat a square.
+    const pinnedSwatch = (name: RegExp) =>
+      pinnedTree()
+        .getByRole("treeitem", { name })
+        .element()
+        .querySelector("[data-project-swatch]")!;
+    expect(pinnedSwatch(/^Spring launch film, project$/).tagName.toLowerCase()).toBe("svg");
+    expect(pinnedSwatch(new RegExp(`^${PINNED_CHAT}`)).tagName.toLowerCase()).toBe("span");
 
     // Each chat carries its project's stored colour.
     const founderRow = recents().getByRole("treeitem", { name: /^Captions in brand font/ });
@@ -275,6 +283,9 @@ describe("editor sidebar", () => {
     await expect.element(row).toBeVisible();
     await page.elementLocator(row.element().querySelector("[data-project-swatch]")!).hover();
     await expect.poll(() => tip("Product teaser")?.isConnected).toBe(true);
+
+    await pinnedTree().getByText("Spring launch film").hover();
+    await expect.poll(() => tip("Project · Spring launch film")?.isConnected).toBe(true);
 
     const working = recents().getByRole("treeitem", { name: /^Client notes on v12/ });
     await page.elementLocator(working.element().querySelector("span.truncate")!).hover();

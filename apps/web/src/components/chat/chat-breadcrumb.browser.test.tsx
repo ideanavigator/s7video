@@ -113,6 +113,20 @@ describe("chat breadcrumb", () => {
     );
     expect(visuallyHidden(textChild(projects.element(), "Projects"))).toBe(true);
     expect(visuallyHidden(textChild(project.element(), "Spring launch film"))).toBe(true);
+    // Each icon's target is 28x28, reaching over the gap after it.
+    for (const link of [projects, project]) {
+      const box = link.element().getBoundingClientRect();
+      expect(box.height).toBeGreaterThanOrEqual(28);
+      // The icon's own box stays narrow, so the layout does not move.
+      expect(box.width).toBeLessThan(28);
+      for (const x of [box.left + 1, box.left + 27]) {
+        const hit = document.elementFromPoint(x, box.top + box.height / 2);
+        expect(
+          hit?.closest("a"),
+          `${link.element().getAttribute("aria-label") ?? "Projects"} at +${Math.round(x - box.left)}`,
+        ).toBe(link.element());
+      }
+    }
     // The whole chat name shows.
     const title = breadcrumb().getByText(CHAT_TITLE).element() as HTMLElement;
     expect(title.scrollWidth).toBeLessThanOrEqual(title.clientWidth);
