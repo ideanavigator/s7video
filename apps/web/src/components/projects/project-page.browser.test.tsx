@@ -1,0 +1,312 @@
+// SPDX-FileCopyrightText: 2026 s7video contributors
+// SPDX-License-Identifier: MIT
+// S7V-149: a video project's page in the whole app: its chats, the new-chat box, the latest cut,
+// Media and the library, against the in-process environment.
+import { createMemoryHistory } from "@tanstack/react-router";
+import {
+  type LibraryId,
+  type LibrarySummary,
+  type OrchestrationV2Command,
+  type ProjectId,
+  type VideoProjectSummary,
+  WS_METHODS,
+} from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
+
+import { AppRoot } from "~/AppRoot";
+// The chat route loads ChatView lazily; importing it keeps its first transform out of the test.
+import "~/components/ChatView";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { getRouter } from "~/router";
+import {
+  ENVIRONMENT_ID,
+  dispatchedCommands,
+  emitShell,
+  fakeThreadShell,
+  installFakeEnvironment,
+  type FakeDriver,
+} from "../../../test/fakeEnvironment";
+import { render } from "../../../test/render";
+import {
+  CHATS,
+  FOUNDER,
+  LIBRARIES,
+  NORTHWIND,
+  SPRING,
+  SPRING_MEDIA,
+  SUMMARIES,
+  TEASER,
+  VERSIONS,
+  VIDEO_PROJECTS,
+  WEBSITE,
+  videoProjectRpc,
+} from "../../../test/videoProjectFixtures";
+
+vi.mock(
+  "../../../../../packages/client-runtime/src/connection/driver.ts",
+  async (importOriginal) => {
+    const [actual, { fakeDriver }, Layer] = await Promise.all([
+      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+      import("../../../test/fakeEnvironment"),
+      import("effect/Layer"),
+    ]);
+    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+  },
+);
+
+vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
+  ...(await original()),
+  trackRpcRequestSent: () => {},
+}));
+
+let shellSequence = 1_000;
+
+/** One environment per file, as the in-process connection keeps its first fixture. */
+function install() {
+  const state: { summaries: VideoProjectSummary[]; libraries: LibrarySummary[] } = {
+    summaries: [...SUMMARIES],
+    libraries: [...LIBRARIES],
+  };
+  const calls = {
+    links: [] as Array<{ readonly projectId: ProjectId; readonly libraryId: LibraryId | null }>,
+    descriptions: [] as Array<{ readonly projectId: ProjectId; readonly description: string }>,
+    mutations: [] as Array<Record<string, unknown>>,
+  };
+  const environment = installFakeEnvironment(CHATS, {
+    projects: [...VIDEO_PROJECTS, WEBSITE],
+    serverConfig: (config) => ({
+      ...config,
+      environment: {
+        ...config.environment,
+        capabilities: { ...config.environment.capabilities, projectOrganization: true },
+      },
+    }),
+    onDispatch: (command: OrchestrationV2Command) => {
+      if (command.type !== "thread.create") return;
+      void emitShell({
+        kind: "thread.updated",
+        sequence: ++shellSequence,
+        location: "active",
+        thread: fakeThreadShell({
+          id: command.threadId,
+          title: command.title,
+          projectId: command.projectId,
+          runs: [],
+          items: [],
+        }),
+      });
+    },
+    rpc: videoProjectRpc(state, {
+      [WS_METHODS.libraryLinkProject]: (input: {
+        readonly projectId: ProjectId;
+        readonly libraryId: LibraryId | null;
+      }) => {
+        calls.links.push(input);
+        state.summaries = state.summaries.map((summary) =>
+          summary.projectId === input.projectId
+            ? { ...summary, libraryId: input.libraryId }
+            : summary,
+        );
+        return Effect.succeed({ libraryId: input.libraryId });
+      },
+      [WS_METHODS.videoProjectSetDescription]: (input: {
+        readonly projectId: ProjectId;
+        readonly description: string;
+      }) => {
+        calls.descriptions.push(input);
+        state.summaries = state.summaries.map((summary) =>
+          summary.projectId === input.projectId
+            ? { ...summary, description: input.description }
+            : summary,
+        );
+        return Effect.succeed(state.summaries.find((s) => s.projectId === input.projectId)!);
+      },
+      [WS_METHODS.projectsMutate]: (input: Record<string, unknown>) => {
+        calls.mutations.push(input);
+        return Effect.never;
+      },
+    }),
+  });
+  return { environment, calls };
+}
+
+function settings() {
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+}
+
+/** Opens a project's page the way an editor does: from its card on Projects. */
+async function openProject(name: string, viewport: readonly [number, number] = [1440, 900]) {
+  await page.viewport(...viewport);
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/projects"] }));
+  await router.load();
+  const container = document.createElement("div");
+  container.style.cssText = `height: ${viewport[1]}px; width: ${viewport[0]}px;`;
+  const screen = await render(<AppRoot router={router} />, { container, router: false });
+  await main().getByRole("link", { name }).click();
+  await expect.element(main().getByRole("heading", { name, level: 1 })).toBeVisible();
+  return { screen, router };
+}
+
+const main = () => page.getByRole("main");
+const panel = () => main().getByRole("complementary", { name: "Project" });
+const chatTitles = () =>
+  [...document.querySelectorAll<HTMLElement>("[data-project-chat]")].map(
+    (row) => row.querySelector(".truncate")?.textContent ?? "",
+  );
+
+describe("project page", () => {
+  it("shows its name, description, new-chat box and chats newest first", async () => {
+    using _environment = install().environment;
+    settings();
+    const { screen } = await openProject("Spring launch film");
+    await using _app = screen;
+
+    await expect.element(main().getByRole("link", { name: "All projects" })).toBeVisible();
+    await expect.element(main().getByText("Brand film for the spring launch")).toBeVisible();
+    await expect
+      .element(main().getByRole("textbox", { name: "Start a new chat in this project" }))
+      .toBeVisible();
+    await expect.poll(chatTitles).toEqual(["Client notes on v12", "Remove the silences"]);
+    // Each chat's line is the change its latest version made.
+    const rows = document.querySelectorAll<HTMLElement>("[data-project-chat]");
+    expect(rows[0]!.textContent).toContain(`${VERSIONS[0]!.changes[0]} (v14)`);
+    expect(rows[1]!.textContent).toContain("Removed 41 pauses (v2)");
+  });
+
+  it("shows the latest cut, Media and the library beside the chats", async () => {
+    using _environment = install().environment;
+    settings();
+    const { screen } = await openProject("Spring launch film");
+    await using _app = screen;
+
+    const latest = panel().getByRole("region", { name: "Latest cut" });
+    await expect.element(latest.getByText("Latest cut: v14")).toBeVisible();
+    expect(latest.element().textContent).toContain("Main");
+    expect(latest.element().textContent).toContain("14 versions · 3 open comments");
+    await expect.element(latest.getByRole("button", { name: "Open editor" })).toBeVisible();
+
+    const media = panel().getByRole("region", { name: "Media" });
+    await expect.element(media.getByText("4 files")).toBeVisible();
+    const shown = SPRING_MEDIA.items.slice(0, 3).map((item) => item.label);
+    for (const label of shown) expect(media.element().textContent).toContain(label);
+    expect(media.element().textContent).not.toContain("logo-sting.mov");
+    expect(media.element().textContent).toContain("0:30");
+
+    const library = panel().getByRole("region", { name: "Library" });
+    await expect.element(library.getByText("Library: Acme Studio")).toBeVisible();
+    await expect.element(library.getByRole("button", { name: "Change library" })).toBeVisible();
+    await expect.element(library.getByRole("img", { name: "Brand colours" })).toBeVisible();
+  });
+
+  it("sending from the new-chat box should make a chat in this project and open it", async () => {
+    using _environment = install().environment;
+    settings();
+    const { screen, router } = await openProject("Spring launch film");
+    await using _app = screen;
+    await main()
+      .getByRole("textbox", { name: "Start a new chat in this project" })
+      .fill("Cut the pauses");
+    await userEvent.keyboard("{Enter}");
+
+    await expect
+      .poll(() => dispatchedCommands().filter((command) => command.type === "message.dispatch"))
+      .toEqual([expect.objectContaining({ text: "Cut the pauses" })]);
+    const created = dispatchedCommands().find((command) => command.type === "thread.create");
+    expect(created).toEqual(expect.objectContaining({ projectId: SPRING.id }));
+    await expect
+      .poll(() => router.state.location.pathname)
+      .toBe(
+        `/${ENVIRONMENT_ID}/${created !== undefined && "threadId" in created ? created.threadId : ""}`,
+      );
+  });
+
+  it("Open editor should open the project's most recent chat", async () => {
+    using _environment = install().environment;
+    settings();
+    const { screen, router } = await openProject("Spring launch film");
+    await using _app = screen;
+    await panel().getByRole("button", { name: "Open editor" }).click();
+    await expect.poll(() => router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/chat-notes`);
+  });
+
+  it("Change should link another library and say it applies to new chats", async () => {
+    const { environment, calls } = install();
+    using _environment = environment;
+    settings();
+    const { screen } = await openProject("Spring launch film");
+    await using _app = screen;
+    const library = panel().getByRole("region", { name: "Library" });
+    await library.getByRole("button", { name: "Change library" }).click();
+    await library.getByRole("combobox", { name: "Library" }).click();
+    await page.getByRole("option", { name: /^Northwind client/ }).click();
+
+    await expect.poll(() => calls.links).toEqual([{ projectId: SPRING.id, libraryId: NORTHWIND }]);
+    await expect.element(library.getByText("Library: Northwind client")).toBeVisible();
+    await expect
+      .element(library.getByRole("status"))
+      .toHaveTextContent("The change applies to new chats in this project.");
+  });
+
+  it("should show No library · Link one for unlinked projects", async () => {
+    using _environment = install().environment;
+    settings();
+    const { screen } = await openProject(TEASER.title);
+    await using _app = screen;
+    const library = panel().getByRole("region", { name: "Library" });
+    await expect.element(library.getByText("No library")).toBeVisible();
+    await expect.element(library.getByRole("button", { name: "Link one" })).toBeVisible();
+    // No chats yet: it says what to type.
+    await expect.element(main().getByText(/No chats yet/)).toBeVisible();
+  });
+
+  it("should save a one-line description", async () => {
+    const { environment, calls } = install();
+    using _environment = environment;
+    settings();
+    const { screen } = await openProject(FOUNDER.title);
+    await using _app = screen;
+    await main().getByRole("button", { name: "Add a description" }).click();
+    await main().getByRole("textbox", { name: "Description" }).fill("Interview with our founder");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => calls.descriptions)
+      .toEqual([{ projectId: FOUNDER.id, description: "Interview with our founder" }]);
+    await expect.element(main().getByText("Interview with our founder")).toBeVisible();
+  });
+
+  it("should archive from the More menu once confirmed", async () => {
+    const { environment, calls } = install();
+    using _environment = environment;
+    settings();
+    const { screen } = await openProject("Spring launch film");
+    await using _app = screen;
+    await main().getByRole("button", { name: "More for this project" }).click();
+    await page.getByRole("menuitem", { name: "Archive" }).click();
+    const confirm = page.getByRole("alertdialog");
+    await expect.element(confirm.getByText("Archive Spring launch film?")).toBeVisible();
+    await confirm.getByRole("button", { name: "Archive" }).click();
+    await expect
+      .poll(() => calls.mutations)
+      .toEqual([
+        expect.objectContaining({ type: "project.update", projectId: SPRING.id, archived: true }),
+      ]);
+  });
+
+  it("All projects should go back to the grid", async () => {
+    using _environment = install().environment;
+    settings();
+    const { screen, router } = await openProject("Spring launch film", [1180, 760]);
+    await using _app = screen;
+    await main().getByRole("link", { name: "All projects" }).click();
+    await expect.poll(() => router.state.location.pathname).toBe("/projects");
+  });
+});

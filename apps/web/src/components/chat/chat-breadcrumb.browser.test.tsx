@@ -166,14 +166,13 @@ describe("chat breadcrumb", () => {
     using _environment = install();
     const { screen, router } = await mountChat();
     await using _app = screen;
-    // Both stand in with the projects list until S7V-149 builds the pages.
+    // The Projects page and the project's page (S7V-149).
     await breadcrumb().getByRole("link", { name: "Projects" }).click();
-    await expect.poll(() => router.state.location.pathname).toBe("/settings/projects");
+    await expect.poll(() => router.state.location.pathname).toBe("/projects");
     await router.history.back();
     await expect.poll(() => router.state.location.pathname).toBe(CHAT_PATH);
     await breadcrumb().getByRole("link", { name: "Open project Spring launch film" }).click();
-    await expect.poll(() => router.state.location.pathname).toBe("/settings/projects");
-    expect(router.state.location.search).toMatchObject({ project: expect.any(String) });
+    await expect.poll(() => router.state.location.pathname).toMatch(/^\/projects\/.+/);
   });
 
   it("should start a new chat in the project", async () => {

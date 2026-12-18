@@ -73,10 +73,13 @@ import {
   MonitorIcon,
   PinIcon,
   PinOffIcon,
+  PlusIcon,
   SquarePenIcon,
   TextSearchIcon,
 } from "lucide-react";
 import { useCommentCommand } from "../editor/commentCommand";
+import { useEditorShell } from "../editorShell";
+import { openNewVideoProjectDialog } from "./projects/newVideoProjectDialogStore";
 import { openThreadFind } from "./chat/threadFindStore";
 import {
   useDeferredValue,
@@ -388,6 +391,7 @@ function OpenCommandPaletteDialog(props: {
 }) {
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
+  const editorShell = useEditorShell();
   const { openChildSearch, setOpen } = props;
   // Keyed by palette session: the intent and restored search only seed this
   // mount, and closing must not change what the closing palette shows.
@@ -1454,17 +1458,39 @@ function OpenCommandPaletteDialog(props: {
   });
 
   if (newProjectEnvironmentOptions.length > 0) {
-    actionItems.push({
-      kind: "action",
-      value: "action:new-project",
-      searchTerms: ["new project", "create project", "empty", "repository", "repo", "git init"],
-      title: "New project",
-      icon: <FolderGit2Icon className={ITEM_ICON_CLASS} />,
-      keepOpen: true,
-      run: async () => {
-        openNewProjectFlow();
-      },
-    });
+    actionItems.push(
+      editorShell
+        ? {
+            // s7video (S7V-149, S7V-103 AC-1): a video project, in editing words.
+            kind: "action",
+            value: "action:new-video-project",
+            searchTerms: ["new video project", "new project", "create project", "video"],
+            title: "New video project",
+            icon: <PlusIcon className={ITEM_ICON_CLASS} />,
+            run: async () => {
+              setOpen(false);
+              openNewVideoProjectDialog();
+            },
+          }
+        : {
+            kind: "action",
+            value: "action:new-project",
+            searchTerms: [
+              "new project",
+              "create project",
+              "empty",
+              "repository",
+              "repo",
+              "git init",
+            ],
+            title: "New project",
+            icon: <FolderGit2Icon className={ITEM_ICON_CLASS} />,
+            keepOpen: true,
+            run: async () => {
+              openNewProjectFlow();
+            },
+          },
+    );
   }
 
   const addProjectAction: CommandPaletteActionItem = {
@@ -1496,7 +1522,8 @@ function OpenCommandPaletteDialog(props: {
       openAddProjectFlow();
     },
   };
-  actionItems.push(addProjectAction);
+  // Folders and Git sources show only in code set-ups or with the Developer setting on (S7V-149).
+  if (!editorShell) actionItems.push(addProjectAction);
 
   actionItems.push(changeThemeItem);
   actionItems.push(changeAppearanceItem);

@@ -1,8 +1,24 @@
 // SPDX-FileCopyrightText: 2026 s7video contributors
 // SPDX-License-Identifier: MIT
-// The sidebar's Projects row (S7V-148) leads here. Until S7V-149 builds the Projects page, the
-// projects list in Settings stands in.
-import { createFileRoute, redirect } from "@tanstack/react-router";
+// The Projects page (S7V-149). Code set-ups, and the editor with the Developer setting on, keep
+// T3 Code's projects list in Settings.
+import { Navigate, createFileRoute, redirect } from "@tanstack/react-router";
+
+import { ProjectsPage } from "../components/projects/ProjectsGrid";
+import { useEditorShell } from "../editorShell";
+
+function ProjectsRouteView() {
+  if (!useEditorShell()) {
+    return (
+      <Navigate
+        to="/settings/projects"
+        search={{ project: undefined, machine: undefined }}
+        replace
+      />
+    );
+  }
+  return <ProjectsPage />;
+}
 
 export const Route = createFileRoute("/projects/")({
   beforeLoad: async ({ context }) => {
@@ -12,10 +28,6 @@ export const Route = createFileRoute("/projects/")({
     ) {
       throw redirect({ to: "/pair", replace: true });
     }
-    throw redirect({
-      to: "/settings/projects",
-      search: { project: undefined, machine: undefined },
-      replace: true,
-    });
   },
+  component: ProjectsRouteView,
 });

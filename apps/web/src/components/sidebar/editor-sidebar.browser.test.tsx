@@ -324,21 +324,22 @@ describe("editor sidebar", () => {
           params: { environmentId: ENVIRONMENT_ID, threadId: ThreadId.make("chat-spring") },
         }),
       );
-    // Projects stands in with the projects list until S7V-149.
+    // Projects opens the Projects page (S7V-149); Libraries opens the Libraries page (S7V-151).
     await sidebar().getByRole("link", { name: "Projects" }).click();
-    await expect.poll(() => router.state.location.pathname).toBe("/settings/projects");
+    await expect.poll(() => router.state.location.pathname).toBe("/projects");
     await backToChat();
     await sidebar().getByRole("link", { name: "Libraries" }).click();
     await expect.poll(() => router.state.location.pathname).toMatch(/^\/libraries\/?$/u);
     await backToChat();
-    // Pinned projects open the project's page (Settings until S7V-149).
+    // Pinned projects open the project's page.
     await sidebar().getByRole("treeitem", { name: "Spring launch film, project" }).click();
-    await expect.poll(() => router.state.location.pathname).toBe("/settings/projects");
+    await expect.poll(() => router.state.location.pathname).toMatch(/^\/projects\/.+/);
     await backToChat();
-    // New video project and Search open the palette.
+    // New video project opens its dialog (S7V-149); Search opens the palette.
     await sidebar().getByRole("button", { name: "New video project" }).first().click();
-    await expect.element(page.getByRole("dialog")).toBeVisible();
+    await expect.element(page.getByRole("dialog", { name: "New video project" })).toBeVisible();
     await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
     await sidebar()
       .getByRole("button", { name: /^Search/ })
       .click();

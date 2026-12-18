@@ -11,10 +11,7 @@ import { filterSidebarV2VisibleThreads } from "../Sidebar.logic";
 /** Recents show this many chats, and each "Show more" this many again. */
 export const RECENTS_PAGE_SIZE = 15;
 
-/**
- * Where the top rows lead. `/projects` and `/libraries` redirect into Settings until S7V-149 and
- * S7V-151 give them their own pages.
- */
+/** Where the top rows lead. `/libraries` redirects to Projects until S7V-151 gives it a page. */
 export const EDITOR_SIDEBAR_PATHS = { projects: "/projects", libraries: "/libraries" } as const;
 
 export type RecentChatInput = Pick<
