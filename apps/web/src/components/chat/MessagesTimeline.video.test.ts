@@ -44,7 +44,7 @@ const work = (
 const videoTool = (id: string, second: number, tool: string, failed = false) =>
   work(id, second, {
     label: tool,
-    itemType: "dynamic_tool_call",
+    itemType: "dynamic_tool",
     toolData: { toolName: `t3-code.${tool}` },
     toolLifecycleStatus: failed ? "failed" : "completed",
   });

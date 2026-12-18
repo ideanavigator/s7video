@@ -1,11 +1,14 @@
 import { AuthEnvironmentMaintainScope } from "@t3tools/contracts";
+import { BRAND } from "@t3tools/shared/brand";
 
+import { useClientSettings } from "~/hooks/useSettings";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { usePeerLinkHosts } from "~/state/peerLinks";
 import { useEnvironmentScope } from "~/state/session";
 import { offeredUsageData } from "./PrivacySettings.logic";
 import { isProviderSettingsEnvironmentAvailable } from "./ProviderSettingsPanel.logic";
+import { editorSearchItems } from "./editorSettings";
 import type { SettingsScopeSearch } from "./settingsScope";
 import {
   filterAvailableSettingsSearchItems,
@@ -43,7 +46,8 @@ export function useAvailableSettingsSearchItems(scopeSearch: SettingsScopeSearch
   const localEnvironmentDisabled = isLocalEnvironmentDisabled() === true;
   const canManageLocalBackend = !localEnvironmentDisabled && canMaintain;
 
-  return filterAvailableSettingsSearchItems({
+  const developerOn = useClientSettings((settings) => settings.showDeveloperSettings);
+  const available = filterAvailableSettingsSearchItems({
     localEnvironmentDisabled,
     hasEnvironment,
     hasProviderSettingsEnvironment,
@@ -53,4 +57,5 @@ export function useAvailableSettingsSearchItems(scopeSearch: SettingsScopeSearch
     hasPeerLinkHost,
     hasUsageDataSharing,
   });
+  return BRAND.features.editorShell ? editorSearchItems(available, developerOn) : available;
 }
