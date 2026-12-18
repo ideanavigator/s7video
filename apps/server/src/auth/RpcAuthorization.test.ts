@@ -414,7 +414,7 @@ it.effect("denies manual cleanup before the handler without settings permission"
 );
 
 it("lets readers follow the media library but only operators import or relink", () => {
-  for (const method of [WS_METHODS.mediaList, WS_METHODS.mediaSubscribe]) {
+  for (const method of [WS_METHODS.mediaList, WS_METHODS.mediaSubscribe, WS_METHODS.mediaSearch]) {
     expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
   }
   for (const method of [

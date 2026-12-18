@@ -8,6 +8,7 @@ import {
   ENGINE_RPC_ERROR_CODES,
   EngineError,
   EngineJobId,
+  MEDIA_SEARCH_LIMIT,
   type MediaFilmstripInput,
   type MediaPeaksInput,
   type MediaProbeResult,
@@ -319,6 +320,22 @@ const fileState = (file: string) => {
   return { bytes: NodeFS.readFileSync(file), mtimeMs: info.mtimeMs, ino: info.ino };
 };
 
+/** edit.json, project.json and every history file, by path: what an edit write would change. */
+const editState = (root: string) => {
+  const files = ["edit.json", "project.json"];
+  const history = NodePath.join(root, ".s7history");
+  if (NodeFS.existsSync(history)) {
+    for (const entry of NodeFS.readdirSync(history, { recursive: true, encoding: "utf8" })) {
+      if (NodeFS.statSync(NodePath.join(history, entry)).isFile()) {
+        files.push(NodePath.join(".s7history", entry));
+      }
+    }
+  }
+  return Object.fromEntries(
+    files.toSorted().map((file) => [file, NodeFS.readFileSync(NodePath.join(root, file), "utf8")]),
+  );
+};
+
 describe("MediaLibraryService", () => {
   it.effect("fingerprint hashes first and last MiB plus size", () =>
     Effect.gen(function* () {
@@ -484,6 +501,57 @@ describe("MediaLibraryService", () => {
         assert.equal(fake.probed.length, probed);
         assert.equal(fake.proxies.length, proxies);
         assert.equal(fake.mediaData.length, mediaData);
+      }),
+    ),
+  );
+
+  it.effect("search leaves an edit changed outside the app, or a broken one, as it is", () =>
+    withLibrary(({ projectId, root, desktop, library }) =>
+      Effect.gen(function* () {
+        yield* library.import({
+          projectId,
+          sourcePath: writeClip(desktop, "Founder Interview.mp4"),
+          mode: "reference",
+        });
+        const edit = editJson(root);
+        // As an agent or a turn revert writing the file directly would; a read records this.
+        const renamed = edit.media.map((media) => ({ ...media, label: "Renamed outside.mp4" }));
+        NodeFS.writeFileSync(
+          NodePath.join(root, "edit.json"),
+          JSON.stringify({ ...edit, media: renamed }, null, 2),
+        );
+        const changed = editState(root);
+        const found = yield* library.search({ query: "outside" });
+        assert.deepEqual(
+          found.matches.map((match) => match.label),
+          ["Renamed outside.mp4"],
+        );
+        assert.deepEqual(editState(root), changed);
+
+        // A read would put the last accepted edit back over this one.
+        NodeFS.writeFileSync(NodePath.join(root, "edit.json"), "{ broken");
+        const broken = editState(root);
+        assert.deepEqual(yield* library.search({ query: "" }), { matches: [], truncated: false });
+        assert.deepEqual(editState(root), broken);
+      }),
+    ),
+  );
+
+  it.effect("search says when more files match than it returns", () =>
+    withLibrary(({ projectId, desktop, library }) =>
+      Effect.gen(function* () {
+        for (let index = 0; index <= MEDIA_SEARCH_LIMIT; index += 1) {
+          yield* library.import({
+            projectId,
+            sourcePath: writeClip(desktop, `Take ${index}.mp4`, index, 64 * 1024),
+            mode: "reference",
+          });
+        }
+        const all = yield* library.search({ query: "take" });
+        assert.lengthOf(all.matches, MEDIA_SEARCH_LIMIT);
+        assert.isTrue(all.truncated);
+        const one = yield* library.search({ query: "take 7" });
+        assert.isFalse(one.truncated);
       }),
     ),
   );

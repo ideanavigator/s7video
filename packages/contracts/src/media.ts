@@ -77,7 +77,7 @@ export type MediaLibraryInput = typeof MediaLibraryInput.Type;
 export const MediaSearchInput = Schema.Struct({
   query: Schema.String.check(Schema.isMaxLength(200)),
   /** Every project when absent. */
-  projectIds: Schema.optionalKey(Schema.Array(ProjectId)),
+  projectIds: Schema.optionalKey(Schema.Array(ProjectId).check(Schema.isMaxLength(500))),
 });
 export type MediaSearchInput = typeof MediaSearchInput.Type;
 
@@ -94,6 +94,8 @@ export type MediaSearchMatch = typeof MediaSearchMatch.Type;
 
 export const MediaSearchResult = Schema.Struct({
   matches: Schema.Array(MediaSearchMatch),
+  /** More matched than `MEDIA_SEARCH_LIMIT`; only the first ones came back. */
+  truncated: Schema.Boolean,
 });
 export type MediaSearchResult = typeof MediaSearchResult.Type;
 

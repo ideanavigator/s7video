@@ -121,8 +121,9 @@ export class MediaLibraryService extends Context.Service<
     ) => Effect.Effect<MediaImportResult, MediaLibraryError>;
     readonly list: (projectId: ProjectId) => Effect.Effect<MediaLibrarySnapshot, MediaLibraryError>;
     /**
-     * Media whose file name holds every word of the query, across video projects (S7V-152). Reads
-     * each `edit.json` only: unlike `list`, it starts no proxy or waveform work.
+     * Media whose file name holds every word of the query, across video projects that are not
+     * archived (S7V-152). It only reads each `edit.json` (`EditDocumentService.peek`): unlike
+     * `list`, it records nothing and starts no proxy or waveform work.
      */
     readonly search: (input: MediaSearchInput) => Effect.Effect<MediaSearchResult>;
     /** The current list, then a new one after every edit, copy or proxy change. */
@@ -642,26 +643,36 @@ const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibr
 
   const search: MediaLibraryService["Service"]["search"] = Effect.fn("MediaLibraryService.search")(
     function* (input) {
+      if (input.projectIds?.length === 0) return { matches: [], truncated: false };
       const words = foldSearchQuery(input.query).split(" ").filter(Boolean);
-      const wanted = input.projectIds === undefined ? null : new Set(input.projectIds);
-      const snapshot = yield* projects.snapshot.pipe(Effect.option);
-      if (Option.isNone(snapshot)) return { matches: [] };
-      const matches: MediaSearchMatch[] = [];
-      for (const project of snapshot.value.projects) {
-        if (matches.length >= MEDIA_SEARCH_LIMIT) break;
-        if (wanted !== null && !wanted.has(project.id)) continue;
-        // Code projects have no edit; a project that cannot be read is left out, not an error.
-        const read = yield* readDocument(project.id).pipe(Effect.option);
-        if (Option.isNone(read)) continue;
-        for (const media of read.value.document.media) {
-          const label = media.label ?? media.id;
-          const folded = foldSearchQuery(label);
-          if (!words.every((word) => folded.includes(word))) continue;
-          matches.push({ projectId: project.id, mediaId: media.id, label, kind: media.kind });
-          if (matches.length >= MEDIA_SEARCH_LIMIT) break;
-        }
-      }
-      return { matches };
+      const shells = yield* projects
+        .listShells(input.projectIds === undefined ? undefined : { projectIds: input.projectIds })
+        .pipe(Effect.orElseSucceed(() => []));
+      // One more than the limit tells the caller there were more.
+      const perProject = yield* Effect.forEach(
+        shells.filter((shell) => shell.archivedAt == null),
+        (shell) =>
+          edits.peek(shell).pipe(
+            Effect.map((document) => {
+              const found: MediaSearchMatch[] = [];
+              if (Option.isNone(document)) return found;
+              for (const media of document.value.media) {
+                const label = media.label ?? media.id;
+                const folded = foldSearchQuery(label);
+                if (!words.every((word) => folded.includes(word))) continue;
+                found.push({ projectId: shell.id, mediaId: media.id, label, kind: media.kind });
+                if (found.length > MEDIA_SEARCH_LIMIT) break;
+              }
+              return found;
+            }),
+          ),
+        { concurrency: 4 },
+      );
+      const matches = perProject.flat();
+      return {
+        matches: matches.slice(0, MEDIA_SEARCH_LIMIT),
+        truncated: matches.length > MEDIA_SEARCH_LIMIT,
+      };
     },
   );
 
