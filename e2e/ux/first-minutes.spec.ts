@@ -19,6 +19,7 @@ import {
   screenshot,
   test,
   THEMES,
+  useFreshHome,
   WINDOW_SIZES,
 } from "../support/test.ts";
 
@@ -29,18 +30,6 @@ const SPEECH_NOTICE =
 
 async function shot(page: Page, name: string): Promise<void> {
   await screenshot(page, name, { dir: SHOTS });
-}
-
-/**
- * Once a second project exists, New thread asks which project; earlier tests of this file make
- * one. Picks the run's code project, as a fresh home would.
- */
-async function inCodeProject(page: Page): Promise<void> {
-  const picker = page.getByRole("dialog");
-  if (await picker.isVisible()) {
-    await picker.getByText("E2E project", { exact: true }).click();
-    await expect(picker).toHaveCount(0);
-  }
 }
 
 async function newVideoProject(page: Page, name: string): Promise<void> {
@@ -99,14 +88,16 @@ async function box(locator: Locator) {
 }
 
 for (const theme of THEMES) {
+  // A home of its own, so the first test starts in the code project and makes the video project.
   test.describe(`first minutes (${theme})`, () => {
+    useFreshHome();
     test.use({ theme });
 
     test("should start a video project from an example and land a sent clip in Media at once", async ({
       app,
     }) => {
-      await inCodeProject(app);
       // A code project keeps T3's heading and its examples stay away.
+      await expect(app.getByText("or start without a project")).toBeVisible();
       await expect(app.getByRole("group", { name: "Example requests" })).toHaveCount(0);
 
       const name = theme === "dark" ? "Charger reel" : "Beach reel";
@@ -200,46 +191,47 @@ for (const theme of THEMES) {
       await app.setViewportSize(WINDOW_SIZES.large);
       await expect(sidebar(app)).toHaveAttribute("data-state", "expanded");
     });
-  });
 
-  test.describe(`scroll to end at 1180x760 (${theme})`, () => {
-    test.use({ theme, size: "minimum" });
+    test.describe("scroll to end at 1180x760", () => {
+      test.use({ size: "minimum" });
 
-    test("should keep the pill and the composer clear of every reply", async ({ app }) => {
-      await inCodeProject(app);
-      await composer(app).click();
-      await app.keyboard.type("Show me the showcase");
-      await app.keyboard.press("Enter");
-      await expect(app.getByText(REPLAY_REPLY)).toHaveCount(1);
-      await expect(app.getByText(/^Worked for /u)).toBeVisible();
+      test("should keep the pill and the composer clear of every reply", async ({ app }) => {
+        await composer(app).click();
+        await app.keyboard.type("Show me the showcase");
+        await app.keyboard.press("Enter");
+        await expect(app.getByText(REPLAY_REPLY)).toHaveCount(1);
+        await expect(app.getByText(/^Worked for /u)).toBeVisible();
 
-      const pill = app.locator(".chat-scroll-to-bottom");
-      await app.mouse.move(600, 300);
-      // Scroll up a little at a time until the pill shows, so a reply sits right behind it.
-      for (let step = 0; step < 10 && !(await pill.isVisible()); step += 1) {
-        await app.mouse.wheel(0, -120);
-      }
-      await expect(pill).toBeVisible();
-      await shot(app, "10-scroll-to-end");
+        const pill = app.locator(".chat-scroll-to-bottom");
+        // Over the chat column; the video project's Editor takes the right of the window.
+        const chat = await box(app.locator("[data-chat-composer-overlay]").locator(".."));
+        await app.mouse.move(chat.x + chat.width / 2, chat.y + chat.height / 3);
+        // Scroll up a little at a time until the pill shows, so a reply sits right behind it.
+        for (let step = 0; step < 10 && !(await pill.isVisible()); step += 1) {
+          await app.mouse.wheel(0, -120);
+        }
+        await expect(pill).toBeVisible();
+        await shot(app, "10-scroll-to-end");
 
-      // Where the list's mask starts to fade and where it is fully clear, against the pill and the
-      // composer: no reply text can show behind either.
-      const pillBox = await box(pill);
-      const composerBox = await box(app.locator('[data-chat-composer-main-surface="true"]'));
-      const scrolled = await listMask(app);
-      expect(scrolled.clearFrom).toBeLessThanOrEqual(pillBox.y);
-      expect(scrolled.clearFrom).toBeLessThanOrEqual(composerBox.y);
+        // Where the list's mask starts to fade and where it is fully clear, against the pill and the
+        // composer: no reply text can show behind either.
+        const pillBox = await box(pill);
+        const composerBox = await box(app.locator('[data-chat-composer-main-surface="true"]'));
+        const scrolled = await listMask(app);
+        expect(scrolled.clearFrom).toBeLessThanOrEqual(pillBox.y);
+        expect(scrolled.clearFrom).toBeLessThanOrEqual(composerBox.y);
 
-      // Back at the end the reply's last line shows whole, above the fade.
-      await pill.getByRole("button").click();
-      await expect(pill).toHaveCount(0);
-      await expect
-        .poll(async () => {
-          const last = await box(app.getByText(REPLAY_REPLY));
-          return (await listMask(app)).fadeFrom - (last.y + last.height);
-        })
-        .toBeGreaterThanOrEqual(0);
-      await shot(app, "11-chat-end");
+        // Back at the end the reply's last line shows whole, above the fade.
+        await pill.getByRole("button").click();
+        await expect(pill).toHaveCount(0);
+        await expect
+          .poll(async () => {
+            const last = await box(app.getByText(REPLAY_REPLY));
+            return (await listMask(app)).fadeFrom - (last.y + last.height);
+          })
+          .toBeGreaterThanOrEqual(0);
+        await shot(app, "11-chat-end");
+      });
     });
   });
 }
