@@ -8,6 +8,7 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { EditId } from "./edit.ts";
+import { LibraryId, LibraryItemId } from "./library.ts";
 import { MediaDataPartName, MediaVariant } from "./media.ts";
 import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
@@ -67,6 +68,11 @@ export const AssetResource = Schema.Union([
     variant: MediaVariant,
     /** Which file of a `peaks` or `filmstrip` variant (S7V-035); refused for the others. */
     part: Schema.optional(MediaDataPartName),
+  }),
+  // A logo or a music or sound file in a library (S7V-151); resolved only through that library.
+  Schema.TaggedStruct("library-item", {
+    libraryId: LibraryId,
+    itemId: LibraryItemId,
   }),
   // Media a change request body points at on its host. A private repository serves these only
   // to a request that carries a credential, which the client has none of, so the server fetches

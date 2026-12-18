@@ -84,6 +84,8 @@ export interface ElectronDialogPickFilesInput {
   readonly defaultPath: Option.Option<string>;
   readonly filters: readonly Electron.FileFilter[];
   readonly multiple: boolean;
+  /** Folders can be picked too (S7V-151, a library takes a whole brand folder). */
+  readonly folders?: boolean;
 }
 
 export class ElectronDialog extends Context.Service<
@@ -147,7 +149,11 @@ export const make = ElectronDialog.of({
     });
     const defaultPath = Option.getOrNull(input.defaultPath);
     const openDialogOptions: Electron.OpenDialogOptions = {
-      properties: input.multiple ? ["openFile", "multiSelections"] : ["openFile"],
+      properties: [
+        "openFile",
+        ...(input.folders === true ? (["openDirectory"] as const) : []),
+        ...(input.multiple ? (["multiSelections"] as const) : []),
+      ],
       filters: [...input.filters],
       ...(defaultPath === null ? {} : { defaultPath }),
     };

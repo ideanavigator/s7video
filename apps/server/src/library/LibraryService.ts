@@ -21,11 +21,15 @@ import {
   type LibraryItemInput,
   type LibraryItemKind,
   type LibraryLinkProjectInput,
+  type LibraryLocateInput,
+  type LibraryLocation,
   type LibraryNotAdded,
   type LibraryProjectLink,
   type LibraryRelinkInput,
   type LibraryRenameInput,
+  type LibraryRenameItemInput,
   type LibrarySetBrandColoursInput,
+  type LibrarySetColourInput,
   type LibrarySummary,
   type LibraryUseResult,
   type ProjectId,
@@ -116,6 +120,14 @@ export class LibraryService extends Context.Service<
     ) => Effect.Effect<Library, LibraryError>;
     /** Copies one item of the project's linked library into the project. */
     readonly useItem: (input: LibraryUseInput) => Effect.Effect<LibraryUseResult, LibraryError>;
+    readonly setColour: (input: LibrarySetColourInput) => Effect.Effect<Library, LibraryError>;
+    /** Changes the name the library shows; the file keeps its own. */
+    readonly renameItem: (input: LibraryRenameItemInput) => Effect.Effect<Library, LibraryError>;
+    /**
+     * The item's file, really inside the library, or the library's folder without `itemId`.
+     * Fails `unreadable` for a missing item. For Show in Finder and the library-item asset URL.
+     */
+    readonly locate: (input: LibraryLocateInput) => Effect.Effect<LibraryLocation, LibraryError>;
   }
 >()("t3/library/LibraryService") {}
 
@@ -834,6 +846,43 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const setColour: LibraryService["Service"]["setColour"] = Effect.fn("LibraryService.setColour")(
+    function* (input) {
+      return yield* update(input.id, (file) =>
+        Effect.succeed({ ...file, colour: input.colour.toUpperCase() }),
+      );
+    },
+  );
+
+  const renameItem: LibraryService["Service"]["renameItem"] = Effect.fn(
+    "LibraryService.renameItem",
+  )(function* (input) {
+    return yield* update(input.id, (file) =>
+      Effect.gen(function* () {
+        const item = yield* itemOf(file, input.itemId);
+        return {
+          ...file,
+          items: file.items.map((entry) =>
+            entry.id === item.id ? { ...entry, name: input.name } : entry,
+          ),
+        };
+      }),
+    );
+  });
+
+  const locate: LibraryService["Service"]["locate"] = Effect.fn("LibraryService.locate")(
+    function* (input) {
+      const file = yield* readFile(input.id);
+      if (input.itemId === undefined) return { path: folderOf(file.id) };
+      const item = yield* itemOf(file, input.itemId);
+      const real = yield* itemFile(file.id, item);
+      if (real === undefined) {
+        return yield* fail("unreadable", `${item.name} is missing from the ${file.name} library.`);
+      }
+      return { path: real };
+    },
+  );
+
   return LibraryService.of({
     list,
     get,
@@ -849,6 +898,9 @@ const make = Effect.gen(function* () {
     projectLink,
     forProject,
     useItem,
+    setColour,
+    renameItem,
+    locate,
   });
 });
 

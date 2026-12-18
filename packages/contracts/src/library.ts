@@ -189,6 +189,28 @@ export const LibrarySetBrandColoursInput = Schema.Struct({
 });
 export type LibrarySetBrandColoursInput = typeof LibrarySetBrandColoursInput.Type;
 
+/** The library's own colour, shown on its card (S7V-151). */
+export const LibrarySetColourInput = Schema.Struct({ id: LibraryId, colour: LibraryColour });
+export type LibrarySetColourInput = typeof LibrarySetColourInput.Type;
+
+/** An item's shown name; its file keeps its name (S7V-151). */
+export const LibraryRenameItemInput = Schema.Struct({
+  id: LibraryId,
+  itemId: LibraryItemId,
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+});
+export type LibraryRenameItemInput = typeof LibraryRenameItemInput.Type;
+
+/** Where an item's file is, or the library's folder without `itemId`, for Show in Finder (S7V-151). */
+export const LibraryLocateInput = Schema.Struct({
+  id: LibraryId,
+  itemId: Schema.optionalKey(LibraryItemId),
+});
+export type LibraryLocateInput = typeof LibraryLocateInput.Type;
+
+export const LibraryLocation = Schema.Struct({ path: Schema.String });
+export type LibraryLocation = typeof LibraryLocation.Type;
+
 /** `libraryId: null` unlinks. A link takes effect in the project's next new chat. */
 export const LibraryLinkProjectInput = Schema.Struct({
   projectId: ProjectId,

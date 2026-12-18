@@ -324,12 +324,12 @@ describe("editor sidebar", () => {
           params: { environmentId: ENVIRONMENT_ID, threadId: ThreadId.make("chat-spring") },
         }),
       );
-    // Projects and Libraries stand in with the projects list until S7V-149 and S7V-151.
+    // Projects stands in with the projects list until S7V-149.
     await sidebar().getByRole("link", { name: "Projects" }).click();
     await expect.poll(() => router.state.location.pathname).toBe("/settings/projects");
     await backToChat();
     await sidebar().getByRole("link", { name: "Libraries" }).click();
-    await expect.poll(() => router.state.location.pathname).toBe("/settings/projects");
+    await expect.poll(() => router.state.location.pathname).toMatch(/^\/libraries\/?$/u);
     await backToChat();
     // Pinned projects open the project's page (Settings until S7V-149).
     await sidebar().getByRole("treeitem", { name: "Spring launch film, project" }).click();

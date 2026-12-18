@@ -1,12 +1,13 @@
 import type { QueryPersistence } from "./queryPersistence.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
-import { followStreamInEnvironment } from "./environmentStreams.ts";
+import { followStreamInEnvironment, runStreamInEnvironment } from "./environmentStreams.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
 export { runStreamInEnvironment, followStreamInEnvironment } from "./environmentStreams.ts";
 import {
   type ClientGuardedRpcTag,
   EnvironmentId,
   type EnvironmentId as EnvironmentIdType,
+  type EnvironmentAuthorizationError,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -25,12 +26,14 @@ import {
   type EnvironmentRpcFailure,
   type EnvironmentRpcStreamFailure,
   type EnvironmentRpcStreamValue,
+  type EnvironmentStreamCommandRpcTag,
   type EnvironmentSubscriptionRpcTag,
   type EnvironmentUnaryRpcTag,
   EnvironmentRpcUnavailableError,
   request,
   requestGuarded,
   RpcPermissionGuard,
+  runStreamGuarded,
   subscribe,
 } from "../rpc/client.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -1008,4 +1011,60 @@ export function createEnvironmentRpcCommand<
     requiredScopes: permissions.requiredScopes,
     permissionAtom: permissions.permissionAtom,
   };
+}
+
+/**
+ * A command over a streaming RPC (progress events, then a result): checks the same permissions as
+ * `createEnvironmentRpcCommand`, runs the stream and lets `consume` fold it into the command's result.
+ */
+export function createEnvironmentRpcStreamCommand<
+  R,
+  ER,
+  TTag extends EnvironmentStreamCommandRpcTag,
+  Input,
+  A,
+  E,
+>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
+  options: {
+    readonly label: string;
+    readonly tag: TTag;
+    readonly rpcInput: (input: Input) => EnvironmentRpcInput<TTag>;
+    readonly consume: (
+      events: Stream.Stream<
+        EnvironmentRpcStreamValue<TTag>,
+        | EnvironmentRpcStreamFailure<TTag>
+        | EnvironmentRpcUnavailableError
+        | EnvironmentAuthorizationError
+        | EnvironmentRegistry.EnvironmentNotRegisteredError,
+        EnvironmentRegistry.EnvironmentRegistry
+      >,
+      input: Input,
+    ) => Effect.Effect<A, E, EnvironmentRegistry.EnvironmentRegistry>;
+    readonly onSettled?: (
+      target: { readonly environmentId: EnvironmentIdType; readonly input: NoInfer<Input> },
+      registry: AtomRegistry.AtomRegistry,
+    ) => Effect.Effect<void, never, R>;
+  },
+) {
+  const permissions = createCommandPermissions(runtime, options.tag);
+  return createEnvironmentCommand(runtime, {
+    label: options.label,
+    execute: (input: Input, registry, environmentId) => {
+      const rpcInput = options.rpcInput(input);
+      return permissions.authorize(registry, environmentId, rpcInput).pipe(
+        Effect.andThen(() =>
+          options.consume(
+            runStreamInEnvironment(environmentId, runStreamGuarded(options.tag, rpcInput)),
+            input,
+          ),
+        ),
+        Effect.provideService(RpcPermissionGuard, {
+          authorize: (id, method, payload) =>
+            createCommandPermissions(runtime, method).authorize(registry, id, payload),
+        }),
+        Effect.ensuring(options.onSettled?.({ environmentId, input }, registry) ?? Effect.void),
+      );
+    },
+  });
 }

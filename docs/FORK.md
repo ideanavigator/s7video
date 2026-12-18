@@ -554,6 +554,25 @@ Libraries live in `apps/server/src/library/` (new code) and are linked from a vi
   need operate; `addFiles` and `relink` also need filesystem read, like the media import.
 - `ws.ts` and `server.ts`: thin handlers and the `LibraryService` layer.
 
+## Libraries page (S7V-151)
+
+The page is new code (`apps/web/src/components/libraries/`, `routes/libraries.*.tsx`,
+`state/libraries.ts`, `client-runtime/src/state/libraries.ts`). These upstream files have small,
+additive edits:
+
+- `contracts/assets.ts` adds the `library-item` asset resource; `assets/AssetAccess.ts` serves it
+  like `media-file-exact` (pinned to the file's inode) from the path `LibraryService.locate`
+  resolved inside the library, and `ws.ts` resolves it before issuing the URL. Library music and
+  logos load through the same signed route as media.
+- `contracts/rpc.ts`, `contracts/clientRpcPermissions.ts` and `observability/RpcInstrumentation.ts`:
+  `library.setColour`, `library.renameItem` and `library.locate` (operate).
+- `client-runtime/src/state/runtime.ts` adds `createEnvironmentRpcStreamCommand`, the streaming
+  twin of `createEnvironmentRpcCommand` (for `library.addFiles` progress), and `rpc/client.ts`
+  lists `library.addFiles` as a stream command.
+- Desktop IPC adds `pickLibraryFiles` (`ipc/channels.ts`, `ipc/methods/window.ts`,
+  `ipc/DesktopIpcHandlers.ts`, `preload.ts`, `contracts/ipc.ts`), an open panel for files and
+  folders of any kind; `electron/ElectronDialog.ts` takes an optional `folders`.
+
 ## Editor sidebar and project colours (S7V-148)
 
 The editor's sidebar and chat header are new code (`apps/web/src/components/sidebar/EditorSidebar*`,
