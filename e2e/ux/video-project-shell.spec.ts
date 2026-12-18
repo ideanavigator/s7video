@@ -109,6 +109,19 @@ test.describe("video project shell", () => {
     await expect(composer(app)).toBeVisible();
     await app.getByRole("button", { name: "Notes", exact: true }).click();
     await expect(app.getByRole("textbox", { name: "Notes" })).toHaveValue(new RegExp(NOTE));
+
+    // A project without a notes file starts with empty notes the editor can type in.
+    NodeFS.rmSync(readme);
+    await app.reload();
+    await expect(composer(app)).toBeVisible();
+    await app.getByRole("button", { name: "Notes", exact: true }).click();
+    const emptyNotes = app.getByRole("textbox", { name: "Notes" });
+    await expect(emptyNotes).toHaveValue("");
+    await expect(emptyNotes).not.toHaveAttribute("readonly");
+    await emptyNotes.fill(NOTE);
+    await expect
+      .poll(() => NodeFS.existsSync(readme) && NodeFS.readFileSync(readme, "utf8"))
+      .toBe(NOTE);
   });
 
   test("should follow the project when switching chats, with screenshots for the UX review", async ({
