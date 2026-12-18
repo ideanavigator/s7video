@@ -6,6 +6,7 @@ import {
   useCommandPaletteStore,
 } from "../commandPaletteStore";
 import { overlayModeForCommand } from "../components/CommandPalette.logic";
+import { isSearchMounted, toggleSearch } from "../components/search/searchStore";
 import { APPEARANCE_OPTIONS, notifyThemeSaveFailure } from "../components/CommandPaletteThemeItems";
 import { toggleThemeEditorForTheme } from "../components/settings/themeEditorStore";
 import { toastManager } from "../components/ui/toast";
@@ -92,7 +93,14 @@ export function installCommandPaletteCommands(
         dispatchCommandPalette({ _tag: "SetOpen", open: false });
         void router.navigate({ to: "/usage" });
       },
-      "commandPalette.toggle": toggleOverlay("commandPalette.toggle"),
+      // The editor shell's Search (S7V-152) takes the palette key; T3 Code's palette keeps it
+      // in code-only builds and with the Developer setting on.
+      "commandPalette.toggle": (event) => {
+        if (!isSearchMounted()) return toggleOverlay("commandPalette.toggle")(event);
+        consume(event);
+        dispatchCommandPalette({ _tag: "SetOpen", open: false });
+        toggleSearch();
+      },
       "filePicker.toggle": toggleOverlay("filePicker.toggle"),
       "projectSearch.toggle": toggleOverlay("projectSearch.toggle"),
     },

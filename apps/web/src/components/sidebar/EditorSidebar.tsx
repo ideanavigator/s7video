@@ -33,8 +33,9 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 
-import { openCommandPalette, isCommandPaletteOpen } from "../../commandPaletteBus";
+import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { openNewVideoProjectDialog } from "../projects/newVideoProjectDialogStore";
+import { openSearch } from "../search/searchStore";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { isElectron } from "../../env";
 import { useProjectPin } from "../../hooks/useProjectGroupUpdate";
@@ -138,10 +139,9 @@ function EditorNav() {
     closeOnMobile();
     openNewVideoProjectDialog();
   };
-  // S7V-152 replaces the palette with search across every chat.
-  const openSearch = () => {
+  const showSearch = () => {
     closeOnMobile();
-    openCommandPalette();
+    openSearch();
   };
   return (
     <SidebarMenu aria-label="Go to">
@@ -154,7 +154,7 @@ function EditorNav() {
       <SidebarMenuItem>
         <SidebarMenuButton
           variant="nav"
-          onClick={openSearch}
+          onClick={showSearch}
           aria-label={searchShortcut ? `Search (${searchShortcut})` : "Search"}
         >
           <SearchIcon />

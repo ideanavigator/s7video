@@ -144,6 +144,7 @@ function AssetRow(props: {
         .filter(Boolean)
         .join(", ")}
       data-state={item.state}
+      data-media-id={item.id}
       className="flex h-[60px] items-center gap-3 rounded-md px-2 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       onDoubleClick={props.onOpen}
       onKeyDown={onKeyDown}

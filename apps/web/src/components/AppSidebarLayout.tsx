@@ -42,6 +42,7 @@ import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import ThreadSidebar from "./Sidebar";
 import EditorSidebar from "./sidebar/EditorSidebar";
+import { SearchDialog } from "./search/SearchDialog";
 import { useEditorShell } from "../editorShell";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
@@ -480,6 +481,7 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
           <SidebarRail onDoubleClick={resetSidebarWidth} />
         </Sidebar>
         {children}
+        {editorShell ? <SearchDialog /> : null}
         <BackgroundThreadAnnouncer />
         <SidebarControl />
         <FoldSidebarInSmallWindow />

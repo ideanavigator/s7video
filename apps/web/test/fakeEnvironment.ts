@@ -28,6 +28,9 @@ import {
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
   type TerminalMetadataStreamEvent,
+  type MediaSearchInput,
+  type MediaSearchMatch,
+  type OrchestrationV2SearchThreadsInput,
 } from "@t3tools/contracts";
 import type {
   ConnectionAttemptError,
@@ -339,6 +342,19 @@ let terminalMetadataSubscriber: Queue.Queue<TerminalMetadataStreamEvent> | null 
 let threads: ReadonlyArray<FakeThread> = [];
 let projects: ReadonlyArray<OrchestrationProjectShell> = [project];
 let dispatched: OrchestrationV2Command[] = [];
+let searchableMessages: ReadonlyArray<FakeSearchMessage> = [];
+let searchableMedia: ReadonlyArray<MediaSearchMatch> = [];
+
+/** A message thread search can find: the fake matches it by case-insensitive substring. */
+export interface FakeSearchMessage {
+  readonly threadId: ThreadId;
+  readonly projectId: ProjectId;
+  readonly source: "user" | "assistant";
+  readonly text: string;
+}
+
+const includesFolded = (text: string, query: string) =>
+  text.toLowerCase().includes(query.trim().toLowerCase());
 let sequence = 1;
 let vcsStatusSubscriber: Queue.Queue<VcsStatusStreamEvent> | null = null;
 let shellSubscriber: Queue.Queue<OrchestrationV2ShellStreamItem> | null = null;
@@ -370,6 +386,26 @@ const handlers: Record<string, (input: never) => unknown> = {
     onDispatch?.(command);
     return Effect.succeed({ sequence });
   },
+  [ORCHESTRATION_V2_WS_METHODS.searchThreads]: (input: OrchestrationV2SearchThreadsInput) =>
+    Effect.succeed({
+      matches: searchableMessages
+        .filter((message) => includesFolded(message.text, input.query))
+        .map((message) => ({
+          threadId: message.threadId,
+          projectId: message.projectId,
+          source: message.source,
+          snippet: message.text,
+          messageCreatedAt: null,
+        })),
+    }),
+  [WS_METHODS.mediaSearch]: (input: MediaSearchInput) =>
+    Effect.succeed({
+      matches: searchableMedia.filter(
+        (media) =>
+          includesFolded(media.label, input.query) &&
+          (input.projectIds === undefined || input.projectIds.includes(media.projectId)),
+      ),
+    }),
   [WS_METHODS.subscribeTerminalMetadata]: () =>
     subscribe<TerminalMetadataStreamEvent>([{ type: "snapshot", terminals: [] }], (queue) => {
       terminalMetadataSubscriber = queue;
@@ -487,10 +523,16 @@ export function installFakeEnvironment(
     readonly onDispatch?: (command: OrchestrationV2Command) => void;
     /** Changes the server config; read when the app first connects, so once per test file. */
     readonly serverConfig?: (config: ServerConfig) => ServerConfig;
+    /** Messages that thread search finds; none by default. */
+    readonly messages?: ReadonlyArray<FakeSearchMessage>;
+    /** Clips that media search finds; none by default. */
+    readonly media?: ReadonlyArray<MediaSearchMatch>;
   } = {},
 ): Disposable {
   threads = fixtures;
   projects = options.projects ?? [project];
+  searchableMessages = options.messages ?? [];
+  searchableMedia = options.media ?? [];
   dispatched = [];
   extraHandlers = options.rpc ?? {};
   onDispatch = options.onDispatch;
@@ -520,6 +562,8 @@ export function installFakeEnvironment(
       extraHandlers = {};
       onDispatch = undefined;
       configChange = undefined;
+      searchableMessages = [];
+      searchableMedia = [];
     },
   };
 }

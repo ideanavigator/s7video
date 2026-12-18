@@ -104,6 +104,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { BROWSER_ADD_MEDIA_HINT, emptyMediaHint } from "./addMediaHint";
 import { EditorChatTarget } from "./EditorPhraseChip";
 import { AssetsTab, useAssetsActions } from "./AssetsTab";
+import { takeEditorMediaRequest, useEditorMediaRequestStore } from "./editorMediaRequest";
 import { CaptionOverlay } from "./CaptionOverlay";
 import { EditPlayer } from "./EditPlayer";
 import { ExportForEditorsDialog } from "./ExportForEditorsDialog";
@@ -1099,6 +1100,36 @@ export default function EditorPanel(props: {
     });
     return () => window.cancelAnimationFrame(frame);
   }, [projectKey, versionRequest, shownRequestNonce]);
+  // A clip Search opened (S7V-152): the Media tab with its row focused and the clip in the player.
+  const mediaRequest = useEditorMediaRequestStore((state) =>
+    state.request?.projectKey === projectKey ? state.request : null,
+  );
+  const requestedMediaId =
+    mediaRequest !== null &&
+    library._tag === "ready" &&
+    library.snapshot.items.some((item) => item.id === mediaRequest.mediaId)
+      ? mediaRequest.mediaId
+      : null;
+  const [shownRequest, setShownRequest] = useState<typeof mediaRequest>(null);
+  if (requestedMediaId !== null && shownRequest !== mediaRequest) {
+    setShownRequest(mediaRequest);
+    setTab("media");
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- answers Search's request (an outside store): clears it, loads the clip in the player store and focuses its row once drawn
+  useEffect(() => {
+    if (mediaRequest === null || library._tag === "loading") return;
+    takeEditorMediaRequest(mediaRequest);
+    if (requestedMediaId === null) return;
+    rememberPlayerFrame(projectKey, 0);
+    setSource(projectKey, { kind: "clip", mediaId: requestedMediaId });
+    window.requestAnimationFrame(() => {
+      const row = document.querySelector<HTMLElement>(
+        `#editor-tabpanel-media [data-media-id="${CSS.escape(requestedMediaId)}"]`,
+      );
+      row?.scrollIntoView({ block: "nearest" });
+      row?.focus({ preventScroll: true });
+    });
+  }, [mediaRequest, requestedMediaId, library._tag, projectKey, setSource]);
   const [panelSize, setPanelSize] = useState<PanelSize | null>(null);
   const panelElement = useRef<HTMLDivElement | null>(null);
   // The panel's tab above hands the keys back (S7V-123): to the note while a comment is written,
