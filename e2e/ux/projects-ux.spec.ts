@@ -56,10 +56,41 @@ async function createProject(
     await page.getByRole("option", { name: new RegExp(`^${library.pick}`) }).click();
   }
   await dialog.getByRole("button", { name: "Create project" }).click();
-  // Creating the project opens its first chat.
+  // Creating the project opens its first chat, with the Editor beside it before any message.
   await expect(dialog).toBeHidden();
   await expect(composer(page)).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Versions" })).toBeVisible();
   await sendMockedTurn(page, message);
+}
+
+/**
+ * Saves a change to the open chat's edit as the assistant would (a new track), through the app's
+ * own modules on the dev server, so no model turn is needed.
+ */
+async function saveAssistantChange(page: Page): Promise<void> {
+  const outcome = await page.evaluate(async () => {
+    const [, environmentId, threadId] = location.pathname.split("/");
+    const entities = await import("/src/state/entities.ts" as string);
+    const store = await import("/src/editor/editStore.ts" as string);
+    const { appAtomRegistry } = await import("/src/rpc/atomRegistry.ts" as string);
+    const shell = entities
+      .readThreadShells()
+      .find((thread: { readonly id: string }) => thread.id === threadId);
+    if (shell === undefined) return "no chat";
+    const state = store.readProjectEdit({ environmentId, projectId: shell.projectId });
+    if (state._tag !== "ready") return `edit ${state._tag}`;
+    const result = await store.editEnvironment.apply.run(appAtomRegistry, {
+      environmentId,
+      input: {
+        projectId: shell.projectId,
+        baseRevision: state.snapshot.revision,
+        origin: "agent",
+        ops: [{ _tag: "addTrack", track: { kind: "video", id: "video-e2e", items: [] } }],
+      },
+    });
+    return result._tag === "Success" ? "saved" : JSON.stringify(result).slice(0, 300);
+  });
+  expect(outcome).toBe("saved");
 }
 
 test.describe("projects UX", () => {
@@ -94,6 +125,14 @@ test.describe("projects UX", () => {
       { create: "Acme studio" },
       "Cut the pauses",
     );
+    // The Projects page was already loaded; a change saved in the chat reaches its card unreloaded.
+    await saveAssistantChange(setup.page);
+    await goToProjects(setup.page);
+    await expect(
+      cards(setup.page).filter({
+        has: setup.page.getByRole("link", { name: "Spring launch film" }),
+      }),
+    ).toContainText(/v\d+ · 1 chat/);
     await createProject(setup.page, "Founder interview", { pick: "Acme studio" }, "Add captions");
     await setup.context.close();
 

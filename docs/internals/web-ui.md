@@ -119,7 +119,12 @@ behaviours are not in the editor sidebar: settle-and-advance (a settled chat sta
 older settled threads the server leaves out of the shell (Recents lists loaded chats only;
 Search, S7V-152, is to cover the rest). In the editor shell, `/` and `/projects` are the Projects
 page and `/projects/<key>` a video project's page (S7V-149); they list video projects only, so a
-code project's page is still the projects list in Settings, as it is with the shell off. Until
+code project's page is still the projects list in Settings, as it is with the shell off. Chat
+counts, the project page's chats and Open editor read the same loaded shell as Recents, so settled
+chats past the newest 25 (`ShellStream.ts`) are left out there too. Cards and a project's page
+follow its edit while a chat or the page has it open (`useFollowVideoProjectEdits`), and read
+summaries and posters again whenever a turn ends on the environment, so a cut made in a chat
+nobody has open still reaches them without polling (`state/videoProjects.ts`). Until
 S7V-151 builds it, `/libraries` redirects to Projects. New video project (sidebar, Projects, the
 command palette and anything that asks the palette to add a project) opens
 `NewVideoProjectDialog`; the palette's folder and Git sources come back with the Developer setting.
