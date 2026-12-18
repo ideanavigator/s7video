@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: MIT
 /**
  * Where a new video project is saved (S7V-149, S7V-103 AC-1): hidden behind a quiet link until
- * asked for, then the folder it will get. New projects always go in the server's projects folder
- * (there is no setting to move it), so this shows the place and can open it in Finder.
+ * asked for, then the projects folder. New projects always go there (there is no setting to move
+ * it), each in a folder of its own whose name the server picks (`-2` when one is taken).
  */
-import { getNewProjectPathPreview } from "@t3tools/client-runtime/operations/projects";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { FolderOpenIcon } from "lucide-react";
@@ -18,10 +17,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 
-export function SaveLocation(props: {
-  readonly environmentId: EnvironmentId;
-  readonly name: string;
-}) {
+export function SaveLocation(props: { readonly environmentId: EnvironmentId }) {
   const [shown, setShown] = useState(false);
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const canReveal = useCanRevealFiles(props.environmentId);
@@ -51,15 +47,12 @@ export function SaveLocation(props: {
       toastManager.add({ type: "error", title: "Couldn't open the folder in Finder" });
     }
   };
-  const name = props.name.trim();
   return (
     <div role="group" aria-label="Where it's saved" className="flex flex-col gap-1 text-sm">
       <span className="text-muted-foreground">
         New video projects are saved in this folder, each in a folder of its own:
       </span>
-      <code className="break-all rounded-md bg-muted px-2 py-1 text-xs">
-        {name.length > 0 ? getNewProjectPathPreview(root, name) : root}
-      </code>
+      <code className="break-all rounded-md bg-muted px-2 py-1 text-xs">{root}</code>
       {canReveal ? (
         <Button
           type="button"

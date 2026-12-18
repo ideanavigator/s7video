@@ -272,7 +272,7 @@ function NewVideoProjectDialog(props: { readonly environmentId: EnvironmentId })
               </div>
             </div>
             <div className="mt-4 flex flex-col">
-              <SaveLocation environmentId={environmentId} name={name} />
+              <SaveLocation environmentId={environmentId} />
             </div>
             {failure !== null ? (
               <p role="alert" className="mt-4 text-destructive-foreground text-sm">

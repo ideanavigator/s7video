@@ -423,7 +423,7 @@ describe("New video project", () => {
     expect(dialog().element().textContent).not.toContain(PROJECTS_ROOT);
     await dialog().getByRole("button", { name: "Change where it's saved" }).click();
     const place = dialog().getByRole("group", { name: "Where it's saved" });
-    await expect.element(place.getByText(`${PROJECTS_ROOT}/summer-promo`)).toBeVisible();
+    await expect.element(place.getByText(PROJECTS_ROOT, { exact: true })).toBeVisible();
     expect(dialog().element().textContent).not.toMatch(/Git|repository/);
   });
 

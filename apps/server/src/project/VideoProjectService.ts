@@ -79,6 +79,11 @@ const make = Effect.gen(function* () {
   const libraries = yield* LibraryService.LibraryService;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const readProjectFile = readVideoProjectFile(fileSystem);
+  // New video project's "Show in Finder" opens this folder before any project is made in it.
+  // Making a project creates it too and reports a failure there, so one here is only logged.
+  yield* fileSystem
+    .makeDirectory(folders.namedProjectsRoot, { recursive: true })
+    .pipe(Effect.ignore({ log: true }));
 
   const openComments = (root: string) =>
     fileSystem.readFileString(path.join(root, COMMENTS_DIR, "comments.json")).pipe(

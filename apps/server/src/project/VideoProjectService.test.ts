@@ -305,6 +305,16 @@ describe("VideoProjectService", () => {
     ),
   );
 
+  it.live("should make the projects folder before any project is made", () =>
+    withProjects(() =>
+      Effect.gen(function* () {
+        yield* VideoProjectService.VideoProjectService;
+        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+        expect(NodeFS.statSync(folders.namedProjectsRoot).isDirectory()).toBe(true);
+      }),
+    ),
+  );
+
   it.live("creates a video project linked to the chosen library, or to none", () =>
     withProjects(() =>
       Effect.gen(function* () {
