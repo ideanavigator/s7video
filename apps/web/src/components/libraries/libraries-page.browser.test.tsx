@@ -409,6 +409,15 @@ describe("Libraries page", () => {
     await act(() => (removeFirst.element() as HTMLElement).focus());
     await userEvent.keyboard("{Enter}");
     await expect.element(screen.getByRole("button", { name: second! })).toHaveFocus();
+    // The list's one Tab stop follows focus, though the swatches moved up a place.
+    await expect
+      .element(screen.getByRole("button", { name: second! }))
+      .toHaveAttribute("tabindex", "0");
+    for (const label of order().filter((name) => name !== second)) {
+      await expect
+        .element(screen.getByRole("button", { name: label! }))
+        .toHaveAttribute("tabindex", "-1");
+    }
   });
 
   it("filter chips should show one section", async () => {

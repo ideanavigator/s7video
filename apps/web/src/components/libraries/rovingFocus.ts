@@ -21,9 +21,20 @@ export function useRovingFocus<T extends HTMLElement>(layout: "rows" | "flow") {
   const ref = useRef<T | null>(null);
   const at = useRef({ row: 0, cell: 0 });
 
+  const locate = (rows: HTMLElement[][], target: EventTarget | null) => {
+    for (const [row, cells] of rows.entries()) {
+      const cell = cells.indexOf(target as HTMLElement);
+      if (cell !== -1) return { row, cell };
+    }
+    return null;
+  };
+
   const apply = (list: HTMLElement) => {
     const rows = rowsOf(list);
     if (rows.length === 0) return;
+    // Rows shift when one goes (a removed colour); the focused cell keeps the Tab stop.
+    const focused = locate(rows, document.activeElement);
+    if (focused !== null) at.current = focused;
     const row = Math.min(at.current.row, rows.length - 1);
     const cell = Math.min(at.current.cell, rows[row]!.length - 1);
     rows.forEach((cells, r) =>
@@ -37,14 +48,6 @@ export function useRovingFocus<T extends HTMLElement>(layout: "rows" | "flow") {
   useLayoutEffect(() => {
     if (ref.current !== null) apply(ref.current);
   });
-
-  const locate = (rows: HTMLElement[][], target: EventTarget | null) => {
-    for (const [row, cells] of rows.entries()) {
-      const cell = cells.indexOf(target as HTMLElement);
-      if (cell !== -1) return { row, cell };
-    }
-    return null;
-  };
 
   const onFocus = (event: FocusEvent<T>) => {
     const found = locate(rowsOf(event.currentTarget), event.target);

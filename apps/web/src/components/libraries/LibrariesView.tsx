@@ -303,14 +303,10 @@ function ChosenLibrary(props: {
   readonly onEnded: (item: LibraryItem) => void;
   readonly itemActions: LibraryItemActions;
   readonly actions: LibrariesActions;
+  /** Each library's colours as last shown, for an Undo pressed after later renders. */
+  readonly coloursById: { readonly current: Map<LibraryId, ReadonlyArray<string>> };
 }) {
-  const { library, filter, search } = props;
-  // An Undo toast outlives the render that made it, so it reads each library's colours from here.
-  const coloursById = useRef(new Map<LibraryId, ReadonlyArray<string>>());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records the shown colours for an Undo pressed after later renders
-  useLayoutEffect(() => {
-    coloursById.current.set(library.id, library.brand.colours);
-  });
+  const { library, filter, search, coloursById } = props;
   const searching = search.trim() !== "";
   const logos = itemsIn(library, ["logo"], search);
   const fonts = itemsIn(library, ["font"], search);
@@ -502,6 +498,13 @@ export function LibrariesView(props: {
   const library = props.chosen._tag === "ready" ? props.chosen.library : null;
   const libraries = props.list._tag === "ready" ? props.list.libraries : [];
   const busy = adding?._tag === "adding";
+  // An Undo toast outlives the render that made it (and the chosen library), so it reads each
+  // library's colours from here.
+  const coloursById = useRef(new Map<LibraryId, ReadonlyArray<string>>());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records the shown colours for an Undo pressed after later renders
+  useLayoutEffect(() => {
+    if (library !== null) coloursById.current.set(library.id, library.brand.colours);
+  });
   // Another library (chosen here, or by Back and Forward) stops what played and drops the last
   // add's summary; an add still running keeps its line.
   const [shownId, setShownId] = useState(props.chosenId);
@@ -713,6 +716,7 @@ export function LibrariesView(props: {
               onEnded={onEnded}
               itemActions={itemActions}
               actions={actions}
+              coloursById={coloursById}
             />
           </>
         )}
