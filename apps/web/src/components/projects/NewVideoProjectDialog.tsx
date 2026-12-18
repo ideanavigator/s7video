@@ -116,23 +116,22 @@ function NewVideoProjectDialog(props: { readonly environmentId: EnvironmentId })
     setFailure(null);
     const library: NewProjectLibrary =
       choice._tag === "new" ? { _tag: "new", name: newLibraryName.trim() } : choice;
-    try {
-      const result = await createVideoProject(
-        { name: trimmed, library, footage },
-        {
-          onChatOpened: (libraryId) => {
-            setLastLibrary(libraryId ?? NO_LAST_LIBRARY);
-            closeNewVideoProjectDialog();
-          },
+    // Promise callbacks rather than try/finally, which the React Compiler can't compile yet.
+    await createVideoProject(
+      { name: trimmed, library, footage },
+      {
+        onChatOpened: (libraryId) => {
+          setLastLibrary(libraryId ?? NO_LAST_LIBRARY);
+          closeNewVideoProjectDialog();
         },
-      );
-      if (result._tag === "failed") {
+      },
+    )
+      .then((result) => {
+        if (result._tag !== "failed") return;
         setFailure(result.message);
         if (result.madeLibrary !== null) setPicked({ _tag: "library", id: result.madeLibrary });
-      }
-    } finally {
-      setBusy(false);
-    }
+      })
+      .finally(() => setBusy(false));
   };
 
   return (
