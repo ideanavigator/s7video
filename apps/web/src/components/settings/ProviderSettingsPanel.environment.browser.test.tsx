@@ -89,6 +89,10 @@ vi.mock(import("../../state/query"), async (original) => ({
     refresh: vi.fn(),
   })) as never,
 }));
+// T3 Code's provider page; the editor shell hides its Advanced section (S7V-103).
+const shell = vi.hoisted(() => ({ editor: false }));
+vi.mock(import("../../editorShell"), () => ({ useEditorShell: () => shell.editor }));
+
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
   useEnvironmentSettings: ((environmentId: string) => {
@@ -411,5 +415,19 @@ describe("EnvironmentProviderSettings health check interval", () => {
 
     await expect.element(input).toHaveValue("300");
     expect(state.updateSettings).not.toHaveBeenCalled();
+  });
+
+  it("is under Developer in the editor shell (S7V-103)", async () => {
+    await setup();
+    shell.editor = true;
+    try {
+      await using _screen = await render(panel());
+      await expect.element(page.getByText("Advanced", { exact: true })).not.toBeInTheDocument();
+      expect(
+        page.getByRole("textbox", { name: "Provider health check interval in seconds" }).query(),
+      ).toBeNull();
+    } finally {
+      shell.editor = false;
+    }
   });
 });
