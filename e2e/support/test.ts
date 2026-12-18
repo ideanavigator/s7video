@@ -154,7 +154,26 @@ export async function newThread(page: Page): Promise<void> {
  * Creates a video project with the sidebar's New video project dialog (S7V-149). It opens the
  * project's first chat, empty, with the Editor beside it.
  */
+/**
+ * Opens the project sidebar if it is folded: a small window folds it while a video project's
+ * Editor is open (S7V-105). Retried, since the fold can land just after the chat shows.
+ */
+export async function showSidebar(page: Page): Promise<void> {
+  const sidebar = page.locator('[data-slot="sidebar"]').first();
+  const home = page
+    .getByRole("navigation", { name: "Projects and chats" })
+    .getByRole("link", { name: "Projects" });
+  await expect(async () => {
+    if ((await sidebar.getAttribute("data-state")) === "collapsed") {
+      await page.getByRole("button", { name: "Toggle main sidebar" }).first().click();
+    }
+    await expect(sidebar).toHaveAttribute("data-state", "expanded", { timeout: 1_000 });
+    await expect(home).toBeInViewport({ timeout: 1_000 });
+  }).toPass();
+}
+
 export async function newVideoProject(page: Page, name: string): Promise<void> {
+  await showSidebar(page);
   await page
     .getByRole("navigation", { name: "Projects and chats" })
     .getByRole("button", { name: "New video project" })

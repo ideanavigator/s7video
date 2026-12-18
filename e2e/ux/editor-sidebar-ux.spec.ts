@@ -13,6 +13,7 @@ import {
   pinProject,
   sendMockedTurn,
   screenshot,
+  showSidebar,
   test,
   THEMES,
   useFreshHome,
@@ -87,6 +88,7 @@ test.describe("editor sidebar UX", () => {
         await screenshot(page, "editor-sidebar-chat");
 
         // The project's colour names the project on hover.
+        await showSidebar(page);
         await recentRows(page).nth(2).locator("[data-project-swatch]").hover();
         await expect(
           page.locator("[data-slot=tooltip-popup]").filter({ hasText: "E2E project" }),

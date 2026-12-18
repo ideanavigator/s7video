@@ -15,6 +15,7 @@ import {
   openApp,
   screenshot,
   sendMockedTurn,
+  showSidebar,
   test,
   THEMES,
   useFreshHome,
@@ -154,6 +155,7 @@ test.describe("video project shell", () => {
         await expect(page.getByRole("menuitem", { name: /^Terminal/ })).toBeVisible();
         await screenshot(page, "video-project-shell-menu");
         await page.keyboard.press("Escape");
+        await showSidebar(page);
         await chatRow(page, "A code project turn").click();
         await expect(composer(page)).toBeVisible();
         await expect(terminalToggle).toBeVisible();

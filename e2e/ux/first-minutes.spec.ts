@@ -17,6 +17,7 @@ import {
   expect,
   REPLAY_REPLY,
   screenshot,
+  showSidebar,
   test,
   THEMES,
   useFreshHome,
@@ -33,12 +34,13 @@ async function shot(page: Page, name: string): Promise<void> {
 }
 
 async function newVideoProject(page: Page, name: string): Promise<void> {
-  const option = page.getByRole("option", { name: "New video project" });
-  await expect(async () => {
-    await page.keyboard.press("ControlOrMeta+k");
-    await expect(option).toBeVisible({ timeout: 1_000 });
-  }).toPass();
-  await option.click();
+  // The sidebar's button: ⌘K opens Search (S7V-152).
+  await showSidebar(page);
+  await page
+    .getByRole("navigation", { name: "Projects and chats" })
+    .getByRole("button", { name: "New video project" })
+    .first()
+    .click();
   // The New video project dialog (S7V-149).
   const dialog = page.getByRole("dialog", { name: "New video project" });
   await dialog.getByRole("textbox", { name: "Name" }).fill(name);

@@ -11,6 +11,7 @@ import {
   newVideoProject,
   screenshot,
   sendMockedTurn,
+  showSidebar,
   test,
   THEMES,
   useFreshHome,
@@ -37,6 +38,7 @@ async function videoProjectChat(page: Page, project: string, message: string): P
 }
 
 async function openSearch(page: Page): Promise<void> {
+  await showSidebar(page);
   await sidebar(page)
     .getByRole("button", { name: /^Search/ })
     .click();
