@@ -3,6 +3,7 @@
 // S7V-147: s7video's own set-up in the whole app, against the in-process environment with a ready
 // ChatGPT, two libraries and the bundled sample clip. Mocked providers only; no model turns.
 import { createMemoryHistory } from "@tanstack/react-router";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   type LibraryAddFilesEvent,
   type LibraryId,
@@ -12,6 +13,7 @@ import {
   type OrchestrationV2Command,
   type VideoProjectSummary,
   MediaLibraryError,
+  ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -27,6 +29,7 @@ import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 // The chat route loads ChatView lazily; importing it keeps its first transform out of the test.
 import "~/components/ChatView";
+import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import {
@@ -42,6 +45,7 @@ import {
   ACME,
   CHATS,
   LIBRARIES,
+  SPRING,
   SUMMARIES,
   VIDEO_PROJECTS,
   WEBSITE,
@@ -362,6 +366,33 @@ describe("Editor set-up", () => {
       .poll(() => router.state.location.pathname)
       .toMatch(new RegExp(`^/${ENVIRONMENT_ID}/`));
     expect(setup().query()).toBeNull();
+  });
+
+  it.each([
+    ["Marketer", ["Make a 15 s cut for Instagram", "Add captions", "Cut the pauses"]],
+    ["Editor", ["Remove the silences", "Put my video on the timeline", "Add captions"]],
+  ])("should put the examples for the role %s picked in set-up first", async (role, expected) => {
+    using _environment = install().environment;
+    freshSettings();
+    const { screen, router } = await mountApp("/welcome");
+    await using _app = screen;
+    await setup().getByRole("button", { name: role, exact: true }).click();
+    await setup().getByRole("button", { name: "Close" }).click();
+    await expect.poll(() => getClientSettings().onboardingCompletedAt).not.toBeNull();
+
+    // A new chat in a video project: S7V-105's empty state, read through `editorRoleOf()`.
+    const draftId = DraftId.make(`draft-role-${role}`);
+    useComposerDraftStore
+      .getState()
+      .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, SPRING.id), draftId, {
+        threadId: ThreadId.make(`thread-role-${role}`),
+      });
+    await router.navigate({ to: "/draft/$draftId", params: { draftId } });
+    const examples = page.getByRole("group", { name: "Example requests" });
+    await expect.element(examples.getByRole("button").first()).toHaveTextContent(expected[0]!);
+    expect(
+      [...examples.element().querySelectorAll("button")].map((button) => button.textContent),
+    ).toEqual(expected);
   });
 
   it("should make a project from dropped footage, linked to the chosen library", async () => {

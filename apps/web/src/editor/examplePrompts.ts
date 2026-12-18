@@ -5,9 +5,9 @@
  * optional "What best describes you?" (S7V-147) stores `editorRole` in client settings; a role
  * puts its own requests first. With no role, or before that setting exists, the general set shows.
  */
-import { useClientSettings } from "../hooks/useSettings";
+import type { EditorRole } from "@t3tools/contracts";
 
-export type EditorRole = "editor" | "marketer" | "creative-team" | "developer";
+import { useClientSettings } from "../hooks/useSettings";
 
 const GENERAL = ["Put my video on the timeline", "Cut the pauses", "Add captions"] as const;
 
@@ -20,7 +20,7 @@ const BY_ROLE: Record<EditorRole, ReadonlyArray<string>> = {
 
 const ROLES: ReadonlySet<string> = new Set(Object.keys(BY_ROLE));
 
-/** The role S7V-147 saves, read without depending on its schema; anything else is no role. */
+/** The role S7V-147 saves; anything else, such as a value from a newer build, is no role. */
 export function editorRoleOf(settings: object): EditorRole | null {
   const role = "editorRole" in settings ? settings.editorRole : undefined;
   return typeof role === "string" && ROLES.has(role) ? (role as EditorRole) : null;

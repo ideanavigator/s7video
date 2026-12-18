@@ -13,9 +13,10 @@ The first step shows how editing works: you say what you want, the assistant mak
 timeline, and you watch the result.
 
 **What best describes you?** is optional. Pick Editor, Marketer, Creative team or Developer, or
-leave it empty. You can change it later in **Settings → Editing → Your role**. Picking
-**Developer** turns on the Developer setting once set-up is over, which brings back the tools for
-working on code.
+leave it empty. Your role decides which example requests a new video's chat shows first; for
+example, Editor starts with "Remove the silences". You can change it later in
+**Settings → Editing → Your role**. Picking **Developer** turns on the Developer setting once set-up
+is over, which brings back the tools for working on code.
 
 ## Assistant
 
