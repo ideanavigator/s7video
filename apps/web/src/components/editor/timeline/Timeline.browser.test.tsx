@@ -113,7 +113,9 @@ describe("Timeline", () => {
   it("says the edit will appear here when it has no items", async () => {
     const view = await mount({ ...fiveTracks, tracks: [] });
     await using _screen = view.screen;
-    await expect.element(view.screen.getByText("Your edit will appear here")).toBeVisible();
+    await expect
+      .element(view.screen.getByText('Drop a clip, or say "put my video on the timeline".'))
+      .toBeVisible();
   });
 
   it("seeks to the clicked frame on the ruler and on empty track area (8 of 8)", async () => {

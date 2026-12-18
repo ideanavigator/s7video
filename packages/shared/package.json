@@ -295,6 +295,10 @@
       "types": "./src/mediaPreview.ts",
       "import": "./src/mediaPreview.ts"
     },
+    "./sentMedia": {
+      "types": "./src/sentMedia.ts",
+      "import": "./src/sentMedia.ts"
+    },
     "./filePreview": {
       "types": "./src/filePreview.ts",
       "import": "./src/filePreview.ts"

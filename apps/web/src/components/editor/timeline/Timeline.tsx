@@ -19,6 +19,7 @@ import { type TimelinePin, TimelinePins } from "./TimelinePins";
 import { TimelineRuler } from "./TimelineRuler";
 import { TimelineToolbar } from "./TimelineToolbar";
 import { TimelineTrack } from "./TimelineTrack";
+import { EditorPhraseChip } from "../EditorPhraseChip";
 import {
   TIMELINE_RULER_HEIGHT_PX,
   TIMELINE_TRACK_COLOR,
@@ -180,8 +181,9 @@ export function Timeline(props: {
       <div className="flex h-full flex-col">
         {toolbar}
         {announcer}
-        <div className="flex min-h-0 flex-1 items-center justify-center text-sm text-muted-foreground">
-          Your edit will appear here
+        <div className="flex min-h-0 flex-1 flex-wrap items-center justify-center gap-2 px-3 text-center text-sm text-muted-foreground">
+          <span>Drop a clip, or say "put my video on the timeline".</span>
+          <EditorPhraseChip phrase="Put my video on the timeline" />
         </div>
       </div>
     );

@@ -13,7 +13,7 @@ import {
   type ScopedProjectRef,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { HistoryIcon } from "lucide-react";
+import { HistoryIcon, TriangleAlertIcon } from "lucide-react";
 import { useId, useRef, useState, type FocusEvent, type ReactNode } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
@@ -37,11 +37,11 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { Input } from "../ui/input";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { TabMessage } from "./TabMessage";
 
 const authorWords = { assistant: "Assistant", you: "You", outside: "Outside the app" } as const;
 const spokenAuthor = {
@@ -191,25 +191,20 @@ function VersionsList(props: VersionsListProps) {
   }
   if (props.state._tag === "unavailable") {
     return (
-      <Empty>
-        <EmptyHeader>
-          <EmptyTitle>Versions aren't available</EmptyTitle>
-          <EmptyDescription>{props.state.message}</EmptyDescription>
-        </EmptyHeader>
-      </Empty>
+      <TabMessage
+        icon={<TriangleAlertIcon />}
+        title="Versions aren't available."
+        description={props.state.message}
+      />
     );
   }
   if (props.state.versions.length === 0) {
     return (
-      <Empty>
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <HistoryIcon />
-          </EmptyMedia>
-          <EmptyTitle>No versions yet</EmptyTitle>
-          <EmptyDescription>Ask the assistant for a change, or drop a video here.</EmptyDescription>
-        </EmptyHeader>
-      </Empty>
+      <TabMessage
+        icon={<HistoryIcon />}
+        title="No versions yet."
+        description="Each change you or the assistant makes is saved here."
+      />
     );
   }
   return (

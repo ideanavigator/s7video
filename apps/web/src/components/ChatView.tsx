@@ -259,6 +259,7 @@ import {
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
+import { VideoDraftHero } from "./chat/VideoDraftHero";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
 import {
   BranchRestoreConfirmHost,
@@ -275,6 +276,7 @@ import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
+import { timelineBottomMask } from "./chat/timelineBottomMask";
 import { ChatHeader } from "./chat/ChatHeader";
 import { useSideChat } from "./chat/useSideChat";
 import { useRemoteOpenState } from "~/remoteOpen";
@@ -309,10 +311,8 @@ import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRu
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useOpenEditorOnModelsMissing } from "../editor/modelsMissing";
-import {
-  useVideoProjectLayout,
-  VIDEO_PROJECT_EDITOR_WIDTH_FRACTION,
-} from "../editor/videoProjectLayout";
+import { useVideoProjectLayout } from "../editor/videoProjectLayout";
+import { useVideoProjectEditorWidthFraction } from "../editor/compactWindow";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
@@ -1998,6 +1998,7 @@ export default function ChatView(props: ChatViewProps) {
       )
     : linkedThreadPullRequestKey;
   const activeRunningTurnId = activeRuntime?.activeRunId ?? null;
+  const editorWidthFraction = useVideoProjectEditorWidthFraction();
   const videoProject = useVideoProjectLayout({
     threadRef: isServerThread && !embedded ? activeThreadRef : null,
     projectRef: activeProjectRef,
@@ -3374,6 +3375,14 @@ export default function ChatView(props: ChatViewProps) {
             <div
               {...conversationArea}
               className="relative flex min-h-0 flex-1 flex-col bg-background"
+              style={
+                isDraftHeroState || !videoProject
+                  ? undefined
+                  : timelineBottomMask({
+                      composerClearance: scrollToEndClearance,
+                      scrollToEndShown: showScrollToBottom && !isThreadFindActive,
+                    })
+              }
             >
               <ThreadTimeline
                 pendingApprovals={pendingApprovals}
@@ -3468,21 +3477,26 @@ export default function ChatView(props: ChatViewProps) {
                 onViewportAttach={attachTimelineViewport}
                 onFooterGrow={onTimelineFooterGrowStable}
                 hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
+                emptyState={
+                  videoProject && activeProject ? (
+                    <VideoDraftHero name={activeProject.title} target={activeThreadRef} />
+                  ) : undefined
+                }
                 emptyPlaceholderInset={composerReservedHeight}
                 topFadeEnabled={!hasTimelineTopBanner}
                 {...(threadHistoryControls === undefined
                   ? {}
                   : { historyControls: threadHistoryControls })}
               />
-
-              {showScrollToBottom && !isThreadFindActive && (
-                <ScrollToEndButton
-                  bottom={scrollToEndClearance + 4}
-                  summary={scrollToEndSummary}
-                  onScrollToEnd={() => scrollToEnd(true)}
-                />
-              )}
             </div>
+            {/* Outside the list, so the list's fade above the composer leaves it whole (S7V-105). */}
+            {showScrollToBottom && !isThreadFindActive && (
+              <ScrollToEndButton
+                bottom={scrollToEndClearance + 4}
+                summary={scrollToEndSummary}
+                onScrollToEnd={() => scrollToEnd(true)}
+              />
+            )}
 
             <div
               {...composerArea}
@@ -3939,7 +3953,7 @@ export default function ChatView(props: ChatViewProps) {
           sheet={shouldUsePlanSidebarSheet}
           workspaceLayoutElement={workspaceLayoutElement}
           widthStorageKey={`t3code:preview-panel-width:${activeThreadKey}`}
-          defaultWidthFraction={videoProject ? VIDEO_PROJECT_EDITOR_WIDTH_FRACTION : undefined}
+          defaultWidthFraction={videoProject ? editorWidthFraction : undefined}
           sheetAnimationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
           onCloseSheet={closePreviewPanelStable}
           open={rightPanelOpen}

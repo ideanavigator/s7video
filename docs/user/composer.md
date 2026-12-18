@@ -43,6 +43,10 @@ sends supported videos to Gemini models as video.
 In a video project in the desktop app, video and audio you drop into the chat
 go to the project's Media instead, with no upload and no size limit. Video is
 not attached to the message; audio is attached as well, so the agent hears it.
+In the browser, a video or audio file you send in a video project is added to
+Media as soon as the message is sent, without waiting for the assistant. The
+clip shows "Adding to Media…", then "In Media"; if it can't be added, it says
+why, with **Try again**.
 
 Uploads begin when you add an attachment. All uploads must finish before the
 message can send. Retry or remove a failed upload. On web and desktop, reloading

@@ -7,3 +7,7 @@
  */
 export const BROWSER_ADD_MEDIA_HINT =
   "Drop files into the chat, or use the desktop app to add large files.";
+
+/** The Editor's and Media's empty state (S7V-105): where a video can go in this build. */
+export const emptyMediaHint = (canAddFiles: boolean) =>
+  canAddFiles ? "Drop a video here or into the chat." : "Drop a video into the chat.";

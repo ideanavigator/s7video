@@ -190,6 +190,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.mediaList]: "media",
   [WS_METHODS.mediaSubscribe]: "media",
   [WS_METHODS.mediaRelink]: "media",
+  [WS_METHODS.mediaRetryAttachment]: "media",
   [WS_METHODS.libraryList]: "library",
   [WS_METHODS.libraryGet]: "library",
   [WS_METHODS.libraryCreate]: "library",

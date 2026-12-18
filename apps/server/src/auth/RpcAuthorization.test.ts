@@ -429,6 +429,10 @@ it("lets readers follow the media library but only operators import or relink", 
       AuthFilesystemReadScope,
     ]);
   }
+  // Try again on a sent clip names an attachment the server already holds, never a host path.
+  expect(clientRpcRequiredScopes(WS_METHODS.mediaRetryAttachment, undefined)).toEqual([
+    AuthOrchestrationOperateScope,
+  ]);
 });
 
 it("lets readers see libraries and links but only operators change them (S7V-150)", () => {

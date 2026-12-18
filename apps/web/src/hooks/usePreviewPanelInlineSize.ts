@@ -16,6 +16,8 @@ const PREVIEW_PANEL_MAX_WIDTH_FRACTION = 0.7;
 /** Below this, the sibling chat column's composer overflows. */
 const SIBLING_COLUMN_MIN_WIDTH = 360;
 const PREVIEW_PANEL_DEFAULT_WIDTH = 540;
+/** A share follows the row once it settles: once after a sidebar fold or drag, not per frame. */
+const ROW_SETTLE_MS = 150;
 
 export function usePreviewPanelInlineSize(
   options: {
@@ -67,11 +69,19 @@ export function usePreviewPanelInlineSize(
         measureRow();
       });
     };
+    let settle = 0;
+    const onRowResize = () => {
+      measure();
+      if (fraction === undefined) return;
+      window.clearTimeout(settle);
+      settle = window.setTimeout(measureRow, ROW_SETTLE_MS);
+    };
     window.addEventListener("resize", onResize);
-    const stopObserving = row ? observeResize(row, measure) : undefined;
+    const stopObserving = row ? observeResize(row, onRowResize) : undefined;
     return () => {
       window.removeEventListener("resize", onResize);
       if (frame !== 0) window.cancelAnimationFrame(frame);
+      window.clearTimeout(settle);
       stopObserving?.();
     };
   };

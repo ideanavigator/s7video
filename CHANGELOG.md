@@ -135,6 +135,8 @@ from; the per-ticket entries and how this file is compiled are in
   (S7V-151)
 - A Projects page with a card per project, a page for each project with its chats, latest cut, media
   and library, and a short New video project dialog that links a library. (S7V-149)
+- Clips dropped in the chat appear in Media straight away; empty screens suggest what to say; the
+  speech model is asked for only when needed; small windows fold the project list away. (S7V-105)
 
 ### Changed
 

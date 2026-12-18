@@ -679,16 +679,34 @@ The Editor is the main view of a video project (S7V-076). These upstream files h
 - `rightPanelStore.ts` adds `openEditorByDefault` and the persisted `editorOpenedByDefault` marker,
   and `openProactive` takes a `keepEditor` flag: in a video project a proactive panel never takes
   the active tab from the Editor.
-- `ChatView.tsx` calls `useVideoProjectLayout` and passes the Editor's 60% default width.
+- `ChatView.tsx` calls `useVideoProjectLayout` and passes the Editor's default width: 60%, or 65%
+  in a window under 1280 px (`useVideoProjectEditorWidthFraction`, S7V-105).
 - `hooks/useProactivePanels.ts` passes whether the thread's project is a video project.
 - `ChatMarkdown.tsx` and `chat/ChatMarkdownMedia.tsx` send a link to a clip in Media to the
   Editor's player (`openMediaLinkInEditor`) before opening the file viewer.
-- `chat/ChatRightPanel.tsx` and `hooks/usePreviewPanelInlineSize.ts` add `defaultWidthFraction`.
+- `chat/ChatRightPanel.tsx` and `hooks/usePreviewPanelInlineSize.ts` add `defaultWidthFraction`. The
+  share follows the row once it settles, so the Editor widens when the sidebar folds away (S7V-105).
 - `ChatMarkdown.browser.test.tsx` adds one case (S7V-099): the agent's caption looks reply, a
   markdown image per look of its preview's path in the project, draws each through the host image
   route. Its paths use the preview layout the agent really writes,
   `captions/previews/<32 hex>/preview-<16 hex>.png` (S7V-109). `ChatMarkdown.tsx` itself is
   unchanged.
+
+A new video project's first minutes (S7V-105) touch these upstream files:
+
+- `server.ts` adds the `SentMediaImport` layer, which imports video and audio sent in a video
+  project's chat into Media at send. `ws.ts` adds the `media.retryAttachment` handler, and
+  `RpcInstrumentation.ts` names it.
+- `chat/TimelineUserMessageRow.tsx` puts `SentMediaStatus` (adding, in Media, or failed with Try
+  again) under each sent video or audio attachment.
+- `chat/DraftHeroHeadline.tsx` shows `VideoDraftHero` (the heading and example requests) on a video
+  project's draft, without T3's project picker line. `chat/MessagesTimeline.tsx` takes an
+  `emptyState`, so `ChatView.tsx` shows it in the empty first chat New video project opens (S7V-149).
+- `AppSidebarLayout.tsx` mounts `FoldSidebarInSmallWindow`. Under 1280 px with the Editor open, it
+  folds the sidebar away and keeps a separate choice for small windows.
+- `ChatView.tsx`: in video projects the chat list fades out above the composer and the "Scroll to
+  end" pill. The pill is rendered after the list rather than inside it, in the same positioned
+  parent, so it isn't faded and doesn't move in code projects.
 
 ## Video projects hide the coding UI (S7V-102)
 
