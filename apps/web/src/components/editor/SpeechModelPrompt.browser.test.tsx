@@ -15,6 +15,7 @@ import {
 import { DateTime } from "effect";
 import { useSyncExternalStore } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import type { TranscriptionJobs } from "../../editor/editStore";
@@ -134,6 +135,10 @@ describe("SpeechModelPrompt", () => {
     await needModel();
     // The size is the model this Mac would download.
     await expect.element(screen.getByText(PROMPT)).toBeVisible();
+    // A narrow window cuts the line; its tooltip keeps the whole sentence.
+    await screen.getByText(PROMPT).hover();
+    await expect.poll(() => page.getByText(PROMPT).elements().length).toBe(2);
+    await screen.getByText(PROMPT).unhover();
     // One line (S7V-101, S7V-105): the sentence and two icon buttons, at most 40 px.
     const region = screen.getByRole("region", { name: "Speech model" }).element();
     expect(region.getBoundingClientRect().height).toBeLessThanOrEqual(40);

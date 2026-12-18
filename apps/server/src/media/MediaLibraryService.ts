@@ -57,6 +57,7 @@ import { CACHE_DIR } from "../edit/EditProjectLayout.ts";
 import * as EngineService from "../engine/EngineService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as MediaFiles from "./mediaFiles.ts";
+import { makeSharedRuns } from "./sharedRuns.ts";
 import { proxyReasons } from "./ProxyPolicy.ts";
 
 const ASSETS_DIR = "assets";
@@ -245,8 +246,13 @@ interface AttachmentRun {
 
 const gb = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 
+/** Sizes under 1 GB read in MB, so a small clip's numbers don't round to "0.0 GB". */
+const roomSize = (bytes: number) =>
+  bytes >= 1024 ** 3 ? gb(bytes) : `${Math.max(1, Math.ceil(bytes / 1024 ** 2))} MB`;
+
+/** `needs` is the clip plus the space kept free, so it isn't worded as the clip's size. */
 const noRoomForAttachment = (needs: number, free: number) =>
-  `This clip needs ${gb(needs)} and this Mac has ${gb(free)} free. Free some space, then try again.`;
+  `Adding this clip needs ${roomSize(needs)} free, and this Mac has ${roomSize(free)}. Free some space, then try again.`;
 
 interface MediaDataRun {
   readonly status: "preparing" | "failed";
@@ -280,7 +286,9 @@ const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibr
   /** Copies in flight, per project. */
   const importing = new Map<ProjectId, Map<string, { label: string; progress: number }>>();
   /** Imports by `${projectId}\0${real path}`: a second import of the same file waits for the first. */
-  const inFlight = new Map<string, Deferred.Deferred<MediaImportResult, MediaLibraryError>>();
+  const joinOrImport = makeSharedRuns<MediaImportResult, MediaLibraryError>(() =>
+    fail("copy-failed", "The other import of this file stopped."),
+  );
   /** Sent chat attachments by project, then attachment id (S7V-105). */
   const attachmentRuns = new Map<ProjectId, Map<string, AttachmentRun>>();
   /** Proxy jobs by `${projectId}\0${sha256}`; a finished proxy is its file in `.s7cache/`. */
@@ -932,31 +940,6 @@ const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibr
     const { real } = yield* sourceFile(input.sourcePath);
     return yield* joinOrImport(`${input.projectId}\0${real}`, importOnce(input, real, progressKey));
   });
-
-  // The same file can be on its way in twice (a chat attachment the assistant imports as it
-  // lands). Checking and claiming happen in one step, and the claim is always released.
-  const joinOrImport = (
-    key: string,
-    run: Effect.Effect<MediaImportResult, MediaLibraryError>,
-  ): Effect.Effect<MediaImportResult, MediaLibraryError> =>
-    Effect.uninterruptibleMask((restore) =>
-      Effect.suspend(() => {
-        const running = inFlight.get(key);
-        if (running !== undefined) {
-          return restore(Deferred.await(running)).pipe(Effect.catch(() => joinOrImport(key, run)));
-        }
-        const mine = Deferred.makeUnsafe<MediaImportResult, MediaLibraryError>();
-        inFlight.set(key, mine);
-        return restore(run).pipe(
-          Effect.onExit((exit) => {
-            if (inFlight.get(key) === mine) inFlight.delete(key);
-            return Exit.isSuccess(exit)
-              ? Deferred.succeed(mine, exit.value)
-              : Deferred.fail(mine, fail("copy-failed", "The other import of this file stopped."));
-          }),
-        );
-      }),
-    );
 
   const importOne: MediaLibraryService["Service"]["import"] = (input) => importMedia(input);
 

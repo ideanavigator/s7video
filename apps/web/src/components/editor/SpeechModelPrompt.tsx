@@ -18,6 +18,7 @@ import {
 } from "../../editor/editStore";
 import { useMediaLibrary } from "../../state/media";
 import { toastManager } from "../ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { IconAction } from "./IconAction";
 import { type FoundModel, formatGigabytes, ModelDownloadDialog } from "./ModelDownloadDialog";
 import { REUSE_STAGE, useModelDownload } from "./useModelDownload";
@@ -112,22 +113,26 @@ export function SpeechModelPrompt(props: {
       className="flex min-h-9 shrink-0 items-center gap-2 rounded-md border border-info/32 bg-info/4 py-0.5 ps-2.5 pe-1 text-sm"
     >
       <AudioLinesIcon aria-hidden className="size-4 shrink-0 text-info" />
-      <span className="min-w-0 flex-1 truncate">
-        {running ? (
-          <>
-            <span>
-              {checking
-                ? "Checking the speech model copy on this Mac…"
-                : "Downloading the speech model…"}
-            </span>{" "}
-            <span className="text-muted-foreground tabular-nums">
-              {progress}% {checking ? "checked" : "downloaded"}
-            </span>
-          </>
-        ) : (
-          speechModelPrompt(status)
-        )}
-      </span>
+      {running ? (
+        <span className="min-w-0 flex-1 truncate">
+          <span>
+            {checking
+              ? "Checking the speech model copy on this Mac…"
+              : "Downloading the speech model…"}
+          </span>{" "}
+          <span className="text-muted-foreground tabular-nums">
+            {progress}% {checking ? "checked" : "downloaded"}
+          </span>
+        </span>
+      ) : (
+        // The ticket's sentence; a narrow window cuts it, so its tooltip holds the whole of it.
+        <Tooltip>
+          <TooltipTrigger render={<span className="min-w-0 flex-1 truncate" />}>
+            {speechModelPrompt(status)}
+          </TooltipTrigger>
+          <TooltipPopup side="bottom">{speechModelPrompt(status)}</TooltipPopup>
+        </Tooltip>
+      )}
       {running ? null : (
         <>
           <IconAction label={SPEECH_MODEL_DOWNLOAD} onClick={ask}>

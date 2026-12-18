@@ -11,6 +11,7 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import type {
   EditDocument,
   EditOp,
+  EnvironmentId,
   ScopedProjectRef,
   TranscribeModel,
   TranscribeModelsStatus,
@@ -100,23 +101,36 @@ function Message(props: {
 /** "Not transcribed yet", Transcribe, its progress, and the one-time model question. */
 const TRANSCRIPT_EMPTY_HINT = 'Say "transcribe my video" or press Transcribe.';
 
+/**
+ * Opening Transcript on a clip with no words is an action that needs the speech model, so the
+ * Editor's one-line notice offers it (S7V-105). Decided once per opening, on the first clip that
+ * has loaded: playback crossing into another clip without words is not an action.
+ */
+function useAskForSpeechModelOnOpen(
+  environmentId: EnvironmentId,
+  open: boolean,
+  clip: "loading" | "no-words" | "other",
+) {
+  const modelStatus = useSpeechModelStatus(environmentId);
+  const needsModel = modelStatus === null ? null : !anySpeechModelReady(modelStatus);
+  const decided = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the speech-model request store once per opening of the tab, after the clip and the model status have loaded
+  useEffect(() => {
+    if (!open) {
+      decided.current = false;
+      return;
+    }
+    if (decided.current || clip === "loading" || needsModel === null) return;
+    decided.current = true;
+    if (needsModel && clip === "no-words") useSpeechModelRequests.getState().request(environmentId);
+  }, [open, clip, needsModel, environmentId]);
+}
+
 function TranscribePrompt(props: {
   readonly projectRef: ScopedProjectRef;
   readonly mediaId: string;
-  readonly open: boolean;
 }) {
   const { environmentId, projectId } = props.projectRef;
-  const modelStatus = useSpeechModelStatus(environmentId);
-  const needsModel = modelStatus !== null && !anySpeechModelReady(modelStatus);
-  const { open } = props;
-  const hasClip = props.mediaId !== "";
-  // Asked when the tab opens, not each time playback crosses into another clip without words.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opening a clip with no words is an action that needs the speech model, so the Editor's one-line notice offers it (S7V-105)
-  useEffect(() => {
-    if (open && needsModel && hasClip) {
-      useSpeechModelRequests.getState().request(environmentId);
-    }
-  }, [open, needsModel, environmentId, hasClip]);
   const run = useAtomCommand(editEnvironment.transcribeRun, { reportFailure: false });
   const readStatus = useAtomCommand(editEnvironment.modelsStatus, { reportFailure: false });
   const jobs = useTranscriptionJobs(environmentId, projectId);
@@ -647,6 +661,17 @@ function TranscriptWords(props: {
 export function TranscriptTab(props: TranscriptTabProps) {
   const { projectRef, mediaId, editing } = props;
   const state = useMediaTranscript(projectRef, mediaId);
+  useAskForSpeechModelOnOpen(
+    projectRef.environmentId,
+    props.open ?? true,
+    mediaId === null || mediaId === ""
+      ? "other"
+      : state._tag === "loading"
+        ? "loading"
+        : state._tag === "ready" && state.transcript === null
+          ? "no-words"
+          : "other",
+  );
   // Kept while the frames played stay the same, so the model and its rows are not rebuilt.
   const [playback, setPlayback] = useState(props.playback);
   if (!samePlayback(playback, props.playback)) setPlayback(props.playback);
@@ -682,8 +707,7 @@ export function TranscriptTab(props: TranscriptTabProps) {
       break;
   }
   const { transcript } = state;
-  if (transcript === null)
-    return <TranscribePrompt projectRef={projectRef} mediaId={mediaId} open={props.open ?? true} />;
+  if (transcript === null) return <TranscribePrompt projectRef={projectRef} mediaId={mediaId} />;
   if (transcript.words.length === 0) {
     return (
       <Message

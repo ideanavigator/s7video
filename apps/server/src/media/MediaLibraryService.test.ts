@@ -1533,7 +1533,10 @@ describe("MediaLibraryService sent attachments (S7V-105)", () => {
             })
             .pipe(Effect.flip);
           assert.equal(error.reason, "copy-failed");
-          assert.match(error.explanation, /^This clip needs .+ GB and this Mac has .+ GB free\./);
+          assert.match(
+            error.explanation,
+            /^Adding this clip needs .+ (GB|MB) free, and this Mac has .+ (GB|MB)\./u,
+          );
           assert.equal(editJson(root).media.length, 0);
           assert.equal((yield* library.list(projectId)).attachments?.[0]?.status, "failed");
         }),

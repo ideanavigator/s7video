@@ -374,13 +374,28 @@ describe("TranscriptTab", () => {
       expect(requested()).toBe(false);
       await screen.rerender(tab(true));
       await expect.poll(requested).toBe(true);
-      // "Not now", then playback crosses into another clip without words: no new ask.
+      // "Not now", then playback crosses into clips whose transcripts load first, one with
+      // words and one without: none of that is an action, so no new ask.
       useSpeechModelRequests.getState().clear(environmentId);
-      await screen.rerender(
-        <TranscriptTab projectRef={projectRef} mediaId="clip-1" playback={null} open />,
+      const at = (mediaId: string) => (
+        <TranscriptTab projectRef={projectRef} mediaId={mediaId} playback={null} open />
       );
+      state.transcript = { _tag: "loading" };
+      await screen.rerender(at("clip-1"));
+      await expect.element(screen.getByLabelText("Loading the transcript")).toBeInTheDocument();
+      ready(SHORT);
+      await screen.rerender(at("clip-1"));
+      await expect.element(screen.getByRole("listbox")).toBeInTheDocument();
+      state.transcript = { _tag: "loading" };
+      await screen.rerender(at("clip-2"));
+      state.transcript = { _tag: "ready", transcript: null };
+      await screen.rerender(at("clip-2"));
       await expect.element(screen.getByText("Not transcribed yet.")).toBeInTheDocument();
       expect(requested()).toBe(false);
+      // Closing and opening the tab again is an action.
+      await screen.rerender(tab(false));
+      await screen.rerender(tab(true));
+      await expect.poll(requested).toBe(true);
     } finally {
       state.speechModel = null;
       useSpeechModelRequests.getState().clear(environmentId);
