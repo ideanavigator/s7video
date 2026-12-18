@@ -166,8 +166,12 @@ shapes captions by talking to the agent, through `video_caption_style` and `vide
   edit holding only the first clip, at most 960 px, without captions: the middle of the clip's
   first spoken line (words until a half-second pause), or of the clip with no words. So the
   picture is the export's, and a cut or caption elsewhere keeps it. Frames live in
-  `previews/frames/`, named by everything under them; the newest 20 stay, never the one in use.
-  With no clip, or a frame that fails, the looks draw on the slate.
+  `previews/frames/`, named by what the frame shows (clip, source frame, zoom, canvas, rate) and
+  the app's version; the newest 20 stay, never the one in use. Each new frame also adds four small
+  previews (one per look) that are never pruned, so the look folders grow with each new first
+  clip or moment. With no clip, or a frame the engine can't draw or read, the looks draw on the
+  slate. The engine reads the frame as one file (`-pattern_type none`): a `%` in the project
+  folder's name would otherwise make ffmpeg read a numbered sequence.
 - **Styles in words.** `custom` holds `textColor`, `highlightColor`, `boxColor` (`#RRGGBB`),
   `size` (0.6–1.6) and `position` (`top`, `middle`, `bottom`) on the caption track, beside its
   look. `captions_ass.styled` applies it to the look's file before the ASS is built, so the

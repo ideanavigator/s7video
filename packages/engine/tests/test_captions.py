@@ -437,6 +437,26 @@ def test_previews_share_one_strip_and_a_smaller_look_shows_smaller(tmp_path: Pat
     assert _bright_extent(drawn["s7-minimal"]) < 0.9 * _bright_extent(drawn["s7-neutral"])
 
 
+@pytest.mark.parametrize(("width", "height"), [(1080, 1920), (1920, 1080), (1080, 1080), (1080, 1350), (1280, 720), (720, 1280)])
+def test_every_look_has_the_same_even_strip_on_every_canvas(width: int, height: int) -> None:
+    """S7V-107: one strip size per canvas, in even pixels, so no look is a row taller than another."""
+    bands = [captions.preview_band(width, height, preset) for preset in captions_ass.presets()]
+    assert len({(right - left, bottom - top) for left, top, right, bottom in bands}) == 1
+    assert all(value % 2 == 0 for band in bands for value in band)
+    assert all(0 <= left < right <= width and 0 <= top < bottom <= height for left, top, right, bottom in bands)
+
+
+@pytest.mark.usefixtures("tools")
+def test_preview_reads_a_frame_whose_folder_name_has_a_percent_sign(tmp_path: Path) -> None:
+    """S7V-107: the project folder is the user's to name; "50%design" is a file, not a numbered sequence."""
+    folder = tmp_path / "50%design" / "%03d"
+    folder.mkdir(parents=True)
+    frame = _frame_png(tmp_path / "frame.png", "testsrc2", "1920x1080").rename(folder / "frame.png")
+    params = {"preset": "s7-neutral", "width": 1080, "height": 1920, "cacheDir": str(tmp_path / "cache"), "background": str(frame)}
+    drawn = captions._preview(params, JobContext.detached())
+    assert (tmp_path / "cache" / captions.PREVIEWS_DIR / drawn["folder"] / drawn["png"]).is_file()
+
+
 @pytest.mark.usefixtures("tools")
 def test_preview_draws_over_the_frame_it_is_given_and_is_named_by_it(tmp_path: Path) -> None:
     """S7V-107: over a frame of the user's clip, fitted to the canvas; a new frame is a new preview."""

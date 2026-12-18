@@ -63,7 +63,7 @@ PREVIEW_BACKGROUND = "0x5B6270"
 PREVIEW_WIDTH = 240
 #: Bump when a preview's drawing changes in a way its name doesn't show.
 #: 2: one strip size for every look, and the frame fitted to the canvas (S7V-107).
-PREVIEW_VERSION = 2
+PREVIEW_VERSION = 3
 #: The previews' own folder in the cache, never pruned with the stills' looks (S7V-099).
 PREVIEWS_DIR = "previews"
 
@@ -234,11 +234,16 @@ def preview_band(width: int, height: int, style_id: str) -> tuple[int, int, int,
     layout = captions_ass.layout_for(width, height, captions_ass.load_style(style_id))
     largest = max(captions_ass.layout_for(width, height, captions_ass.load_style(look)).font_size for look in captions_ass.presets())
     bottom = min(height, height - layout.margin_bottom + math.ceil(layout.edge + layout.shadow) + layout.font_size // 2)
-    top = max(0, bottom - round(2.2 * largest))
+    bottom -= bottom % 2
+    # Even sizes, made once, so every look's strip is the same size on every canvas.
+    tall = round(2.2 * largest)
+    top = max(0, bottom - (tall - tall % 2))
     span = min(width, 10 * largest)
+    span -= span % 2
     middle = (layout.margin_left + width - layout.margin_right) // 2
     left = min(max(0, middle - span // 2), width - span)
-    return (left - left % 2, top - top % 2, left - left % 2 + span - span % 2, bottom - bottom % 2)
+    left -= left % 2
+    return (left, top, left + span, bottom)
 
 
 def preview_cue(style_id: str) -> captions_ass.Cue:
@@ -278,7 +283,8 @@ def _preview(params: dict[str, Any], job: JobContext) -> dict[str, Any]:
                     "-loglevel",
                     "error",
                     *(
-                        ["-i", background["path"]]
+                        # One file, never a numbered sequence: the project folder's name may hold a %.
+                        ["-f", "image2", "-pattern_type", "none", "-i", background["path"]]
                         if background is not None
                         else ["-f", "lavfi", "-i", f"color=c={PREVIEW_BACKGROUND}:s={width}x{height}:r=1:d=1"]
                     ),

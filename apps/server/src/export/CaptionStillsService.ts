@@ -14,6 +14,7 @@ import {
   type CaptionStillsResult,
   type EditDocument,
   EditFrameResult,
+  type EditVideoItem,
   EditUnavailableError,
   type EngineError,
   type ProjectId,
@@ -32,6 +33,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import packageJson from "../../package.json" with { type: "json" };
 import { issueCaptionStillsUrl } from "../assets/AssetAccess.ts";
 import { openMediaFile } from "../assets/MediaFile.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -55,7 +57,7 @@ const PREVIEW_FRAME_MAX_SIDE = 960;
 /** Frames kept for previews, about 0.5 MB each; the oldest go first, never the one in use. */
 const PREVIEW_FRAME_FILES = 20;
 /** Raise for a change to how the frame is picked or drawn, so no older frame answers. */
-const PREVIEW_FRAME_VERSION = 1;
+const PREVIEW_FRAME_VERSION = 2;
 const PREVIEW_FRAME_NAME = /^[0-9a-f]{32}\.png$/;
 /** A pause this long (in seconds) ends the clip's first spoken line. */
 const LINE_PAUSE_SECONDS = 0.5;
@@ -94,16 +96,30 @@ type PreviewTranscripts = ReadonlyMap<
   }
 >;
 
-/**
- * The edit's first clip alone, and the frame of it the previews are drawn over: the middle of its
- * first spoken line, or of the clip when it has no words. Null with no clip on the timeline.
- */
-const previewMoment = (document: EditDocument, transcripts: PreviewTranscripts) => {
+/** The edit's first clip, alone at the start: other tracks, captions and cuts never change it. */
+const previewClip = (document: EditDocument) => {
   const track = firstVideoTrack(document);
   const item = [...(track?.items ?? [])]
     .filter((entry) => entry.duration > 0)
     .toSorted((a, b) => a.start - b.start)[0];
   if (track === undefined || item === undefined) return null;
+  const alone: EditDocument = {
+    ...document,
+    tracks: [{ ...track, muted: false, items: [{ ...item, start: 0 }] }],
+  };
+  return { item, alone };
+};
+
+/**
+ * The frame of the clip the previews are drawn over: the middle of its first spoken line, or of
+ * the clip when it has no words. The key holds only what that frame's pixels depend on.
+ */
+const previewMoment = (
+  appVersion: string,
+  document: EditDocument,
+  item: EditVideoItem,
+  transcripts: PreviewTranscripts,
+) => {
   const transcript = transcripts.get(item.media);
   const words = (transcript?.words ?? [])
     .map((word) => ({
@@ -119,27 +135,31 @@ const previewMoment = (document: EditDocument, transcripts: PreviewTranscripts) 
     line = { start: line.start, end: Math.max(line.end, word.end) };
   }
   const offset = Math.floor((line.start + line.end - 1) / 2) - item.in;
-  // Only the clip, at the start: other tracks, captions and cuts elsewhere never change it.
-  const alone: EditDocument = {
-    ...document,
-    tracks: [{ ...track, muted: false, items: [{ ...item, start: 0 }] }],
-  };
+  const media = document.media.find((entry) => entry.id === item.media);
   return {
-    edit: alone,
     timelineFrame: offset,
     keyParts: [
       PREVIEW_FRAME_VERSION,
+      appVersion,
       PREVIEW_FRAME_MAX_SIDE,
       document.fps,
       document.canvas,
-      { ...item, id: null, start: null },
-      document.media.find((entry) => entry.id === item.media) ?? null,
-      offset,
+      media === undefined
+        ? null
+        : {
+            path: media.path ?? null,
+            reference: media.reference ?? null,
+            fingerprint: media.fingerprint,
+            probe: media.probe,
+          },
+      item.in + offset,
+      item.zoom ?? null,
+      item.zoom === undefined ? null : Math.min(offset, item.zoom.rampFrames),
     ],
   };
 };
 
-const make = Effect.gen(function* () {
+const make = Effect.fn("CaptionStillsService.make")(function* (appVersion: string) {
   const edits = yield* EditDocumentService.EditDocumentService;
   const projects = yield* ProjectService.ProjectService;
   const engine = yield* EngineService.EngineService;
@@ -287,14 +307,15 @@ const make = Effect.gen(function* () {
    * has no clip or the frame can't be drawn: the looks then show on S7V-099's grey card.
    */
   const previewFrame = Effect.fnUntraced(function* (root: string, document: EditDocument) {
-    const loaded = yield* loadCaptionTranscripts(root, document).pipe(
+    const clip = previewClip(document);
+    if (clip === null) return null;
+    const loaded = yield* loadCaptionTranscripts(root, clip.alone).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
       Effect.map((found) => found.transcripts),
       Effect.orElseSucceed(() => new Map()),
     );
-    const moment = previewMoment(document, loaded);
-    if (moment === null) return null;
+    const moment = previewMoment(appVersion, document, clip.item, loaded);
     const keyText = yield* encodeKeyInput(moment.keyParts).pipe(Effect.orDie);
     const key = yield* crypto
       .digest("SHA-256", new TextEncoder().encode(keyText))
@@ -309,7 +330,7 @@ const make = Effect.gen(function* () {
     yield* engine.call(
       "edit.frame",
       {
-        edit: moment.edit,
+        edit: clip.alone,
         projectDir: root,
         timelineFrame: moment.timelineFrame,
         outputPath: file,
@@ -331,28 +352,35 @@ const make = Effect.gen(function* () {
     const background = yield* rendering.withPermit(
       previewFrame(root, document).pipe(Effect.orElseSucceed(() => null)),
     );
-    return yield* Effect.forEach(CaptionPresetId.literals, (id) =>
-      rendering
-        .withPermit(
-          engine.call(
-            "captions.preview",
-            { preset: id, width, height, cacheDir, ...(background === null ? {} : { background }) },
-            CaptionsPreviewResult,
-          ),
-        )
-        .pipe(
-          Effect.flatMap((drawn) => captionPreviewPath(projectId, drawn.folder, drawn.png)),
-          Effect.provideService(ProjectService.ProjectService, projects),
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-          Effect.provideService(Path.Path, path),
-          // No libass, or a failed draw: the look is named without its picture.
-          Effect.orElseSucceed(() => null),
-          Effect.map((path): CaptionLookPreview => ({ id, name: CAPTION_PRESET_NAMES[id], path })),
+    const draw = (preset: CaptionPresetId, over: string | null) =>
+      rendering.withPermit(
+        engine.call(
+          "captions.preview",
+          { preset, width, height, cacheDir, ...(over === null ? {} : { background: over }) },
+          CaptionsPreviewResult,
         ),
+      );
+    return yield* Effect.forEach(CaptionPresetId.literals, (id) =>
+      (background === null
+        ? draw(id, null)
+        : // A frame the engine can't read still leaves the look its grey card.
+          draw(id, background).pipe(Effect.catch(() => draw(id, null)))
+      ).pipe(
+        Effect.flatMap((drawn) => captionPreviewPath(projectId, drawn.folder, drawn.png)),
+        Effect.provideService(ProjectService.ProjectService, projects),
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        // No libass, or a failed draw: the look is named without its picture.
+        Effect.orElseSucceed(() => null),
+        Effect.map((path): CaptionLookPreview => ({ id, name: CAPTION_PRESET_NAMES[id], path })),
+      ),
     );
   });
 
   return CaptionStillsService.of({ stills, previews });
 });
 
-export const layer = Layer.effect(CaptionStillsService, make);
+/** The service for one app version: a preview frame drawn by another version is never used. */
+const layerFor = (appVersion: string) => Layer.effect(CaptionStillsService, make(appVersion));
+
+export const layer = layerFor(packageJson.version);
