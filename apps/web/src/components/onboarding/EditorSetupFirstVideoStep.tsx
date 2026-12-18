@@ -174,7 +174,7 @@ export function FirstVideoStep(props: {
         <p className="mt-2 text-xs text-muted-foreground">Sample clip: {SAMPLE_CLIP_CREDIT}</p>
       ) : null}
 
-      <div className="mt-5 grid grid-cols-[7rem_minmax(0,1fr)] items-start gap-x-4 gap-y-4">
+      <div className="mt-4 grid grid-cols-[7rem_minmax(0,1fr)] items-start gap-x-4 gap-y-3">
         <Label htmlFor={`${id}-name`} className="mt-2">
           Video name
         </Label>
@@ -274,7 +274,7 @@ function SourceCard(props: {
       aria-pressed={props.pressed}
       disabled={props.disabled}
       className={cn(
-        "flex min-h-28 flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-input px-4 py-4 text-center outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-64 disabled:hover:bg-transparent",
+        "flex min-h-16 items-center gap-3 rounded-lg border border-dashed border-input px-4 py-3 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-64 disabled:hover:bg-transparent",
         props.pressed && "border-solid border-primary bg-primary/5 hover:bg-primary/5",
         props.dragging && "bg-accent",
       )}
@@ -283,9 +283,11 @@ function SourceCard(props: {
       onDragLeave={props.onDragLeave}
       onDrop={props.onDrop}
     >
-      <span className="text-muted-foreground">{props.icon}</span>
-      <span className="text-sm font-medium text-foreground">{props.title}</span>
-      <span className="line-clamp-2 text-xs text-muted-foreground">{props.detail}</span>
+      <span className="shrink-0 text-muted-foreground">{props.icon}</span>
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className="text-sm font-medium text-foreground">{props.title}</span>
+        <span className="line-clamp-2 text-xs text-muted-foreground">{props.detail}</span>
+      </span>
     </button>
   );
 }
