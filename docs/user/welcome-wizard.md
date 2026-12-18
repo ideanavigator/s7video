@@ -1,18 +1,72 @@
-# Welcome wizard
+# Set-up
 
-T3 Code shows a setup flow when you open a new installation. Existing
-workspaces skip this flow.
+s7video opens a short set-up the first time you start it. It has four steps and takes about two
+minutes. Every step after the first can be skipped, and nothing leaves your Mac unless you say so.
 
-The hosted app at app.t3.codes does not open setup. With no computer connected,
-it asks you to sign in to T3 Connect, then to run `npx t3 connect` on your
-computer. From home, it adds compatible computers linked to your account and
-opens the app.
+Close set-up at any time with the close button. It won't open by itself again. To run it again, go
+to **Settings → General → Run set-up again**. Your projects and libraries stay as they are.
 
-Close setup while no import is running to go straight to the app. You can connect
-computers and agents later from Settings, or open `/welcome` to run setup again.
-Direct links, such as Settings, open normally before setup is done.
+## Welcome
 
-## Connect your computers
+The first step shows how editing works: you say what you want, the assistant makes the cut on your
+timeline, and you watch the result.
+
+**What best describes you?** is optional. Pick Editor, Marketer, Creative team or Developer, or
+leave it empty. You can change it later in **Settings → General → Your role**. Picking
+**Developer** turns on the Developer setting once set-up is over, which brings back the tools for
+working on code.
+
+## Assistant
+
+Choose who edits with you. Use the AI plan you already pay for:
+
+- **Continue with ChatGPT** opens your browser to sign in to ChatGPT. Come back to s7video when
+  you're done; set-up picks up where you left it.
+- **Continue with Claude** opens a small window with the sign-in command ready. Read it, press
+  **Enter**, and finish signing in in your browser. If Claude isn't on this Mac yet, the same window
+  offers to install it first.
+
+An assistant that's ready shows **Ready**. **Advanced** lists command-line agents you've already set
+up on this Mac, such as the Codex and Claude Code command-line tools. Most people never need it.
+
+You can skip this step and sign in later in **Settings → Providers**.
+
+## Library
+
+A library holds one brand's or client's things: logos, fonts, After Effects templates and music.
+Make one per client; each project links to the library it needs.
+
+Give the library a name, then drop files on the box or click it to choose them. Each file shows as a
+chip; remove one with its **×**. **Create library** makes the library and adds the files. A file
+that can't be added is named in a short message; you can add it later on the **Libraries** page.
+
+Adding files needs the desktop app. In a browser, make the library here and add its files later
+from the desktop app. **Skip for now** goes on without a library.
+
+## First video
+
+Start your first video project from your own footage or from the sample clip:
+
+- **Drop your footage** takes video and audio files from your Mac (desktop app only).
+- **Try a sample clip** uses a short talk that comes with s7video: 2 minutes 20 seconds, 16:9. It
+  is by Jiaxu Zhao, filmed by Lane Rasberry, from Wikimedia Commons under CC BY 4.0.
+
+Name the video and pick its library. The library you made in the last step is already picked; you
+can also pick **No library** or make a new one. **See where it's saved** shows the project's folder.
+
+**Create video project** makes the project, opens its first chat with the Editor beside it, and
+brings the footage or the sample into **Media**. If the sample can't be added, a message says why
+and offers **Try again**; the project stays.
+
+The empty **Projects** page offers **Try a sample clip** too, any time you have no projects.
+
+## Developer set-up
+
+With the Developer setting on, or when you set up another computer, s7video shows T3 Code's own
+set-up instead. It connects computers, checks coding agents and imports code projects, as below.
+Close it while no import is running to go straight to the app, or open `/welcome` to run it again.
+
+### Connect your computers
 
 Select one or more computers to set up. If you opened T3 Code directly from a
 server or the desktop app, that computer is already connected and selected.
@@ -44,7 +98,7 @@ If T3 Code cannot read your saved settings, it shows **Could not read settings**
 Select **Retry** after storage becomes available. Setup does not replace
 unreadable settings with defaults.
 
-## Check your agents
+### Check your agents
 
 T3 Code checks each selected computer for Claude Code and Codex. If an agent is
 not installed or signed in, select its action to open a terminal with the
@@ -63,7 +117,7 @@ If the model is already in a Hugging Face cache on your Mac, it says **Found on 
 use**: press **Use** to take it without downloading. You can skip it: the Editor panel asks again when an edit needs it, and it is also in
 **Settings → Providers**.
 
-## Import your projects
+### Import your projects
 
 T3 Code finds directories that Claude Code, Codex or Pi has used. Git repositories
 are listed first, newest activity on top. When the remote is on GitHub, the

@@ -141,6 +141,8 @@ from; the per-ticket entries and how this file is compiled are in
   size it will really be, so Minimal shows smaller than Plain. (S7V-107)
 - Search lists all your chats from every project, labelled by project, and finds chats, projects
   and media by what you type. (S7V-152)
+- A four-step set-up: welcome, pick ChatGPT or Claude, an optional first library, and your first
+  video from your footage or a sample clip. (S7V-147)
 
 ### Changed
 
