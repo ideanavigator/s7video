@@ -16,6 +16,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
+import { EditorShellSearch } from "../components/search/SearchDialog";
 import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
 import { NewVideoProjectDialogHost } from "../components/projects/NewVideoProjectDialog";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
@@ -157,6 +158,7 @@ function RootRouteBranch() {
             <Outlet />
           </AppSidebarLayout>
         </CommandPalette>
+        <EditorShellSearch />
       </>
     );
   }
@@ -166,11 +168,14 @@ function RootRouteBranch() {
   }
 
   const appShell = (
-    <CommandPalette>
-      <AppSidebarLayout>
-        <Outlet />
-      </AppSidebarLayout>
-    </CommandPalette>
+    <>
+      <CommandPalette>
+        <AppSidebarLayout>
+          <Outlet />
+        </AppSidebarLayout>
+      </CommandPalette>
+      <EditorShellSearch />
+    </>
   );
 
   return (

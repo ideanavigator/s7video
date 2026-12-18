@@ -305,6 +305,41 @@ describe("search every chat", () => {
     await expect.element(dialog()).not.toBeInTheDocument();
   });
 
+  it("should fade the page, keep Tab inside and close on a click outside", async () => {
+    using _environment = installChats();
+    settings();
+    const { screen } = await mountApp(threadPath("chat-notes"));
+    await using _app = screen;
+    await openFromSidebar();
+    // Its own backdrop, as T3 Code's palette has: Search is not nested in the palette's dialog.
+    const backdrop = document.querySelector<HTMLElement>("[data-slot=command-dialog-backdrop]");
+    expect(backdrop).not.toBeNull();
+    // Tab pressed fast, many times over, stays in Search.
+    await userEvent.keyboard("{Tab}".repeat(12));
+    expect(dialog().element().contains(document.activeElement)).toBe(true);
+    await userEvent.keyboard("{Shift>}{Tab}{Tab}{Tab}{Tab}{Tab}{/Shift}");
+    expect(dialog().element().contains(document.activeElement)).toBe(true);
+    await userEvent.click(page.elementLocator(backdrop!), { position: { x: 12, y: 12 } });
+    await expect.element(dialog()).not.toBeInTheDocument();
+  });
+
+  it("should point to the kinds that match when the chosen one has none", async () => {
+    using _environment = installChats();
+    settings();
+    const { screen } = await mountApp(threadPath("chat-notes"));
+    await using _app = screen;
+    await openFromSidebar();
+    await userEvent.type(searchInput(), "interview");
+    await expect
+      .element(dialog().getByTestId("search-empty"))
+      .toHaveTextContent("No chats match “interview”.");
+    await expect
+      .element(dialog().getByTestId("search-elsewhere"))
+      .toHaveTextContent("1 project matches in Projects. 1 file matches in Media.");
+    await dialog().getByRole("button", { name: "Look in Media" }).click();
+    await expect.poll(rowTitles).toEqual(["Founder Interview.mp4"]);
+  });
+
   it("should move and open with the keyboard alone", async () => {
     using _environment = installChats();
     settings();

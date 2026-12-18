@@ -39,8 +39,9 @@ import {
   ImageIcon,
   MessageSquareIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import { useEditorShell } from "../../editorShell";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -74,6 +75,7 @@ import { CommandDialog, CommandDialogPopup } from "../ui/command";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
 import { Skeleton } from "../ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   chatActivityAt,
   groupByDay,
@@ -96,7 +98,16 @@ const MORE_VALUE = "search:more";
 
 const NOUN: Record<SearchFilter, string> = { chats: "chats", projects: "projects", media: "media" };
 
-export function SearchDialog() {
+/**
+ * Search in the editor shell. It is mounted beside the command palette, not inside its dialog:
+ * Base UI treats a dialog inside another as nested and drops its backdrop, which also closes it on
+ * a click outside.
+ */
+export function EditorShellSearch() {
+  return useEditorShell() ? <SearchDialog /> : null;
+}
+
+function SearchDialog() {
   useSearchMount();
   const open = useSearchStore((state) => state.open);
   const session = useSearchStore((state) => state.session);
@@ -136,6 +147,22 @@ export function SearchDialog() {
   );
 }
 
+/** A name that may be cut short, whole in a tooltip. */
+function WholeName(props: {
+  readonly name: string;
+  readonly className?: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span className={props.className} />}>
+        {props.children}
+      </TooltipTrigger>
+      <TooltipPopup>{props.name}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
 function ProjectTag(props: {
   readonly project: EnvironmentProject | SidebarProjectSnapshot | undefined;
   readonly name: string;
@@ -143,11 +170,13 @@ function ProjectTag(props: {
 }) {
   return (
     <span
-      className="flex max-w-[40%] min-w-0 shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
+      className="flex max-w-[40%] min-w-0 shrink-0 items-center gap-1.5 text-xs text-muted-foreground in-data-active:text-foreground in-data-highlighted:text-foreground in-[[data-slot=command-item]:hover]:text-foreground"
       data-search-project={props.name}
     >
       {props.project ? <ProjectSwatch project={props.project} className="size-2.5" /> : null}
-      <span className="truncate">{props.name}</span>
+      <WholeName name={props.name} className="truncate">
+        {props.name}
+      </WholeName>
       {props.offline ? <span className="shrink-0">· Not connected</span> : null}
     </span>
   );
@@ -157,7 +186,8 @@ function ProjectTag(props: {
 function HoverTime(props: { readonly label: string }) {
   if (props.label.length === 0) return null;
   return (
-    <span className="hidden min-w-14 shrink-0 text-right text-xs tabular-nums text-muted-foreground in-data-active:inline in-data-highlighted:inline in-[[data-slot=command-item]:hover]:inline">
+    // Invisible, not hidden, so the title keeps its width as the highlight moves.
+    <span className="invisible min-w-14 shrink-0 text-right text-xs tabular-nums text-muted-foreground in-data-active:visible in-data-active:text-foreground in-data-highlighted:visible in-data-highlighted:text-foreground in-[[data-slot=command-item]:hover]:visible in-[[data-slot=command-item]:hover]:text-foreground">
       {props.label}
     </span>
   );
@@ -170,9 +200,7 @@ function MessageExcerpt(props: {
 }) {
   return (
     <span className="block truncate text-xs text-muted-foreground">
-      <span className="text-muted-foreground/80">
-        {props.source === "user" ? "You:" : "Assistant:"}
-      </span>{" "}
+      <span>{props.source === "user" ? "You:" : "Assistant:"}</span>{" "}
       <HighlightedSearchText
         text={props.snippet}
         ranges={findSearchTokenRanges(props.snippet, props.query)}
@@ -278,13 +306,6 @@ function SearchContent(props: { readonly onNavigate: () => void }) {
     filter === "chats" ? query : "",
     within?.map((ref) => ref.projectId),
   );
-  const media = useMediaSearch({
-    enabled: filter === "media",
-    environmentIds: connectedIds,
-    query,
-    within,
-  });
-
   const projectPageKeys = buildPhysicalToLogicalProjectKeyMap({
     projects,
     settings: groupingSettings,
@@ -354,7 +375,11 @@ function SearchContent(props: { readonly onNavigate: () => void }) {
       kind: "action",
       value: `chat:${thread.environmentId}:${thread.id}`,
       searchTerms: [],
-      title: <HighlightedSearchText text={thread.title} ranges={titleRanges} />,
+      title: (
+        <WholeName name={thread.title}>
+          <HighlightedSearchText text={thread.title} ranges={titleRanges} />
+        </WholeName>
+      ),
       searchTitle: thread.title,
       icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
       ...(match
@@ -411,7 +436,9 @@ function SearchContent(props: { readonly onNavigate: () => void }) {
   const nextCount = visibleCount + SEARCH_PAGE_SIZE;
   const showNextPage = () => setVisibleCount((count) => Math.max(count, nextCount));
 
-  const resultGroups = (() => {
+  // Chats and projects; Media's rows come from the media search below.
+  const listGroups = (() => {
+    if (filter === "media") return [];
     if (filter === "chats" && browsing) {
       const shown = listedChats.slice(0, visibleCount);
       const dayGroups = groupByDay(shown, chatActivityAt, now).map((group) => ({
@@ -477,13 +504,32 @@ function SearchContent(props: { readonly onNavigate: () => void }) {
         kind: "action",
         value: `project:${group.projectKey}`,
         searchTerms: [],
-        title: <HighlightedSearchText text={group.displayName} ranges={ranges} />,
+        title: (
+          <WholeName name={group.displayName}>
+            <HighlightedSearchText text={group.displayName} ranges={ranges} />
+          </WholeName>
+        ),
         searchTitle: group.displayName,
         icon: <ProjectSwatch project={group} shape="folder" />,
         run: async () => openProject(group.projectKey),
       }));
       return items.length === 0 ? [] : [{ value: "projects", label: "Projects", items }];
     }
+    return [];
+  })();
+
+  const searchingMessages = filter === "chats" && !browsing && messageSearch.isPending;
+  // A typed query that finds nothing here also asks Media, so the empty state can point there.
+  const nothingHere =
+    filter !== "media" && !browsing && !searchingMessages && listGroups.length === 0;
+  const media = useMediaSearch({
+    enabled: filter === "media" || nothingHere,
+    environmentIds: connectedIds,
+    query,
+    within,
+  });
+
+  const mediaGroups = (() => {
     const items = media.matches.map((match): CommandPaletteActionItem => {
       const project = projectByKey.get(`${match.environmentId}:${match.projectId}`);
       return {
@@ -491,10 +537,12 @@ function SearchContent(props: { readonly onNavigate: () => void }) {
         value: `media:${match.environmentId}:${match.projectId}:${match.mediaId}`,
         searchTerms: [],
         title: (
-          <HighlightedSearchText
-            text={match.label}
-            ranges={folded.length === 0 ? [] : findSearchTokenRanges(match.label, query)}
-          />
+          <WholeName name={match.label}>
+            <HighlightedSearchText
+              text={match.label}
+              ranges={folded.length === 0 ? [] : findSearchTokenRanges(match.label, query)}
+            />
+          </WholeName>
         ),
         searchTitle: match.label,
         icon: mediaIcon(match.kind),
@@ -504,11 +552,39 @@ function SearchContent(props: { readonly onNavigate: () => void }) {
     });
     return items.length === 0 ? [] : [{ value: "media", label: "Media", items }];
   })();
+  const resultGroups = filter === "media" ? mediaGroups : listGroups;
 
   const loading =
     (filter === "chats" && browsing && !ready && chats.length === 0) ||
     (filter === "media" && media.isLoading && media.matches.length === 0);
-  const searchingMessages = filter === "chats" && !browsing && messageSearch.isPending;
+
+  // What the other kinds hold for this query, for the empty state's way forward. Chats count by
+  // title here, as their message search runs only under Chats.
+  const elsewhere = browsing
+    ? []
+    : [
+        {
+          filter: "chats" as const,
+          count: rankChatResults({ chats, query, messageHits: [] }).length,
+          one: "chat",
+          many: "chats",
+        },
+        {
+          filter: "projects" as const,
+          count: rankProjectResults(
+            groups.map((group) => ({ group, title: group.displayName })),
+            query,
+          ).length,
+          one: "project",
+          many: "projects",
+        },
+        {
+          filter: "media" as const,
+          count: media.isLoading ? 0 : media.matches.length,
+          one: "file",
+          many: "files",
+        },
+      ].filter((kind) => kind.filter !== filter && kind.count > 0);
 
   const mediaFailed = filter === "media" && media.failed;
   const emptyMessage = mediaFailed
@@ -517,12 +593,12 @@ function SearchContent(props: { readonly onNavigate: () => void }) {
       ? filter === "chats"
         ? projectFilter
           ? `No chats in ${projectFilter.displayName} yet.`
-          : "Your chats from every project will show here."
+          : "Your chats from every project will show here. Start one with New video project."
         : filter === "projects"
-          ? "No projects yet."
+          ? "No projects yet. Start one with New video project."
           : projectFilter
-            ? `No media in ${projectFilter.displayName} yet.`
-            : "No media in your projects yet."
+            ? `No media in ${projectFilter.displayName} yet. Drop a clip into one of its chats to add it.`
+            : "No media in your projects yet. Drop a clip into a chat to add it."
       : // Until every message search answers, nothing is said not to match.
         searchingMessages
         ? "Searching chats…"
@@ -546,7 +622,7 @@ function SearchContent(props: { readonly onNavigate: () => void }) {
       footerActionLabel="Open"
       footerTrailing={
         searchingMessages ? (
-          <span className="text-muted-foreground text-xs">Searching messages…</span>
+          <span className="text-muted-foreground text-xs">Searching chats…</span>
         ) : filter === "media" && media.truncated ? (
           <span className="text-muted-foreground text-xs">
             Showing the first matches. Type more to narrow them.
@@ -584,8 +660,11 @@ function SearchContent(props: { readonly onNavigate: () => void }) {
       value={query}
     >
       <div className="flex items-center gap-2 px-3 pt-1 pb-2">
+        {/* The plain look keeps the names not chosen at full contrast; sm is 28 px on desktop. */}
         <ToggleGroup
           aria-label="Show"
+          size="sm"
+          variant="default"
           value={[filter]}
           onValueChange={(values) => {
             const next = values.at(-1);
@@ -608,6 +687,32 @@ function SearchContent(props: { readonly onNavigate: () => void }) {
       ) : resultGroups.length === 0 ? (
         <div className="flex flex-col items-center gap-3 py-10 text-center text-sm text-muted-foreground">
           <p data-testid="search-empty">{emptyMessage}</p>
+          {!searchingMessages && elsewhere.length > 0 ? (
+            <>
+              <p data-testid="search-elsewhere">
+                {elsewhere
+                  .map(
+                    (kind) =>
+                      `${kind.count} ${kind.count === 1 ? kind.one : kind.many} ${
+                        kind.count === 1 ? "matches" : "match"
+                      } in ${FILTERS.find((option) => option.value === kind.filter)?.label}.`,
+                  )
+                  .join(" ")}
+              </p>
+              <div className="flex flex-wrap justify-center gap-2">
+                {elsewhere.map((kind) => (
+                  <Button
+                    key={kind.filter}
+                    size="sm"
+                    variant="outline"
+                    onClick={() => changeFilter(kind.filter)}
+                  >
+                    Look in {FILTERS.find((option) => option.value === kind.filter)?.label}
+                  </Button>
+                ))}
+              </div>
+            </>
+          ) : null}
           {projectFilter !== null && filter !== "projects" && !searchingMessages && !mediaFailed ? (
             <Button size="sm" variant="outline" onClick={() => changeProjectFilter(ALL_PROJECTS)}>
               Search all projects
@@ -647,13 +752,19 @@ function ProjectFilterMenu(props: {
           />
         }
       >
-        {props.current ? (
-          <ProjectSwatch project={props.current} className="size-2.5" />
-        ) : (
-          <FolderIcon aria-hidden />
-        )}
-        <span className="max-w-28 truncate">
-          {props.current ? props.current.displayName : "All projects"}
+        <span className="flex min-w-0 items-center gap-1.5">
+          {props.current ? (
+            <ProjectSwatch project={props.current} className="size-2.5" />
+          ) : (
+            <FolderIcon aria-hidden />
+          )}
+          {props.current ? (
+            <WholeName name={props.current.displayName} className="max-w-48 truncate">
+              {props.current.displayName}
+            </WholeName>
+          ) : (
+            <span>All projects</span>
+          )}
         </span>
         <ChevronDownIcon aria-hidden />
       </MenuTrigger>
