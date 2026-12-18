@@ -30,6 +30,7 @@ const NOTE = "Use the second take of the intro.";
 function codingControls(page: Page) {
   return {
     terminalToggle: page.getByRole("button", { name: "Toggle terminal drawer" }),
+    threadDetails: page.getByRole("button", { name: "Toggle thread details panel" }),
     workspaceChip: page.getByRole("combobox", { name: "Workspace" }),
     accessChip: page.getByRole("button", { name: /^Permissions:/ }),
     openIn: page.getByRole("group", { name: "Open in editor" }),

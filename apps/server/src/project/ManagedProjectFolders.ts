@@ -173,9 +173,10 @@ function namedProjectIconSvg(name: string): string {
   ].join("\n");
 }
 
-// The project's notes, shown as plain text in Notes (S7V-102): no HTML and no links.
+// The project's notes, shown as plain text in Notes (S7V-102): only the name, so no hint text is
+// saved as part of the notes, and no HTML or links.
 function namedProjectReadme(name: string): string {
-  return [name, "", "Write anything you want to remember about this video here.", ""].join("\n");
+  return `${name}\n`;
 }
 
 function describeCommitFailure(stderr: string): string {

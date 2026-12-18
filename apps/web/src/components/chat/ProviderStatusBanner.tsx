@@ -88,6 +88,18 @@ export function getProviderStatusMessage(status: ServerProvider): string {
 /** s7video (S7V-102): what a video project says instead of the provider's status text. */
 export const VIDEO_PROJECT_ASSISTANT_UNAVAILABLE =
   "The assistant isn't available right now. Open Settings to fix it.";
+const VIDEO_PROJECT_ASSISTANT_LIMITED =
+  "The assistant may not work as expected. Open Settings to check it.";
+
+/** The one plain line a video project shows: "isn't available" only when the assistant can't run. */
+export function videoProjectProviderLine(status: ServerProvider): string {
+  const cannotRun =
+    status.status === "error" ||
+    !status.installed ||
+    status.auth.status === "unauthenticated" ||
+    getIncompatibleVersion(status)?.status === "broken";
+  return cannotRun ? VIDEO_PROJECT_ASSISTANT_UNAVAILABLE : VIDEO_PROJECT_ASSISTANT_LIMITED;
+}
 
 export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   onDismiss,
@@ -108,7 +120,7 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
       <div className="pointer-events-auto mx-auto w-fit max-w-[calc(100%-2rem)] pt-3">
         <Alert variant="warning" role="status" surface="glass" controlAlignment="first-line">
           <InfoIcon />
-          <AlertDescription>{VIDEO_PROJECT_ASSISTANT_UNAVAILABLE}</AlertDescription>
+          <AlertDescription>{videoProjectProviderLine(status)}</AlertDescription>
           <AlertAction>
             {onOpenProviderSetup ? (
               <Tooltip>

@@ -592,12 +592,15 @@ function RightPanelEmptyState(props: {
     );
   };
 
+  // s7video (S7V-102): "surface" is a developer word; a video project says where things open.
+  const launcherTitle = props.videoProject ? "Open in this panel" : "Open a surface";
+
   return (
     <div
       data-workspace-focus-default
       tabIndex={0}
       onKeyDown={handleKeyDown}
-      aria-label="Open a surface"
+      aria-label={launcherTitle}
       data-surface-launcher-keys={availableActions.map((action) => action.shortcut).join("")}
       className={cn(
         "scrollbar-gutter-both flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 outline-none",
@@ -605,7 +608,7 @@ function RightPanelEmptyState(props: {
       )}
     >
       <div className="w-full max-w-xs py-6">
-        <h3 className="mb-3 text-center font-medium text-foreground text-sm">Open a surface</h3>
+        <h3 className="mb-3 text-center font-medium text-foreground text-sm">{launcherTitle}</h3>
         <div className="flex flex-col gap-0.5">
           {primaryActions.map(renderAction)}
           {moreActions.length > 0 ? (
