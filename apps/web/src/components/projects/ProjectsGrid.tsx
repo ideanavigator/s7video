@@ -258,9 +258,11 @@ function ProjectCardItem(props: {
           projectRef={card.projectRef}
           hasPicture={card.summary.hasPicture}
         >
-          <span className="absolute right-2 bottom-2 rounded bg-black/70 px-1.5 py-0.5 font-medium text-white text-xs tabular-nums">
-            {formatLength(card.summary.durationMs)}
-          </span>
+          {card.summary.durationMs > 0 ? (
+            <span className="absolute right-2 bottom-2 rounded bg-black/70 px-1.5 py-0.5 font-medium text-white text-xs tabular-nums">
+              {formatLength(card.summary.durationMs)}
+            </span>
+          ) : null}
         </ProjectPoster>
         <span className="flex flex-col gap-1 p-3">
           <span className="truncate font-medium text-sm">{card.name}</span>

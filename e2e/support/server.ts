@@ -282,7 +282,7 @@ export interface ExtraProject {
   readonly title: string;
 }
 
-const MAIN_PROJECT: ExtraProject = { folder: "e2e-project", title: "E2E project" };
+export const MAIN_PROJECT: ExtraProject = { folder: "e2e-project", title: "E2E project" };
 
 /**
  * A new git repository with one commit and no remote, inside the home, added as an app project

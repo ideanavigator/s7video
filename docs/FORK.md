@@ -604,6 +604,27 @@ Guard any change to T3 Code's tables (`PRAGMA table_info` before `ADD COLUMN`), 
 later T3 migration yours depends on, since T3's always run first. Migration 1 adds
 `projection_projects.colour`.
 
+## Projects page and New video project (S7V-149)
+
+The Projects page, the project page and the New video project dialog are new code
+(`apps/web/src/components/projects/`, `components/libraries/LibraryPicker.tsx`,
+`state/videoProjects.ts`, `apps/server/src/project/VideoProjectService.ts`). They show in the editor
+shell; with the Developer setting on, T3 Code's routes and add-project flow are unchanged. These
+upstream files have small edits:
+
+- `routes/_chat.index.tsx` shows the Projects page as the start page, and
+  `routes/projects.$projectKey.tsx` shows a video project's page instead of the redirect to
+  Settings (kept for code projects). `routes/__root.tsx` mounts the dialog.
+- `commandPaletteBus.ts` and `CommandPalette.tsx`: a request to add a project opens the dialog, and
+  the root list's New project is New video project, with no folder or Git sources.
+- `NoProjectsHero.tsx` says New video project in the editor shell.
+- `assets/AssetAccess.ts` adds the `project-poster` claim for a project's `.s7cache/posters/`.
+- `contracts/rpc.ts`, `contracts/clientRpcPermissions.ts`, `auth/RpcAuthorization.ts`,
+  `observability/RpcInstrumentation.ts`, `ws.ts` and `server.ts`: the `project.summaries`, `project.poster`, `project.createVideo` and `project.setDescription` methods and
+  the `VideoProjectService` layer. Listing and posters need read; creating needs operate.
+- `apps/web/test/fakeEnvironment.ts` takes extra RPC handlers, a server config change and a way to
+  emit shell events, for the projects browser tests.
+
 ## Editor panel (S7V-029, S7V-030)
 
 The Editor is one more right-panel kind, `editor`, keyed by project. The panel itself is new code

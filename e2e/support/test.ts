@@ -28,7 +28,13 @@ import {
   withoutQuery,
 } from "./networkLog.ts";
 import { BROWSER_NETWORK_LOG, E2E_ENV, SCREENSHOT_DIR, TEST_RESULTS } from "./paths.ts";
-import { type E2eServer, type ExtraProject, type RunningServer, startServer } from "./server.ts";
+import {
+  type E2eServer,
+  type ExtraProject,
+  MAIN_PROJECT,
+  type RunningServer,
+  startServer,
+} from "./server.ts";
 
 export { expect };
 export type { E2eServer };
@@ -120,7 +126,7 @@ export async function openApp(
   // The run's reusable token; each new browser context signs in with it.
   await page.goto(`${options.server.baseUrl}/pair#token=${options.server.token}`);
   await page.waitForURL((url) => !url.pathname.startsWith("/pair"));
-  await expect(newThreadButton(page)).toBeVisible();
+  await expect(newThreadButton(page).or(projectsHeading(page)).first()).toBeVisible();
   await expect(page.locator("html")).toHaveClass(theme === "dark" ? /\bdark\b/ : /^(?!.*\bdark\b)/);
   if (options.newThread !== false) await newThread(page);
   return { context, page };
@@ -132,10 +138,32 @@ function newThreadButton(page: Page): Locator {
   return page.getByRole("button", { name: /^New (thread|chat)\b/ }).first();
 }
 
-/** Starts an empty thread in the current project, as New thread (or New chat in) does. */
+// The editor shell's start page is Projects (S7V-149), which lists only video projects.
+function projectsHeading(page: Page): Locator {
+  return page.getByRole("heading", { name: "Projects", level: 1 });
+}
+
+/** Runs a command palette entry by its full name, from the editor sidebar's Search. */
+export async function runFromSearch(page: Page, entry: string): Promise<void> {
+  await page
+    .getByRole("navigation", { name: "Projects and chats" })
+    .getByRole("button", { name: /^Search/ })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await page.keyboard.type(entry);
+  await dialog.getByText(entry, { exact: true }).first().click();
+  await expect(dialog).toBeHidden();
+}
+
+/**
+ * Starts an empty thread in the current project, as New thread (or New chat in) does. From the
+ * editor shell's Projects page, it starts one in the synthetic project.
+ */
 export async function newThread(page: Page): Promise<void> {
   // A home without threads already shows a new draft; the click then keeps the same URL.
-  await newThreadButton(page).click();
+  if (await newThreadButton(page).isVisible()) await newThreadButton(page).click();
+  else await runFromSearch(page, `New thread in ${MAIN_PROJECT.title}`);
   await expect(composer(page)).toBeVisible();
   await expect(page.getByText(REPLAY_REPLY)).toHaveCount(0);
 }

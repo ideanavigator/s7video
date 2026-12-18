@@ -10,7 +10,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   CommandId,
   type EditOp,
-  EditFrameResult,
+  type EditFrameResult,
   ProjectId,
   type VideoProjectSummary,
 } from "@t3tools/contracts";
@@ -69,7 +69,7 @@ const fakeEngine = (engine: Engine) =>
           timelineFrame: input.timelineFrame,
           width: 270,
           height: 480,
-        } satisfies typeof EditFrameResult.Type).pipe(Effect.orDie);
+        } satisfies EditFrameResult).pipe(Effect.orDie);
       }),
   });
 

@@ -345,6 +345,12 @@ describe("New video project", () => {
     expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
     await router.navigate({ to: "/projects" });
     await expect.poll(() => cardNames()).toContain("Summer promo");
+    // Nothing is cut yet, so the card shows no length.
+    const card = document
+      .querySelector('[aria-label="Summer promo"]')
+      ?.closest("[data-project-card]");
+    expect(card).toBeTruthy();
+    expect(card?.textContent).not.toContain("0:00");
     expect(localStorage.getItem(LAST_LIBRARY_KEY)).toContain(ACME);
   });
 

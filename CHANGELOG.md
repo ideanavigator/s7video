@@ -133,6 +133,8 @@ from; the per-ticket entries and how this file is compiled are in
   its brand (logos, colours, fonts), After Effects templates and music. Drop files or a folder to
   add them, play music, copy a hex, rename, recolour or delete a library, and find a missing file.
   (S7V-151)
+- A Projects page with a card per project, a page for each project with its chats, latest cut, media
+  and library, and a short New video project dialog that links a library. (S7V-149)
 
 ### Changed
 
