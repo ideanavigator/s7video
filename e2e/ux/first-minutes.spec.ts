@@ -218,6 +218,11 @@ for (const theme of THEMES) {
         await app.keyboard.press("Enter");
         await expect(app.getByText(REPLAY_REPLY)).toHaveCount(1);
         await expect(app.getByText(/^Worked for /u)).toBeVisible();
+        // Opened at 1180x760, not shrunk to it: the Editor still gets its 65% once the list folds.
+        await expect(sidebar(app)).toHaveAttribute("data-state", "collapsed");
+        await expect(async () =>
+          expect(await editorShare(app)).toBeGreaterThanOrEqual(0.64),
+        ).toPass();
 
         const pill = app.locator(".chat-scroll-to-bottom");
         // Over the chat column; the video project's Editor takes the right of the window.

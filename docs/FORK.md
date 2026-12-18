@@ -684,7 +684,8 @@ The Editor is the main view of a video project (S7V-076). These upstream files h
 - `hooks/useProactivePanels.ts` passes whether the thread's project is a video project.
 - `ChatMarkdown.tsx` and `chat/ChatMarkdownMedia.tsx` send a link to a clip in Media to the
   Editor's player (`openMediaLinkInEditor`) before opening the file viewer.
-- `chat/ChatRightPanel.tsx` and `hooks/usePreviewPanelInlineSize.ts` add `defaultWidthFraction`.
+- `chat/ChatRightPanel.tsx` and `hooks/usePreviewPanelInlineSize.ts` add `defaultWidthFraction`. The
+  share follows the row once it settles, so the Editor widens when the sidebar folds away (S7V-105).
 - `ChatMarkdown.browser.test.tsx` adds one case (S7V-099): the agent's caption looks reply, a
   markdown image per look of its preview's path in the project, draws each through the host image
   route. Its paths use the preview layout the agent really writes,

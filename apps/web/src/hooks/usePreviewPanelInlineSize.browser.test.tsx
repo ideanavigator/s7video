@@ -42,4 +42,14 @@ describe("usePreviewPanelInlineSize (S7V-076)", () => {
     await using narrow = await render(<Row rowWidth={800} fraction={0.6} />, { router: false });
     await expect.element(narrow.getByRole("status")).toHaveTextContent("440");
   });
+
+  it("follows the row once it settles, as when the project list folds away (S7V-105)", async () => {
+    await page.viewport(1180, 760);
+    await using screen = await render(<Row rowWidth={924} fraction={0.65} />, { router: false });
+    // 65% of 924 is 600; the chat keeps 360, so 564.
+    await expect.element(screen.getByRole("status")).toHaveTextContent("564");
+    // The list folds: the row grows to the window with no window resize.
+    await screen.rerender(<Row rowWidth={1180} fraction={0.65} />);
+    await expect.element(screen.getByRole("status")).toHaveTextContent("767");
+  });
 });
