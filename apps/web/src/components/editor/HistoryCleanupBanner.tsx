@@ -149,7 +149,8 @@ export function HistoryCleanupBanner(props: {
           if (!open && !busy) setConfirm(null);
         }}
       >
-        <AlertDialogPopup>
+        {/* After "Remove all" the question may already be gone: its hand-off places focus. */}
+        <AlertDialogPopup finalFocus={() => !handOn.current}>
           <AlertDialogHeader>
             <AlertDialogTitle>Remove all old versions?</AlertDialogTitle>
             <AlertDialogDescription>

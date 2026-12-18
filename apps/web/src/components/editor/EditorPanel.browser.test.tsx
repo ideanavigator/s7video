@@ -521,6 +521,16 @@ describe("EditorPanel", () => {
       let reply: (value: unknown) => void = () => {};
       commands.historyClean.mockReturnValueOnce(new Promise((resolve) => (reply = resolve)));
       await using screen = await renderPanel(TALL_PX);
+      // Another popup opened and closed first: closing this one must not send focus back to its
+      // button once the question has gone.
+      await screen.getByRole("button", { name: "Export for editors" }).click();
+      await expect
+        .element(screen.getByRole("dialog", { name: "Export for editors" }))
+        .toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await expect
+        .element(screen.getByRole("dialog", { name: "Export for editors" }))
+        .not.toBeInTheDocument();
       (await screen.getByRole("button", { name: "Remove all old versions" }).findElement()).focus();
       await userEvent.keyboard("{Enter}");
       const confirm = screen.getByRole("button", { name: "Remove all", exact: true });
@@ -531,9 +541,9 @@ describe("EditorPanel", () => {
       await screen.rerender(panel());
       await act(async () => reply({ _tag: "Success", value: freed }));
       await expect.element(screen.getByRole("alertdialog")).not.toBeInTheDocument();
-      await expect
-        .poll(() => document.activeElement?.closest("[data-editor-keys]") ?? null)
-        .not.toBeNull();
+      // No notice is left: focus goes to the player.
+      const player = document.querySelector('[data-testid=editor-player-area] [tabindex="0"]');
+      await expect.poll(() => document.activeElement).toBe(player);
       // Asked again, then taken away by the chat while focus is on Export: it stays there.
       withCleanup({ versions: 51, bytes: 1024 * 1024 });
       await screen.rerender(panel());
@@ -546,6 +556,15 @@ describe("EditorPanel", () => {
       await screen.rerender(panel());
       await act(() => vi.runOnlyPendingTimers());
       expect(document.activeElement).toBe(exportButton);
+      // Only the question's own buttons hand focus on: with focus on the page, it stays there.
+      withCleanup({ versions: 51, bytes: 1024 * 1024 });
+      await screen.rerender(panel());
+      await expect.element(banner(screen)).toBeVisible();
+      exportButton.blur();
+      withCleanup();
+      await screen.rerender(panel());
+      await act(() => vi.runOnlyPendingTimers());
+      expect(document.activeElement).toBe(document.body);
     });
   });
 
