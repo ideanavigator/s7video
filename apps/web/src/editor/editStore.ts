@@ -189,6 +189,13 @@ export function useIsVideoProject(ref: ScopedProjectRef | null): boolean {
   return useAtomValue(projectEditAtom(ref === null ? "" : scopedProjectKey(ref)))._tag === "ready";
 }
 
+/** Where the project's edit is, as `revision:version`; null until it loads or with no project. */
+export function useProjectEditMark(ref: ScopedProjectRef | null): string | null {
+  return useAtomValue(projectEditAtom(ref === null ? "" : scopedProjectKey(ref)), (edit) =>
+    edit._tag === "ready" ? `${edit.snapshot.revision}:${edit.snapshot.version ?? ""}` : null,
+  );
+}
+
 /** The edit as last read, for a click handler; loading unless something keeps it subscribed. */
 export function readProjectEdit(ref: ScopedProjectRef): ProjectEditState {
   return appAtomRegistry.get(projectEditAtom(scopedProjectKey(ref)));

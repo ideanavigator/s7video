@@ -6,25 +6,16 @@
  * Editor and then brings the footage into Media. A footage file that can't be added never undoes
  * the project: it says why, and the file can be added again in the chat.
  */
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, LibraryId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { FilmIcon, XIcon } from "lucide-react";
 import { type DragEvent, useId, useState } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { usePrimaryEnvironmentId } from "../../state/environments";
-import { environmentProjects } from "../../state/projects";
-import { useAtomCommand } from "../../state/use-atom-command";
-import {
-  refreshVideoProjects,
-  useLibraries,
-  videoProjectEnvironment,
-} from "../../state/videoProjects";
-import { waitForAtomValue } from "../../state/waitForAtomValue";
+import { useLibraries } from "../../state/videoProjects";
 import { BROWSER_ADD_MEDIA_HINT } from "../editor/addMediaHint";
-import { explanationOf } from "../editor/mediaErrorExplanation";
+import { mediaFileName } from "../editor/mediaImportByPath";
 import { type LibraryChoice, LibraryPicker } from "../libraries/LibraryPicker";
 import { Button } from "../ui/button";
 import {
@@ -38,19 +29,17 @@ import {
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Spinner } from "../ui/spinner";
-import { toastManager } from "../ui/toast";
 import {
   closeNewVideoProjectDialog,
   useNewVideoProjectDialogStore,
 } from "./newVideoProjectDialogStore";
 import { footagePicking } from "./footagePicking";
-import { useImportFootage } from "./projectData";
-import { useStartProjectChat } from "./useStartProjectChat";
+import { useVideoProjectCards } from "./projectData";
+import { SaveLocation } from "./SaveLocation";
+import { type NewProjectLibrary, useCreateVideoProject } from "./useCreateVideoProject";
 
 const LAST_LIBRARY_KEY = "t3code:last-video-project-library";
 const NO_LAST_LIBRARY = "";
-
-const fileName = (path: string) => path.split(/[\\/]/u).at(-1) ?? path;
 
 export function NewVideoProjectDialogHost() {
   const open = useNewVideoProjectDialogStore((state) => state.open);
@@ -79,19 +68,23 @@ function NewVideoProjectDialog(props: { readonly environmentId: EnvironmentId })
     Schema.String,
   );
   const [name, setName] = useState("");
+  const cards = useVideoProjectCards();
+  const sameName =
+    cards._tag === "ready" &&
+    name.trim().length > 0 &&
+    cards.value.some(
+      (card) => card.name.localeCompare(name.trim(), undefined, { sensitivity: "base" }) === 0,
+    );
   const [nameError, setNameError] = useState(false);
   const [picked, setPicked] = useState<LibraryChoice | null>(null);
   const [newLibraryName, setNewLibraryName] = useState("");
   const [footage, setFootage] = useState<ReadonlyArray<string>>([]);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [libraryNameError, setLibraryNameError] = useState(false);
+  // A failed create; the primary button then reads Try again.
+  const [failure, setFailure] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
-  const createLibrary = useAtomCommand(videoProjectEnvironment.createLibrary, {
-    reportFailure: false,
-  });
-  const createProject = useAtomCommand(videoProjectEnvironment.create, { reportFailure: false });
-  const importFootage = useImportFootage();
-  const startChat = useStartProjectChat();
+  const createVideoProject = useCreateVideoProject(environmentId);
   const canAddFiles = footagePicking.available();
 
   const libraryList = libraries._tag === "ready" ? libraries.value : [];
@@ -116,57 +109,30 @@ function NewVideoProjectDialog(props: { readonly environmentId: EnvironmentId })
       return;
     }
     if (choice._tag === "new" && newLibraryName.trim().length === 0) {
-      setError("Name the new library, or pick another one.");
+      setLibraryNameError(true);
       return;
     }
     setBusy(true);
-    setError(null);
-    let libraryId: LibraryId | null = choice._tag === "library" ? choice.id : null;
-    if (choice._tag === "new") {
-      const made = await createLibrary({
-        environmentId,
-        input: { name: newLibraryName.trim() },
-      });
-      if (made._tag === "Failure") {
-        setBusy(false);
-        setError(explanationOf(made));
-        return;
+    setFailure(null);
+    const library: NewProjectLibrary =
+      choice._tag === "new" ? { _tag: "new", name: newLibraryName.trim() } : choice;
+    try {
+      const result = await createVideoProject(
+        { name: trimmed, library, footage },
+        {
+          onChatOpened: (libraryId) => {
+            setLastLibrary(libraryId ?? NO_LAST_LIBRARY);
+            closeNewVideoProjectDialog();
+          },
+        },
+      );
+      if (result._tag === "failed") {
+        setFailure(result.message);
+        if (result.madeLibrary !== null) setPicked({ _tag: "library", id: result.madeLibrary });
       }
-      libraryId = made.value.id;
-      setPicked({ _tag: "library", id: made.value.id });
-    }
-    const created = await createProject({ environmentId, input: { name: trimmed, libraryId } });
-    if (created._tag === "Failure") {
+    } finally {
       setBusy(false);
-      setError(explanationOf(created));
-      return;
     }
-    setLastLibrary(libraryId ?? NO_LAST_LIBRARY);
-    refreshVideoProjects(environmentId);
-    const projectRef = scopeProjectRef(environmentId, created.value.projectId);
-    await waitForAtomValue({
-      registry: appAtomRegistry,
-      atom: environmentProjects.projectAtom(projectRef),
-      predicate: (project) => project !== null,
-      timeoutMs: 5_000,
-    });
-    const opened = await startChat(projectRef);
-    closeNewVideoProjectDialog();
-    if (opened._tag === "failed") {
-      toastManager.add({
-        type: "error",
-        title: "Your project is ready",
-        description: opened.message,
-      });
-    }
-    if (created.value.libraryId === null && libraryId !== null) {
-      toastManager.add({
-        type: "warning",
-        title: "The project isn't linked to the library",
-        description: "Link it on the project page.",
-      });
-    }
-    await importFootage(projectRef, footage);
   };
 
   return (
@@ -198,7 +164,7 @@ function NewVideoProjectDialog(props: { readonly environmentId: EnvironmentId })
                   id={`${id}-name`}
                   autoFocus
                   value={name}
-                  placeholder="Summer promo"
+                  placeholder="e.g. Summer promo"
                   aria-invalid={nameError}
                   aria-describedby={nameError ? `${id}-name-error` : undefined}
                   disabled={busy}
@@ -210,6 +176,10 @@ function NewVideoProjectDialog(props: { readonly environmentId: EnvironmentId })
                 {nameError ? (
                   <p id={`${id}-name-error`} className="text-destructive-foreground text-sm">
                     Give the project a name.
+                  </p>
+                ) : sameName ? (
+                  <p className="text-muted-foreground text-xs" role="status">
+                    You already have a project with this name. You can still use it.
                   </p>
                 ) : null}
               </div>
@@ -225,18 +195,33 @@ function NewVideoProjectDialog(props: { readonly environmentId: EnvironmentId })
                   disabled={busy}
                   onChange={(next) => {
                     setPicked(next);
-                    setError(null);
+                    setLibraryNameError(false);
                   }}
                 />
                 {choice._tag === "new" ? (
-                  <Input
-                    aria-label="New library name"
-                    value={newLibraryName}
-                    placeholder="Library name, such as a client or brand"
-                    disabled={busy}
-                    onValueChange={setNewLibraryName}
-                  />
+                  <>
+                    <Input
+                      aria-label="New library name"
+                      value={newLibraryName}
+                      placeholder="Library name, such as a client or brand"
+                      aria-invalid={libraryNameError}
+                      aria-describedby={libraryNameError ? `${id}-library-error` : undefined}
+                      disabled={busy}
+                      onValueChange={(value) => {
+                        setNewLibraryName(value);
+                        if (value.trim().length > 0) setLibraryNameError(false);
+                      }}
+                    />
+                    {libraryNameError ? (
+                      <p id={`${id}-library-error`} className="text-destructive-foreground text-sm">
+                        Name the new library, or pick another one.
+                      </p>
+                    ) : null}
+                  </>
                 ) : null}
+                <p className="text-muted-foreground text-xs">
+                  You can change the library later on the project page.
+                </p>
               </div>
 
               <span className="pt-2 font-medium text-sm">Footage</span>
@@ -256,7 +241,7 @@ function NewVideoProjectDialog(props: { readonly environmentId: EnvironmentId })
                     onDrop={onDrop}
                   >
                     <FilmIcon aria-hidden className="size-4" />
-                    Drop footage, or add it later in the chat
+                    Drop footage or click to choose. You can also add it later in the chat.
                   </button>
                 ) : (
                   <p className="pt-2 text-muted-foreground text-sm">
@@ -268,12 +253,12 @@ function NewVideoProjectDialog(props: { readonly environmentId: EnvironmentId })
                     {footage.map((path) => (
                       <li key={path} className="flex items-center gap-2 text-sm">
                         <FilmIcon aria-hidden className="size-3.5 text-muted-foreground" />
-                        <span className="min-w-0 flex-1 truncate">{fileName(path)}</span>
+                        <span className="min-w-0 flex-1 truncate">{mediaFileName(path)}</span>
                         <Button
                           type="button"
                           size="icon-xs"
                           variant="ghost-muted"
-                          aria-label={`Remove ${fileName(path)}`}
+                          aria-label={`Remove ${mediaFileName(path)}`}
                           disabled={busy}
                           onClick={() =>
                             setFootage((current) => current.filter((entry) => entry !== path))
@@ -287,16 +272,16 @@ function NewVideoProjectDialog(props: { readonly environmentId: EnvironmentId })
                 ) : null}
               </div>
             </div>
-            {error !== null ? (
+            <div className="mt-4 flex flex-col">
+              <SaveLocation environmentId={environmentId} name={name} />
+            </div>
+            {failure !== null ? (
               <p role="alert" className="mt-4 text-destructive-foreground text-sm">
-                {error}
+                {failure}
               </p>
             ) : null}
           </DialogPanel>
-          <DialogFooter className="sm:items-center sm:justify-between">
-            <p className="text-muted-foreground text-sm">
-              You can change the library later on the project page.
-            </p>
+          <DialogFooter>
             <div className="flex gap-2 max-sm:flex-col-reverse">
               <Button
                 type="button"
@@ -308,7 +293,7 @@ function NewVideoProjectDialog(props: { readonly environmentId: EnvironmentId })
               </Button>
               <Button type="submit" disabled={busy}>
                 {busy ? <Spinner aria-hidden /> : null}
-                {error !== null ? "Try again" : "Create project"}
+                {failure !== null ? "Try again" : "Create project"}
               </Button>
             </div>
           </DialogFooter>

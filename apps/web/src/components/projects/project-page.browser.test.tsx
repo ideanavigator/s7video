@@ -39,6 +39,7 @@ import {
   LIBRARIES,
   NORTHWIND,
   SPRING,
+  emitEdit,
   SPRING_MEDIA,
   SUMMARIES,
   TEASER,
@@ -66,9 +67,14 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 }));
 
 let shellSequence = 1_000;
+/** What the server's summary of Spring says after a cut made during a test. */
+const SPRING_SUMMARY_NOW: {
+  current: Partial<Pick<VideoProjectSummary, "currentVersion" | "versionCount">> | null;
+} = { current: null };
 
 /** One environment per file, as the in-process connection keeps its first fixture. */
 function install() {
+  SPRING_SUMMARY_NOW.current = null;
   const state: { summaries: VideoProjectSummary[]; libraries: LibrarySummary[] } = {
     summaries: [...SUMMARIES],
     libraries: [...LIBRARIES],
@@ -103,6 +109,14 @@ function install() {
       });
     },
     rpc: videoProjectRpc(state, {
+      [WS_METHODS.videoProjectSummaries]: () =>
+        Effect.sync(() =>
+          state.summaries.map((summary) =>
+            summary.projectId === SPRING.id && SPRING_SUMMARY_NOW.current !== null
+              ? { ...summary, ...SPRING_SUMMARY_NOW.current }
+              : summary,
+          ),
+        ),
       [WS_METHODS.libraryLinkProject]: (input: {
         readonly projectId: ProjectId;
         readonly libraryId: LibraryId | null;
@@ -180,6 +194,12 @@ describe("project page", () => {
     const rows = document.querySelectorAll<HTMLElement>("[data-project-chat]");
     expect(rows[0]!.textContent).toContain(`${VERSIONS[0]!.changes[0]} (v14)`);
     expect(rows[1]!.textContent).toContain("Removed 41 pauses (v2)");
+    // The list is one Tab stop; the arrow keys move between chats.
+    expect([...rows].map((row) => row.tabIndex)).toEqual([0, -1]);
+    rows[0]!.focus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(rows[1]);
+    expect([...rows].map((row) => row.tabIndex)).toEqual([-1, 0]);
   });
 
   it("shows the latest cut, Media and the library beside the chats", async () => {
@@ -191,7 +211,7 @@ describe("project page", () => {
     const latest = panel().getByRole("region", { name: "Latest cut" });
     await expect.element(latest.getByText("Latest cut: v14")).toBeVisible();
     expect(latest.element().textContent).toContain("Main");
-    expect(latest.element().textContent).toContain("14 versions · 3 open comments");
+    expect(latest.element().textContent).toContain("14 versions · 3 comments waiting");
     await expect.element(latest.getByRole("button", { name: "Open editor" })).toBeVisible();
 
     const media = panel().getByRole("region", { name: "Media" });
@@ -205,6 +225,20 @@ describe("project page", () => {
     await expect.element(library.getByText("Library: Acme Studio")).toBeVisible();
     await expect.element(library.getByRole("button", { name: "Change library" })).toBeVisible();
     await expect.element(library.getByRole("img", { name: "Brand colours" })).toBeVisible();
+  });
+
+  it("should follow a new cut without a reload", async () => {
+    const { environment } = install();
+    using _environment = environment;
+    settings();
+    const { screen } = await openProject("Spring launch film");
+    await using _app = screen;
+    const latest = panel().getByRole("region", { name: "Latest cut" });
+    await expect.element(latest.getByText("Latest cut: v14")).toBeVisible();
+    // A chat makes v15 while the page is open; the server's summary says so from now on.
+    SPRING_SUMMARY_NOW.current = { currentVersion: 15, versionCount: 15 };
+    await emitEdit(SPRING.id, 2, 15);
+    await expect.element(latest.getByText("Latest cut: v15")).toBeVisible();
   });
 
   it("sending from the new-chat box should make a chat in this project and open it", async () => {
@@ -227,6 +261,7 @@ describe("project page", () => {
       .toBe(
         `/${ENVIRONMENT_ID}/${created !== undefined && "threadId" in created ? created.threadId : ""}`,
       );
+    await expect.element(page.getByRole("button", { name: "Close Editor" })).toBeInTheDocument();
   });
 
   it("Open editor should open the project's most recent chat", async () => {
@@ -236,6 +271,7 @@ describe("project page", () => {
     await using _app = screen;
     await panel().getByRole("button", { name: "Open editor" }).click();
     await expect.poll(() => router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/chat-notes`);
+    await expect.element(page.getByRole("button", { name: "Close Editor" })).toBeInTheDocument();
   });
 
   it("Change should link another library and say it applies to new chats", async () => {
@@ -264,8 +300,12 @@ describe("project page", () => {
     const library = panel().getByRole("region", { name: "Library" });
     await expect.element(library.getByText("No library")).toBeVisible();
     await expect.element(library.getByRole("button", { name: "Link one" })).toBeVisible();
-    // No chats yet: it says what to type.
+    // No chats yet: it says what to type, and an example fills the box.
     await expect.element(main().getByText(/No chats yet/)).toBeVisible();
+    await main().getByRole("button", { name: "Add captions" }).click();
+    const box = main().getByRole("textbox", { name: "Start a new chat in this project" });
+    await expect.element(box).toHaveValue("Add captions");
+    await expect.element(box).toHaveFocus();
   });
 
   it("should save a one-line description", async () => {

@@ -26,13 +26,23 @@ export function ProjectPoster(props: {
       style={{ backgroundColor: projectColourVariable(props.project) }}
     >
       {shown === null ? null : (
-        <img
-          src={shown}
-          alt=""
-          draggable={false}
-          className="absolute inset-0 size-full object-cover"
-          onError={() => setBrokenUrl(shown)}
-        />
+        <>
+          {/* A vertical or square frame shows whole, over a soft copy of itself. */}
+          <img
+            src={shown}
+            alt=""
+            aria-hidden
+            draggable={false}
+            className="absolute inset-0 size-full scale-110 object-cover opacity-60 blur-xl"
+          />
+          <img
+            src={shown}
+            alt=""
+            draggable={false}
+            className="absolute inset-0 size-full object-contain"
+            onError={() => setBrokenUrl(shown)}
+          />
+        </>
       )}
       {props.children}
     </div>

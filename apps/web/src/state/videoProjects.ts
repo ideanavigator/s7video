@@ -25,24 +25,58 @@ import { resolveAssetUrl } from "../assets/assetUrls";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { usePreparedConnection } from "./session";
+import { environmentThreadShells } from "./threads";
 
 /** Bumped after a change made here (a new project, a description, a library link). */
 const changesAtom = Atom.family((_environmentId: string) => Atom.make(0).pipe(Atom.keepAlive));
 
 const refreshOf = (environmentId: EnvironmentId) => changesAtom(environmentId);
 
+/** Bumped when a project's edit moves on (a cut, a version), so its poster is drawn again. */
+const editedAtom = Atom.family((_key: string) => Atom.make(0).pipe(Atom.keepAlive));
+
+/**
+ * The environment's finished turns. An agent can cut a project in a chat nobody has open, so
+ * summaries and posters on screen are read again whenever a turn ends there, without polling.
+ */
+const settledTurnsAtom = Atom.family((environmentId: string) =>
+  Atom.make((get) => {
+    const runs: string[] = [];
+    for (const thread of get(environmentThreadShells.quietThreadShellsAtom)) {
+      const run = thread.latestRun;
+      if (thread.environmentId === environmentId && run !== null && run.completedAt !== null) {
+        runs.push(run.runId);
+      }
+    }
+    return runs.toSorted().join(" ");
+  }),
+);
+
+const summariesTrigger = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => `${get(changesAtom(environmentId))} ${get(settledTurnsAtom(environmentId))}`),
+);
+
+/** Keyed by `[environmentId, projectId]` as JSON; a description or a link never changes a poster. */
+const posterTrigger = Atom.family((key: string) =>
+  Atom.make((get) => {
+    const [environmentId, projectId] = JSON.parse(key) as [string, string];
+    return `${get(editedAtom(`${environmentId}:${projectId}`))} ${get(settledTurnsAtom(environmentId))}`;
+  }),
+);
+
 export const videoProjectEnvironment = {
   summaries: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: "environment-data:video-project:summaries",
     tag: WS_METHODS.videoProjectSummaries,
     staleTimeMs: 2_000,
-    refreshTrigger: ({ environmentId }) => refreshOf(environmentId),
+    refreshTrigger: ({ environmentId }) => summariesTrigger(environmentId),
   }),
   poster: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: "environment-data:video-project:poster",
     tag: WS_METHODS.videoProjectPoster,
     staleTimeMs: 2_000,
-    refreshTrigger: ({ environmentId }) => refreshOf(environmentId),
+    refreshTrigger: ({ environmentId, input }) =>
+      posterTrigger(JSON.stringify([environmentId, input.projectId])),
   }),
   libraries: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: "environment-data:library:list",
@@ -78,6 +112,13 @@ export const videoProjectEnvironment = {
 export function refreshVideoProjects(environmentId: EnvironmentId): void {
   const atom = changesAtom(environmentId);
   appAtomRegistry.set(atom, appAtomRegistry.get(atom) + 1);
+}
+
+/** A project's edit moved on: its card, its page and its poster read it again (S7V-149). */
+export function noteVideoProjectEdited(projectRef: ScopedProjectRef): void {
+  const poster = editedAtom(`${projectRef.environmentId}:${projectRef.projectId}`);
+  appAtomRegistry.set(poster, appAtomRegistry.get(poster) + 1);
+  refreshVideoProjects(projectRef.environmentId);
 }
 
 export type Loadable<A> =

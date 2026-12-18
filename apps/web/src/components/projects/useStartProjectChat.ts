@@ -29,6 +29,7 @@ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 
 /** The title a chat shows until its first message names it. */
 const NEW_CHAT_TITLE = "New chat";
+const START_FAILED = "Couldn't start a chat. Try again.";
 
 /** The assistant and mode a new chat in this project starts with, as a new draft would. */
 function newChatDefaults(
@@ -72,19 +73,24 @@ export function useStartProjectChat() {
   const handleNewThread = useNewThreadHandler();
   const createThread = useOrchestrationCommand(threadEnvironment.create, { reportFailure: false });
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
-  const failed = (failure: unknown, fallback: string): StartProjectChatResult => {
-    const error = squashAtomCommandFailure(failure as never);
+  const failed = (
+    failure: Parameters<typeof squashAtomCommandFailure>[0],
+    fallback: string,
+  ): StartProjectChatResult => {
+    const error = squashAtomCommandFailure(failure);
     return { _tag: "failed", message: error instanceof Error ? error.message : fallback };
   };
 
-  /** Makes the chat, sends `text` when there is any, and opens the chat. */
-  return async (projectRef: ScopedProjectRef, text = ""): Promise<StartProjectChatResult> => {
+  const start = async (
+    projectRef: ScopedProjectRef,
+    text: string,
+  ): Promise<StartProjectChatResult> => {
     const message = text.trim();
     const defaults = newChatDefaults(projectRef);
     if (defaults === null) {
       const opened = await handleNewThread(projectRef, message ? { prompt: message } : undefined);
       return opened === null
-        ? { _tag: "failed", message: "Couldn't start a chat. Try again." }
+        ? { _tag: "failed", message: START_FAILED }
         : { _tag: "opened", threadId: opened.threadId };
     }
     const threadId = newThreadId();
@@ -103,7 +109,7 @@ export function useStartProjectChat() {
         createdAt,
       },
     });
-    if (created._tag === "Failure") return failed(created, "Couldn't start a chat. Try again.");
+    if (created._tag === "Failure") return failed(created, START_FAILED);
     const threadRef = scopeThreadRef(projectRef.environmentId, threadId);
     if (!(await waitForThreadShell(threadRef))) {
       return { _tag: "failed", message: "The chat was made but hasn't reached this window yet." };
@@ -135,5 +141,14 @@ export function useStartProjectChat() {
       params: { environmentId: projectRef.environmentId, threadId },
     });
     return { _tag: "opened", threadId };
+  };
+
+  /** Makes the chat, sends `text` when there is any, and opens the chat. Never rejects. */
+  return async (projectRef: ScopedProjectRef, text = ""): Promise<StartProjectChatResult> => {
+    try {
+      return await start(projectRef, text);
+    } catch {
+      return { _tag: "failed", message: START_FAILED };
+    }
   };
 }

@@ -8,6 +8,7 @@ import {
   type LibrarySummary,
   type OrchestrationV2Command,
   type VideoProjectSummary,
+  RunId,
   VideoProjectError,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -40,6 +41,7 @@ import { closeNewVideoProjectDialog } from "./newVideoProjectDialogStore";
 import {
   ACME,
   CHATS,
+  FOUNDER,
   LIBRARIES,
   NORTHWIND,
   SPRING,
@@ -67,6 +69,8 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 }));
 
 const LAST_LIBRARY_KEY = "t3code:last-video-project-library";
+const CONTOSO = "contoso-1a2b3c" as LibraryId;
+const PROJECTS_ROOT = "/Users/editor/Videos/Projects";
 const NEW_PROJECT = fakeProject("project-summer", "Summer promo", { colour: 5 });
 /** Shell updates carry rising sequence numbers; the app drops one it has already seen. */
 let shellSequence = 100;
@@ -91,6 +95,7 @@ function install(options: { readonly failFootage?: boolean } = {}) {
     projects: [...VIDEO_PROJECTS, WEBSITE],
     serverConfig: (config) => ({
       ...config,
+      newProjectsRoot: PROJECTS_ROOT,
       environment: {
         ...config.environment,
         capabilities: { ...config.environment.capabilities, projectOrganization: true },
@@ -234,10 +239,38 @@ describe("Projects page", () => {
     expect(card("Product teaser").textContent).toContain("v3 · 0 chats");
     // No library, no tag.
     expect(card("Product teaser").textContent).not.toMatch(/Acme|Northwind/);
-    // The strip under the grid names the project with open comments.
-    const strip = page.getByRole("list", { name: "Open comments" });
+    // The strip under the grid names the project with comments waiting.
+    const strip = page.getByRole("list", { name: "Comments waiting" });
     await expect.element(strip).toBeVisible();
-    expect(strip.element().textContent).toContain("3 open comments on Spring launch film v14");
+    expect(strip.element().textContent).toContain("3 comments waiting on Spring launch film v14");
+  });
+
+  it("should follow a cut an agent made in a chat that isn't open", async () => {
+    const { environment, state } = install();
+    using _environment = environment;
+    settings();
+    const { screen } = await mountApp("/projects");
+    await using _app = screen;
+    await expect.element(main().getByRole("link", { name: "Founder interview" })).toBeVisible();
+    expect(card("Founder interview").textContent).toContain("v6 · 1 chat");
+    // The Founder chat's turn saves v7 and ends; nothing has that project's edit open.
+    state.summaries = state.summaries.map((summary) =>
+      summary.projectId === FOUNDER.id
+        ? { ...summary, currentVersion: 7, versionCount: 7 }
+        : summary,
+    );
+    const founderChat = CHATS.find((chat) => chat.projectId === FOUNDER.id)!;
+    await emitShell({
+      kind: "thread.updated",
+      sequence: ++shellSequence,
+      location: "active",
+      thread: {
+        ...fakeThreadShell(founderChat),
+        latestRunId: RunId.make("run-founder-v7"),
+        status: "completed",
+      },
+    });
+    await expect.element(main().getByText("v7 · 1 chat")).toBeVisible();
   });
 
   it("should show the colour fill when a poster is missing", async () => {
@@ -335,6 +368,8 @@ describe("New video project", () => {
       .poll(() => router.state.location.pathname)
       .toBe(`/${ENVIRONMENT_ID}/${"threadId" in created ? created.threadId : ""}`);
     await expect.element(dialog()).not.toBeInTheDocument();
+    // The chat opens with the Editor beside it, before any message.
+    await expect.element(page.getByRole("button", { name: "Close Editor" })).toBeInTheDocument();
     // Listed in Recents before any message, and on Projects.
     const recents = page
       .getByRole("navigation", { name: "Projects and chats" })
@@ -377,7 +412,22 @@ describe("New video project", () => {
       .toHaveTextContent("No library");
   });
 
-  it("should refuse an empty name", async () => {
+  it("should show where it's saved only when asked", async () => {
+    const { environment } = install();
+    using _environment = environment;
+    settings();
+    const { screen } = await mountApp("/projects");
+    await using _app = screen;
+    await main().getByRole("button", { name: "New video project" }).click();
+    await dialog().getByRole("textbox", { name: "Name" }).fill("Summer promo");
+    expect(dialog().element().textContent).not.toContain(PROJECTS_ROOT);
+    await dialog().getByRole("button", { name: "Change where it's saved" }).click();
+    const place = dialog().getByRole("group", { name: "Where it's saved" });
+    await expect.element(place.getByText(`${PROJECTS_ROOT}/summer-promo`)).toBeVisible();
+    expect(dialog().element().textContent).not.toMatch(/Git|repository/);
+  });
+
+  it("should refuse an empty name and mention a name in use", async () => {
     const { environment, calls } = install();
     using _environment = environment;
     settings();
@@ -391,6 +441,13 @@ describe("New video project", () => {
       .element(dialog().getByRole("textbox", { name: "Name" }))
       .toHaveAttribute("aria-invalid", "true");
     expect(calls.create).toEqual([]);
+    // A name already in use is allowed, with a word about it.
+    await dialog().getByRole("textbox", { name: "Name" }).fill("spring launch film");
+    await expect
+      .element(
+        dialog().getByText("You already have a project with this name. You can still use it."),
+      )
+      .toBeVisible();
   });
 
   it("should keep the project when footage import fails", async () => {
@@ -405,7 +462,7 @@ describe("New video project", () => {
     await main().getByRole("button", { name: "New video project" }).click();
     await dialog().getByRole("textbox", { name: "Name" }).fill("Summer promo");
     await dialog()
-      .getByRole("button", { name: /Drop footage, or add it later in the chat/ })
+      .getByRole("button", { name: /Drop footage or click to choose/ })
       .click();
     await expect
       .element(dialog().getByRole("list", { name: "Footage to add" }))
@@ -428,25 +485,48 @@ describe("New video project", () => {
     await using _app = screen;
     await main().getByRole("button", { name: "New video project" }).click();
     await dialog().getByRole("textbox", { name: "Name" }).fill("Summer promo");
-    // The server refuses: a project of that name already exists.
+    await dialog().getByRole("combobox", { name: "Library" }).click();
+    await page.getByRole("option", { name: "New library…" }).click();
+
+    // A missing library name is a hint under the field, not a failed create.
+    await dialog().getByRole("button", { name: "Create project" }).click();
+    await expect
+      .element(dialog().getByText("Name the new library, or pick another one."))
+      .toBeVisible();
+    await expect.element(dialog().getByRole("button", { name: "Create project" })).toBeVisible();
+    expect(dialog().getByRole("alert").query()).toBeNull();
+
+    // The library is made, then the server refuses the project.
+    const libraries = [...LIBRARIES];
     const failing = videoProjectRpc(
-      { summaries: SUMMARIES, libraries: LIBRARIES },
+      { summaries: SUMMARIES, libraries },
       {
+        [WS_METHODS.libraryCreate]: (input: { readonly name: string }) => {
+          const made = { ...LIBRARIES[1]!, id: CONTOSO, name: input.name, linkedProjects: [] };
+          libraries.push(made);
+          return Effect.succeed(made);
+        },
         [WS_METHODS.videoProjectCreate]: () =>
           Effect.fail(
             new VideoProjectError({
               reason: "create-failed",
-              explanation: "A project called Summer promo already exists. Pick another name.",
+              explanation: "The project could not be made. Nothing was saved.",
             }),
           ),
       },
     );
     using _failing = installFakeEnvironmentRpc(failing);
+    await dialog().getByRole("textbox", { name: "New library name" }).fill("Contoso");
     await dialog().getByRole("button", { name: "Create project" }).click();
     await expect
       .element(dialog().getByRole("alert"))
-      .toHaveTextContent("A project called Summer promo already exists. Pick another name.");
+      .toHaveTextContent("The project could not be made. Nothing was saved.");
     await expect.element(dialog().getByRole("button", { name: "Try again" })).toBeVisible();
+    // The new library is listed and chosen, so Try again links it rather than making another.
+    await expect
+      .element(dialog().getByRole("combobox", { name: "Library" }).getByText("Contoso"))
+      .toBeVisible();
+    await expect.element(dialog().getByRole("button", { name: "Cancel" })).toBeEnabled();
   });
 });
 

@@ -12,10 +12,13 @@ import {
   ProjectId,
   type VideoProjectSummary,
   WS_METHODS,
+  type EditSnapshot,
   type EditVersion,
+  emptyEditDocument,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
 import {
@@ -152,6 +155,23 @@ export const SPRING_MEDIA: MediaLibrarySnapshot = {
   ),
 };
 
+const editSnapshot = (revision: number, version?: number): EditSnapshot => ({
+  revision,
+  document: emptyEditDocument({ fps: { num: 30, den: 1 }, canvas: { width: 1920, height: 1080 } }),
+  canUndo: revision > 1,
+  canRedo: false,
+  ...(version === undefined ? {} : { version }),
+});
+
+const editStreams = new Map<ProjectId, Queue.Queue<EditSnapshot>>();
+
+/** Sends a newer edit to whatever follows the project's edit, as a cut in a chat would. */
+export async function emitEdit(projectId: ProjectId, revision: number, version: number) {
+  const queue = editStreams.get(projectId);
+  if (queue === undefined) throw new Error(`Nothing follows ${projectId}'s edit.`);
+  await Effect.runPromise(Queue.offer(queue, editSnapshot(revision, version)));
+}
+
 /** The RPCs the Projects page, the project page and the dialog use, answered from fixtures. */
 export function videoProjectRpc(
   state: {
@@ -174,6 +194,21 @@ export function videoProjectRpc(
       });
     },
     [WS_METHODS.editVersions]: () => Effect.succeed({ versions: VERSIONS }),
+    // Every project here has an edit, so a chat in one opens with the Editor.
+    [WS_METHODS.editSubscribe]: (input: { readonly projectId: ProjectId }) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const queue = yield* Queue.unbounded<EditSnapshot>();
+          yield* Queue.offer(queue, editSnapshot(1));
+          editStreams.set(input.projectId, queue);
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              if (editStreams.get(input.projectId) === queue) editStreams.delete(input.projectId);
+            }),
+          );
+          return Stream.fromQueue(queue);
+        }),
+      ),
     [WS_METHODS.mediaSubscribe]: (input: { readonly projectId: ProjectId }) =>
       Stream.concat(
         Stream.make(

@@ -4,9 +4,9 @@
 // the short lines they show. Pure, so the rules are tested without rendering.
 import type { EditVersion, LibrarySummary, VideoProjectSummary } from "@t3tools/contracts";
 
-/** "2:04", "1:02:03"; "0:00" for an empty edit. */
+/** "2:04", "1:02:03"; "0:00" for an empty edit. Whole seconds down, as the Editor counts. */
 export function formatLength(durationMs: number): string {
-  const total = Math.round(durationMs / 1000);
+  const total = Math.floor(durationMs / 1000);
   const hours = Math.floor(total / 3600);
   const minutes = Math.floor((total % 3600) / 60);
   const seconds = String(total % 60).padStart(2, "0");
@@ -108,26 +108,22 @@ export function libraryHoldsLine(library: LibrarySummary): string {
     holds.music > 0 ? plural(holds.music, "music track") : null,
     holds.sounds > 0 ? plural(holds.sounds, "sound") : null,
   ].filter((part) => part !== null);
-  return parts.length === 0 ? `${projects} · empty` : `${projects} · ${parts.join(", ")}`;
+  return parts.length === 0
+    ? `${projects} · nothing saved yet`
+    : `${projects} · ${parts.join(", ")}`;
 }
 
 /**
- * A chat's one-line summary on the project page: the change line of the newest version it made,
- * or else the first line of the assistant's latest message. Null when there is neither.
+ * A chat's one-line summary on the project page: the change line of the newest version it made.
+ * Null for a chat that made none. (The shell's `latestVisibleMessage` would give a reply's first
+ * line, but the server always sends it empty, so it is not used.)
  */
 export function chatSummaryLine(input: {
   readonly threadId: string;
   readonly versions: ReadonlyArray<Pick<EditVersion, "n" | "threadId" | "changes">>;
-  readonly latestMessage: { readonly role: string; readonly text: string } | null;
 }): string | null {
   const made = input.versions
     .filter((version) => version.threadId === input.threadId && version.changes.length > 0)
     .toSorted((left, right) => right.n - left.n)[0];
-  if (made !== undefined) return `${made.changes[0]} (v${made.n})`;
-  if (input.latestMessage?.role !== "assistant") return null;
-  const line = input.latestMessage.text
-    .split("\n")
-    .map((part) => part.trim())
-    .find((part) => part.length > 0);
-  return line ?? null;
+  return made === undefined ? null : `${made.changes[0]} (v${made.n})`;
 }

@@ -15,10 +15,12 @@ import {
   RefreshCwIcon,
   SearchIcon,
 } from "lucide-react";
-import { useState } from "react";
+import * as Schema from "effect/Schema";
+import { useId } from "react";
 
 import { openCommandPalette } from "../../commandPaletteBus";
 import { isElectron } from "../../env";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useProjectPin } from "../../hooks/useProjectGroupUpdate";
 import { shortcutLabelForCommand } from "../../keybindings";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
@@ -32,6 +34,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { SidebarInset } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { cn } from "~/lib/utils";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { openNewVideoProjectDialog } from "./newVideoProjectDialogStore";
 import { useOpenProjectEditor, useVideoProjectCards, type VideoProjectCard } from "./projectData";
@@ -47,6 +50,8 @@ import {
 const SORT_LABELS: Record<ProjectSort, string> = { recent: "Recent", name: "Name" };
 const SKELETON_CARDS = 4;
 const COMMENT_STRIPS = 3;
+const SORT_KEY = "t3code:projects-sort";
+const ProjectSortSchema = Schema.Literals(["recent", "name"]);
 
 /** Four columns at 1440 wide, three at 1180, with the sidebar open. */
 const GRID_CLASS = "grid grid-cols-[repeat(auto-fill,minmax(13.5rem,1fr))] gap-5";
@@ -54,7 +59,11 @@ const GRID_CLASS = "grid grid-cols-[repeat(auto-fill,minmax(13.5rem,1fr))] gap-5
 export function ProjectsPage() {
   const cards = useVideoProjectCards();
   const environmentId = usePrimaryEnvironmentId();
-  const [sort, setSort] = useState<ProjectSort>("recent");
+  const [sort, setSort] = useLocalStorage<ProjectSort, ProjectSort>(
+    SORT_KEY,
+    "recent",
+    ProjectSortSchema,
+  );
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const searchShortcut = shortcutLabelForCommand(keybindings, "commandPalette.toggle");
   const contentArea = workspaceAreaProps("home", 1, "Projects");
@@ -202,7 +211,7 @@ function ProjectCards(props: { readonly cards: ReadonlyArray<VideoProjectCard> }
         ))}
       </ul>
       {withComments.length > 0 ? (
-        <ul aria-label="Open comments" className="flex flex-col gap-2">
+        <ul aria-label="Comments waiting" className="flex flex-col gap-2">
           {withComments.map((card) => (
             <li
               key={card.group.projectKey}
@@ -211,7 +220,7 @@ function ProjectCards(props: { readonly cards: ReadonlyArray<VideoProjectCard> }
               <MessageSquareIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate">
                 <span className="font-medium">
-                  {plural(card.summary.openComments, "open comment")}
+                  {plural(card.summary.openComments, "comment")} waiting
                 </span>{" "}
                 on {card.name}
                 {card.summary.currentVersion === undefined
@@ -221,7 +230,7 @@ function ProjectCards(props: { readonly cards: ReadonlyArray<VideoProjectCard> }
               <Button
                 size="sm"
                 variant="outline"
-                aria-label={`Open comments on ${card.name}`}
+                aria-label={`Open ${card.name} to see its comments`}
                 onClick={() => void openEditor(card.projectRef)}
               >
                 Open
@@ -242,9 +251,10 @@ function ProjectCardItem(props: {
 }) {
   const { card } = props;
   const pinLabel = card.pinned ? `Unpin ${card.name}` : `Pin ${card.name}`;
+  const detailsId = useId();
   return (
     <li
-      className="group/card relative flex flex-col overflow-hidden rounded-xl border bg-card shadow-xs/5 transition-shadow focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring hover:shadow-sm"
+      className="group/card relative flex flex-col overflow-hidden rounded-xl border bg-card shadow-xs/5 transition-shadow after:pointer-events-none after:absolute after:inset-0 after:z-10 after:rounded-[inherit] after:content-[''] hover:shadow-sm has-[>a:focus-visible]:after:ring-2 has-[>a:focus-visible]:after:ring-inset has-[>a:focus-visible]:after:ring-ring"
       data-project-card={card.group.projectKey}
     >
       <Link
@@ -252,6 +262,7 @@ function ProjectCardItem(props: {
         params={{ projectKey: card.group.projectKey }}
         className="flex flex-col outline-none"
         aria-label={card.name}
+        aria-describedby={detailsId}
       >
         <ProjectPoster
           project={card.group}
@@ -266,7 +277,7 @@ function ProjectCardItem(props: {
         </ProjectPoster>
         <span className="flex flex-col gap-1 p-3">
           <span className="truncate font-medium text-sm">{card.name}</span>
-          <span className="flex items-center gap-2 text-muted-foreground text-xs">
+          <span id={detailsId} className="flex items-center gap-2 text-muted-foreground text-xs">
             <span className="min-w-0 flex-1 truncate">
               {versionAndChats(card.summary, card.chatCount)}
             </span>
@@ -284,11 +295,13 @@ function ProjectCardItem(props: {
       </Link>
       {props.canPin ? (
         <span
-          className={
+          className={cn(
+            // Its own ring on a backing, so pin focus never reads as card focus on any picture.
+            "absolute top-1 left-1 z-20 rounded-lg p-1 has-[>button:focus-visible]:bg-background has-[>button:focus-visible]:ring-2 has-[>button:focus-visible]:ring-inset has-[>button:focus-visible]:ring-ring",
             card.pinned
-              ? "absolute top-2 left-2"
-              : "absolute top-2 left-2 opacity-0 transition-opacity group-focus-within/card:opacity-100 group-hover/card:opacity-100"
-          }
+              ? null
+              : "opacity-0 transition-opacity group-focus-within/card:opacity-100 group-hover/card:opacity-100",
+          )}
         >
           <Tooltip>
             <TooltipTrigger
@@ -302,7 +315,7 @@ function ProjectCardItem(props: {
                 />
               }
             >
-              <PinIcon />
+              <PinIcon className={card.pinned ? "fill-current" : undefined} />
             </TooltipTrigger>
             <TooltipPopup>{card.pinned ? "Unpin project" : "Pin project"}</TooltipPopup>
           </Tooltip>

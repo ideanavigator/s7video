@@ -58,6 +58,7 @@ import {
   ChartNoAxesColumnIcon,
   CheckIcon,
   ChevronRightIcon,
+  ClapperboardIcon,
   CornerLeftUpIcon,
   FileSearchIcon,
   FolderGit2Icon,
@@ -73,7 +74,6 @@ import {
   MonitorIcon,
   PinIcon,
   PinOffIcon,
-  PlusIcon,
   SquarePenIcon,
   TextSearchIcon,
 } from "lucide-react";
@@ -1466,7 +1466,7 @@ function OpenCommandPaletteDialog(props: {
             value: "action:new-video-project",
             searchTerms: ["new video project", "new project", "create project", "video"],
             title: "New video project",
-            icon: <PlusIcon className={ITEM_ICON_CLASS} />,
+            icon: <ClapperboardIcon className={ITEM_ICON_CLASS} />,
             run: async () => {
               setOpen(false);
               openNewVideoProjectDialog();

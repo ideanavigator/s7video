@@ -65,10 +65,13 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { footagePicking } from "./footagePicking";
 import { useImportFootage, useOpenProjectEditor, useProjectChats } from "./projectData";
+import { useFollowVideoProjectEdits } from "../../editor/videoProjectLayout";
+import { mediaFileName } from "../editor/mediaImportByPath";
+import { formatMediaLength } from "../editor/mediaTimecode";
 import { ProjectPoster } from "./ProjectPoster";
 import { chatSummaryLine, formatLength, plural } from "./projects.logic";
 import { useStartProjectChat } from "./useStartProjectChat";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, VIDEO_PROJECT_DESCRIPTION_MAX } from "@t3tools/contracts";
 
 const MEDIA_SHOWN = 3;
 
@@ -81,6 +84,10 @@ export function ProjectPage(props: {
   const summary =
     summaries._tag === "ready" ? (summaries.value.get(projectRef.projectId) ?? null) : null;
   const contentArea = workspaceAreaProps("home", 1, group.displayName);
+  useFollowVideoProjectEdits(projectRef);
+  const newChatId = useId();
+  // Lives here so the no-chats examples can fill the new-chat box.
+  const [draft, setDraft] = useState("");
   return (
     <SidebarInset
       {...contentArea}
@@ -92,8 +99,21 @@ export function ProjectPage(props: {
         <div className="mx-auto grid w-full max-w-6xl grid-cols-[minmax(0,1fr)_20rem] items-start gap-8 px-8 pt-8 pb-12 lg:px-12 xl:grid-cols-[minmax(0,1fr)_21rem]">
           <div className="flex min-w-0 flex-col gap-6">
             <ProjectHeader group={group} projectRef={projectRef} summary={summary} />
-            <NewChatBox projectRef={projectRef} name={group.displayName} />
-            <ProjectChats group={group} projectRef={projectRef} />
+            <NewChatBox
+              projectRef={projectRef}
+              name={group.displayName}
+              id={newChatId}
+              text={draft}
+              onText={setDraft}
+            />
+            <ProjectChats
+              group={group}
+              projectRef={projectRef}
+              onExample={(example) => {
+                setDraft(example);
+                document.getElementById(`${newChatId}-prompt`)?.focus();
+              }}
+            />
           </div>
           <aside aria-label="Project" className="flex flex-col gap-4">
             {summaries._tag === "unavailable" ? (
@@ -156,9 +176,15 @@ function ProjectHeader(props: {
   const [renaming, setRenaming] = useState(false);
   const [describing, setDescribing] = useState(false);
   const description = summary?.description ?? "";
+  const moreId = useId();
+  // Renaming started from ⋯, so the keyboard goes back there once the name field closes.
+  const stopRenaming = () => {
+    setRenaming(false);
+    requestAnimationFrame(() => document.getElementById(moreId)?.focus());
+  };
 
   const rename = async (title: string) => {
-    setRenaming(false);
+    stopRenaming();
     const trimmed = title.trim();
     if (trimmed.length === 0 || trimmed === group.displayName) return;
     await updateProjectGroup(
@@ -206,14 +232,27 @@ function ProjectHeader(props: {
       { archived: true },
       "Couldn't archive the project",
     );
-    if (result._tag === "Success") void navigate({ to: "/projects" });
+    if (result._tag !== "Success") return;
+    void navigate({ to: "/projects" });
+    const members = group.memberProjects;
+    const id = toastManager.add({
+      type: "success",
+      title: `Archived ${group.displayName}`,
+      actionProps: {
+        children: "Undo",
+        onClick: () => {
+          toastManager.close(id);
+          void updateProjectGroup(members, { archived: false }, "Couldn't bring the project back");
+        },
+      },
+    });
   };
 
   return (
     <header className="flex flex-col gap-2">
       <Link
         to="/projects"
-        className="inline-flex items-center gap-1 self-start rounded-sm text-muted-foreground text-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="inline-flex min-h-7 items-center gap-1 self-start rounded-sm text-muted-foreground text-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <ChevronLeftIcon aria-hidden className="size-4" />
         All projects
@@ -225,10 +264,10 @@ function ProjectHeader(props: {
             initial={group.displayName}
             size="lg"
             onDone={(value) => void rename(value)}
-            onCancel={() => setRenaming(false)}
+            onCancel={stopRenaming}
           />
         ) : (
-          <h1 className="min-w-0 flex-1 truncate font-semibold text-3xl tracking-tight">
+          <h1 className="line-clamp-2 min-w-0 flex-1 break-words font-semibold text-3xl tracking-tight">
             {group.displayName}
           </h1>
         )}
@@ -247,7 +286,7 @@ function ProjectHeader(props: {
                 />
               }
             >
-              <PinIcon />
+              <PinIcon className={group.pinned ? "fill-current" : undefined} />
             </TooltipTrigger>
             <TooltipPopup>{group.pinned ? "Unpin project" : "Pin project"}</TooltipPopup>
           </Tooltip>
@@ -258,7 +297,12 @@ function ProjectHeader(props: {
               render={
                 <MenuTrigger
                   render={
-                    <Button size="icon" variant="ghost-muted" aria-label="More for this project" />
+                    <Button
+                      id={moreId}
+                      size="icon"
+                      variant="ghost-muted"
+                      aria-label="More for this project"
+                    />
                   }
                 />
               }
@@ -284,26 +328,27 @@ function ProjectHeader(props: {
         <InlineEdit
           label="Description"
           initial={description}
-          maxLength={200}
+          maxLength={VIDEO_PROJECT_DESCRIPTION_MAX}
           onDone={(value) => void describe(value)}
           onCancel={() => setDescribing(false)}
         />
       ) : (
-        <p className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-sm">
+        // A description is at most 200 characters, so it wraps whole rather than being cut.
+        <p className="flex min-w-0 items-start gap-1.5 text-muted-foreground text-sm">
           {canChange ? (
             <button
               type="button"
-              className="min-w-0 truncate rounded-sm text-left outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="min-h-7 min-w-0 break-words rounded-sm text-left outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               aria-label={description ? `Edit description: ${description}` : "Add a description"}
               onClick={() => setDescribing(true)}
             >
               {description || "Add a one-line description"}
             </button>
           ) : (
-            <span className="min-w-0 truncate">{description}</span>
+            <span className="min-w-0 break-words">{description}</span>
           )}
           {summary !== null && summary.durationMs > 0 ? (
-            <span className="shrink-0">· {formatLength(summary.durationMs)}</span>
+            <span className="shrink-0 leading-7">· {formatLength(summary.durationMs)}</span>
           ) : null}
         </p>
       )}
@@ -347,11 +392,16 @@ function InlineEdit(props: {
   );
 }
 
-function NewChatBox(props: { readonly projectRef: ScopedProjectRef; readonly name: string }) {
-  const id = useId();
+function NewChatBox(props: {
+  readonly projectRef: ScopedProjectRef;
+  readonly name: string;
+  readonly id: string;
+  readonly text: string;
+  readonly onText: (text: string) => void;
+}) {
+  const { id, text, onText: setText } = props;
   const startChat = useStartProjectChat();
-  const importFootage = useImportFootage();
-  const [text, setText] = useState("");
+  const importFootage = useImportFootage(props.projectRef.environmentId);
   const [files, setFiles] = useState<ReadonlyArray<string>>([]);
   const [sending, setSending] = useState(false);
   const canAttach = footagePicking.available();
@@ -359,8 +409,7 @@ function NewChatBox(props: { readonly projectRef: ScopedProjectRef; readonly nam
   const send = async () => {
     if (!canSend) return;
     setSending(true);
-    const opened = await startChat(props.projectRef, text);
-    setSending(false);
+    const opened = await startChat(props.projectRef, text).finally(() => setSending(false));
     if (opened._tag === "failed") {
       toastManager.add({
         type: "error",
@@ -372,12 +421,12 @@ function NewChatBox(props: { readonly projectRef: ScopedProjectRef; readonly nam
     setText("");
     const attached = files;
     setFiles([]);
-    await importFootage(props.projectRef, attached);
+    await importFootage(props.projectRef.projectId, attached);
   };
   return (
     <form
       aria-label={`New chat in ${props.name}`}
-      className="flex flex-col gap-2 rounded-xl border bg-card p-3 shadow-xs/5"
+      className="flex flex-col gap-2 rounded-xl border bg-card p-3 shadow-xs/5 has-[textarea:focus-visible]:ring-2 has-[textarea:focus-visible]:ring-inset has-[textarea:focus-visible]:ring-ring [&_textarea]:resize-none [&_textarea]:placeholder:text-muted-foreground"
       onSubmit={(event) => {
         event.preventDefault();
         void send();
@@ -403,7 +452,7 @@ function NewChatBox(props: { readonly projectRef: ScopedProjectRef; readonly nam
       {files.length > 0 ? (
         <ul aria-label="Files to add to Media" className="flex flex-wrap gap-1.5">
           {files.map((path) => {
-            const name = path.split(/[\\/]/u).at(-1) ?? path;
+            const name = mediaFileName(path);
             return (
               <li
                 key={path}
@@ -472,14 +521,36 @@ function NewChatBox(props: { readonly projectRef: ScopedProjectRef; readonly nam
   );
 }
 
+const CHAT_EXAMPLES = ["Cut the pauses", "Add captions"] as const;
+
 function ProjectChats(props: {
   readonly group: SidebarProjectSnapshot;
   readonly projectRef: ScopedProjectRef;
+  readonly onExample: (example: string) => void;
 }) {
   const chats = useProjectChats(props.group.memberProjects);
   const versions = useProjectVersions(props.projectRef);
   const versionList = versions._tag === "ready" ? versions.versions : [];
   const headingId = useId();
+  const [current, setCurrent] = useState(0);
+  const moveBetweenChats = (event: KeyboardEvent<HTMLUListElement>) => {
+    const rows = [...event.currentTarget.querySelectorAll<HTMLElement>("[data-project-chat]")];
+    const at = rows.indexOf(event.target as HTMLElement);
+    if (at === -1) return;
+    const next =
+      event.key === "ArrowDown"
+        ? Math.min(at + 1, rows.length - 1)
+        : event.key === "ArrowUp"
+          ? Math.max(at - 1, 0)
+          : event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? rows.length - 1
+              : null;
+    if (next === null) return;
+    event.preventDefault();
+    rows[next]?.focus();
+  };
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-1">
       <h2
@@ -489,13 +560,31 @@ function ProjectChats(props: {
         Chats in this project
       </h2>
       {chats.length === 0 ? (
-        <p className="py-3 text-muted-foreground text-sm">
-          No chats yet. Type above to start one, such as "Cut the pauses" or "Add captions".
-        </p>
+        <div className="flex flex-wrap items-center gap-2 py-3 text-muted-foreground text-sm">
+          <span>No chats yet. Type above to start one, or try:</span>
+          {CHAT_EXAMPLES.map((example) => (
+            <Button
+              key={example}
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => props.onExample(example)}
+            >
+              {example}
+            </Button>
+          ))}
+        </div>
       ) : (
-        <ul className="flex flex-col divide-y border-t">
-          {chats.map((chat) => (
-            <ChatRow key={chat.id} chat={chat} versions={versionList} />
+        // One Tab stop for the list; the arrow keys, Home and End move between chats.
+        <ul className="flex flex-col divide-y border-t" onKeyDown={moveBetweenChats}>
+          {chats.map((chat, index) => (
+            <ChatRow
+              key={chat.id}
+              chat={chat}
+              versions={versionList}
+              tabbable={index === Math.min(current, chats.length - 1)}
+              onFocused={() => setCurrent(index)}
+            />
           ))}
         </ul>
       )}
@@ -506,12 +595,13 @@ function ProjectChats(props: {
 function ChatRow(props: {
   readonly chat: EnvironmentThreadShell;
   readonly versions: ReadonlyArray<EditVersion>;
+  readonly tabbable: boolean;
+  readonly onFocused: () => void;
 }) {
   const { chat } = props;
   const summary = chatSummaryLine({
     threadId: chat.id,
     versions: props.versions,
-    latestMessage: chat.source.latestVisibleMessage,
   });
   const at = new Date(getThreadSortTimestamp(chat, "updated_at")).toISOString();
   return (
@@ -521,6 +611,8 @@ function ChatRow(props: {
         params={{ environmentId: chat.environmentId, threadId: chat.id }}
         className="flex items-start gap-3 rounded-md px-2 py-2.5 outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
         data-project-chat={chat.id}
+        tabIndex={props.tabbable ? 0 : -1}
+        onFocus={props.onFocused}
       >
         <MessageSquareIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
         <span className="flex min-w-0 flex-1 flex-col">
@@ -566,10 +658,18 @@ function LatestCut(props: {
               </Badge>
             )}
           </span>
-          <span className="truncate text-muted-foreground text-xs">
-            {plural(summary.versionCount, "version")} ·{" "}
-            {plural(summary.openComments, "open comment")}
-          </span>
+          {summary.versionCount === 0 && summary.openComments === 0 ? null : (
+            <span className="truncate text-muted-foreground text-xs">
+              {[
+                summary.versionCount === 0 ? null : plural(summary.versionCount, "version"),
+                summary.openComments === 0
+                  ? null
+                  : `${plural(summary.openComments, "comment")} waiting`,
+              ]
+                .filter((part) => part !== null)
+                .join(" · ")}
+            </span>
+          )}
         </div>
         <Button
           size="sm"
@@ -591,7 +691,7 @@ function LatestCut(props: {
 function mediaLength(item: MediaAsset, fallbackFps: { num: number; den: number }): string | null {
   if (item.durationFrames === undefined) return null;
   const fps = item.fps ?? fallbackFps;
-  return formatLength((item.durationFrames * fps.den * 1000) / fps.num);
+  return formatMediaLength(item.durationFrames, fps);
 }
 
 function ProjectMedia(props: { readonly projectRef: ScopedProjectRef }) {
@@ -737,7 +837,7 @@ function ProjectLibrary(props: {
           {canChange && !changing ? (
             <>
               <span className="text-muted-foreground">·</span>
-              <Button size="xs" variant="link" onClick={() => setChanging(true)}>
+              <Button size="sm" variant="link" onClick={() => setChanging(true)}>
                 Link one
               </Button>
             </>
@@ -752,7 +852,7 @@ function ProjectLibrary(props: {
             </span>
             {canChange && !changing ? (
               <Button
-                size="xs"
+                size="sm"
                 variant="link"
                 className="self-start"
                 aria-label="Change library"
