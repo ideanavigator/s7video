@@ -20,6 +20,7 @@ import {
   type EditStepOutcome,
   type TimelineNotice,
 } from "./timelineEditor";
+import { REFUSAL_NOTICE_MS, SERVER_REFUSAL } from "./timelineRefusals";
 
 const LABELS_PX = 112;
 
@@ -227,6 +228,11 @@ describe("Timeline editing (S7V-034)", () => {
   it("refuses a move onto another clip: nothing is sent and the clip shows blocked", async () => {
     const view = await mount();
     await using _screen = view.screen;
+    // The status area is on the page before anything is refused, so its sentence is announced.
+    const refusal = view.container.querySelector<HTMLElement>("[data-testid=timeline-refusal]")!;
+    expect(refusal.getAttribute("role")).toBe("status");
+    expect(refusal.checkVisibility()).toBe(true);
+    expect(refusal.textContent).toBe("");
     const startY = view.yOf("v3");
     view.pointer("pointerdown", view.block("v3"), view.xOf(350), startY, { metaKey: true });
     view.pointer("pointermove", window.document, view.xOf(150), startY, { metaKey: true });
@@ -238,6 +244,30 @@ describe("Timeline editing (S7V-034)", () => {
     expect(view.block("v3").dataset.blocked).toBe("true");
     expect(Number(view.block("v3").dataset.start)).toBe(300);
     expect(view.container.querySelector("[data-timeline-ghost]")).toBeNull();
+    // S7V-106: and says why, near the timeline, with the words that do it in the chat.
+    expect(refusal.textContent).toBe(
+      "There's already a clip there. Drop it on an empty spot, or say “move the last part to 0:03”.",
+    );
+    // For the UX review, in the repo's ignored test-results folder.
+    await page.screenshot({ path: "../../../../../../test-results/S7V-106/timeline-refusal.png" });
+    // The next gesture clears it.
+    view.pointer("pointerdown", view.scroller, view.xOf(250.5), 10);
+    view.pointer("pointerup", view.scroller, view.xOf(250.5), 10);
+    await act(async () => {});
+    expect(refusal.textContent).toBe("");
+  });
+
+  it("keeps a refused drop's note for 4 s, then lets it go (S7V-106)", async () => {
+    const view = await mount();
+    await using _screen = view.screen;
+    using _timers = fakeTimers();
+    await view.drag("v3", 350, 150, 10, { metaKey: true });
+    const refusal = view.container.querySelector<HTMLElement>("[data-testid=timeline-refusal]")!;
+    expect(refusal.textContent).toContain("There's already a clip there.");
+    await vi.advanceTimersByTimeAsync(REFUSAL_NOTICE_MS - 1);
+    expect(refusal.textContent).toContain("There's already a clip there.");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(refusal.textContent).toBe("");
   });
 
   it("refuses a video clip dragged onto the sound effects track", async () => {
@@ -245,6 +275,12 @@ describe("Timeline editing (S7V-034)", () => {
     await using _screen = view.screen;
     await view.drag("v3", 350, 352, 10, { metaKey: true }, view.yOf("s1"));
     expect(view.harness.apply).not.toHaveBeenCalled();
+    expect(view.container.querySelector("[data-testid=timeline-refusal]")!.textContent).toBe(
+      "That track holds a different kind of clip. Drop it on a track like the one it came from.",
+    );
+    // A key on the timeline is the next gesture too.
+    await view.key("ArrowLeft");
+    expect(view.container.querySelector("[data-testid=timeline-refusal]")!.textContent).toBe("");
   });
 
   it("snaps the dragged edge onto the playhead within 8 px, and not while cmd is held", async () => {
@@ -280,6 +316,30 @@ describe("Timeline editing (S7V-034)", () => {
     view.pointer("pointerup", window.document, view.xOf(450), startY, { metaKey: true });
     await act(async () => {});
     expect(view.harness.apply).not.toHaveBeenCalled();
+  });
+
+  it("says plainly that a change the server refused went back (S7V-106)", async () => {
+    const view = await mount({ reply: { _tag: "refused", message: "item v3 overlaps v4 at 450" } });
+    await using _screen = view.screen;
+    await view.drag("v3", 350, 450, 10, { metaKey: true });
+    expect(view.harness.apply).toHaveBeenCalledTimes(1);
+    expect(view.container.querySelector("[data-testid=timeline-refusal]")!.textContent).toBe(
+      SERVER_REFUSAL,
+    );
+    expect(view.block("v3").dataset.blocked).toBe("true");
+  });
+
+  it("says the same for a split the server refused, which moved no clip (S7V-106)", async () => {
+    const view = await mount({
+      initialFrame: 40,
+      reply: { _tag: "refused", message: "item v1 cannot split at 40" },
+    });
+    await using _screen = view.screen;
+    await view.key("s");
+    expect(view.harness.apply).toHaveBeenCalledTimes(1);
+    expect(view.container.querySelector("[data-testid=timeline-refusal]")!.textContent).toBe(
+      SERVER_REFUSAL,
+    );
   });
 
   it("tells the user to try again when the server reports a stale revision", async () => {

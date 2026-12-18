@@ -191,104 +191,127 @@ export function Timeline(props: {
 
   return (
     <TimelineViewContext value={controller}>
-      <div className="flex h-full min-h-0 flex-col">
+      <div
+        className="relative flex h-full min-h-0 flex-col"
+        // Any press on the timeline, ruler and toolbar included, is the next gesture (S7V-106).
+        onPointerDownCapture={editor.clearRefusal}
+      >
         {toolbar}
         {announcer}
-        <div
-          ref={attachScroller}
-          role="group"
-          aria-label="Timeline tracks"
-          tabIndex={-1}
-          data-testid="timeline-scroller"
-          data-px-per-frame={snapshot.pxPerFrame}
-          className="relative min-h-0 flex-1 overflow-auto overscroll-contain bg-background outline-none select-none [contain:strict]"
-        >
+        <div className="relative flex min-h-0 flex-1 flex-col">
           <div
-            ref={attachContent}
-            className="relative overflow-clip"
-            style={{ height: totalHeight }}
+            ref={attachScroller}
+            role="group"
+            aria-label="Timeline tracks"
+            tabIndex={-1}
+            data-testid="timeline-scroller"
+            data-px-per-frame={snapshot.pxPerFrame}
+            className="relative min-h-0 flex-1 overflow-auto overscroll-contain bg-background outline-none select-none [contain:strict]"
           >
-            <div className="sticky top-0 z-20 flex bg-background">
-              <div
-                className="sticky left-0 z-30 shrink-0 border-r border-b bg-background"
-                style={{ width: LABELS_PX, height: TIMELINE_RULER_HEIGHT_PX }}
-              />
-              <div className="relative shrink-0">
-                <TimelineRuler
-                  fps={fps}
-                  pxPerFrame={snapshot.pxPerFrame}
-                  window={visible}
-                  durationFrames={model.durationFrames}
-                  attachSlider={attachSlider}
-                />
-                {props.pins === undefined ? null : (
-                  <TimelinePins {...props.pins} durationFrames={model.durationFrames} />
-                )}
-              </div>
-            </div>
-            <div className="flex">
-              <div
-                className="sticky left-0 z-30 flex shrink-0 flex-col border-r bg-background"
-                style={{
-                  width: LABELS_PX,
-                  gap: TIMELINE_TRACK_GAP_PX,
-                  paddingTop: TIMELINE_TRACK_GAP_PX,
-                }}
-              >
-                {model.rows.map((row) => (
-                  <div
-                    key={row.id}
-                    className="flex items-center gap-1.5 truncate px-2 text-xs text-muted-foreground"
-                    style={{ height: TIMELINE_TRACK_HEIGHTS_PX[row.kind] }}
-                  >
-                    <span
-                      aria-hidden
-                      className="size-2 shrink-0 rounded-xs"
-                      style={{ background: TIMELINE_TRACK_COLOR[row.kind] }}
-                    />
-                    <span className="truncate">{row.label}</span>
-                  </div>
-                ))}
-              </div>
-              <div
-                ref={attachLanes}
-                data-testid="timeline-lanes"
-                className="relative flex flex-1 flex-col"
-                style={{
-                  gap: TIMELINE_TRACK_GAP_PX,
-                  paddingTop: TIMELINE_TRACK_GAP_PX,
-                }}
-              >
+            <div
+              ref={attachContent}
+              className="relative overflow-clip"
+              style={{ height: totalHeight }}
+            >
+              <div className="sticky top-0 z-20 flex bg-background">
                 <div
-                  ref={attachPreview}
-                  aria-hidden
-                  data-testid="timeline-preview"
-                  className="pointer-events-none absolute inset-0 z-20"
+                  className="sticky left-0 z-30 shrink-0 border-r border-b bg-background"
+                  style={{ width: LABELS_PX, height: TIMELINE_RULER_HEIGHT_PX }}
                 />
-                {model.rows.map((row) => (
-                  <TimelineTrack
-                    key={row.id}
-                    row={row}
+                <div className="relative shrink-0">
+                  <TimelineRuler
                     fps={fps}
                     pxPerFrame={snapshot.pxPerFrame}
-                    detailScale={snapshot.detailScale}
                     window={visible}
                     durationFrames={model.durationFrames}
-                    environmentId={props.projectRef?.environmentId}
-                    projectId={props.projectRef?.projectId}
-                    mediaById={props.mediaById}
-                    highlighted={editorState.highlighted}
+                    attachSlider={attachSlider}
                   />
-                ))}
+                  {props.pins === undefined ? null : (
+                    <TimelinePins {...props.pins} durationFrames={model.durationFrames} />
+                  )}
+                </div>
               </div>
+              <div className="flex">
+                <div
+                  className="sticky left-0 z-30 flex shrink-0 flex-col border-r bg-background"
+                  style={{
+                    width: LABELS_PX,
+                    gap: TIMELINE_TRACK_GAP_PX,
+                    paddingTop: TIMELINE_TRACK_GAP_PX,
+                  }}
+                >
+                  {model.rows.map((row) => (
+                    <div
+                      key={row.id}
+                      className="flex items-center gap-1.5 truncate px-2 text-xs text-muted-foreground"
+                      style={{ height: TIMELINE_TRACK_HEIGHTS_PX[row.kind] }}
+                    >
+                      <span
+                        aria-hidden
+                        className="size-2 shrink-0 rounded-xs"
+                        style={{ background: TIMELINE_TRACK_COLOR[row.kind] }}
+                      />
+                      <span className="truncate">{row.label}</span>
+                    </div>
+                  ))}
+                </div>
+                <div
+                  ref={attachLanes}
+                  data-testid="timeline-lanes"
+                  className="relative flex flex-1 flex-col"
+                  style={{
+                    gap: TIMELINE_TRACK_GAP_PX,
+                    paddingTop: TIMELINE_TRACK_GAP_PX,
+                  }}
+                >
+                  <div
+                    ref={attachPreview}
+                    aria-hidden
+                    data-testid="timeline-preview"
+                    className="pointer-events-none absolute inset-0 z-20"
+                  />
+                  {model.rows.map((row) => (
+                    <TimelineTrack
+                      key={row.id}
+                      row={row}
+                      fps={fps}
+                      pxPerFrame={snapshot.pxPerFrame}
+                      detailScale={snapshot.detailScale}
+                      window={visible}
+                      durationFrames={model.durationFrames}
+                      environmentId={props.projectRef?.environmentId}
+                      projectId={props.projectRef?.projectId}
+                      mediaById={props.mediaById}
+                      highlighted={editorState.highlighted}
+                    />
+                  ))}
+                </div>
+              </div>
+              <div
+                ref={attachPlayhead}
+                aria-hidden
+                data-testid="timeline-playhead"
+                className="pointer-events-none absolute top-0 z-25 w-0.5 bg-foreground will-change-transform"
+                style={{ left: LABELS_PX - 1, height: totalHeight }}
+              />
             </div>
-            <div
-              ref={attachPlayhead}
-              aria-hidden
-              data-testid="timeline-playhead"
-              className="pointer-events-none absolute top-0 z-25 w-0.5 bg-foreground will-change-transform"
-              style={{ left: LABELS_PX - 1, height: totalHeight }}
-            />
+          </div>
+          {/*
+          A refused drop says why over the clip lanes, under the ruler and beside the track names
+          (S7V-106). The status area is always there, so its sentence is announced when it comes.
+        */}
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="timeline-refusal"
+            className="pointer-events-none absolute right-2 z-40 flex justify-center"
+            style={{ top: TIMELINE_RULER_HEIGHT_PX + 4, left: LABELS_PX + 8 }}
+          >
+            {editorState.refusal === null ? null : (
+              <p className="max-w-[60ch] rounded-md border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-md">
+                {editorState.refusal}
+              </p>
+            )}
           </div>
         </div>
       </div>

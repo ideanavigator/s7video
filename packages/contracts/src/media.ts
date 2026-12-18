@@ -219,6 +219,8 @@ export const MediaLibraryErrorReason = Schema.Literals([
   "different-file",
   "unknown-media",
   "edit-failed",
+  /** The engine was busy or restarting, twice: the file may be fine, so adding it again can work (S7V-106). */
+  "busy",
 ]);
 export type MediaLibraryErrorReason = typeof MediaLibraryErrorReason.Type;
 

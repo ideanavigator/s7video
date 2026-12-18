@@ -296,7 +296,7 @@ def cached_scan(path: str, clock: export.FileClock, job: JobContext, timeout: fl
                 raise ToolTimedOut("ffmpeg")
             scan = replace(scan, first_picture=first_picture(path, clock, job, left))
     except RpcError as error:
-        if error.code != MEDIA_ERROR:
+        if error.code != MEDIA_ERROR and not isinstance(error, ToolTimedOut):
             raise
         if isinstance(error, ToolTimedOut) and timeout < SCAN_SECONDS:
             # Short of time from the picture's limit, not from the file: try again next time.

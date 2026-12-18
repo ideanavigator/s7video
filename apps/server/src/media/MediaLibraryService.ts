@@ -9,6 +9,8 @@
 import {
   EditConflict,
   type EditDocument,
+  ENGINE_RPC_ERROR_CODES,
+  type EngineError,
   type EditMedia,
   type EditMediaProbe,
   type EditOp,
@@ -137,6 +139,30 @@ const attachmentKey = (attachmentId: string) => `attachment-${attachmentId}`;
 
 const fail = (reason: MediaLibraryErrorReason, explanation: string) =>
   new MediaLibraryError({ reason, explanation });
+
+/**
+ * A probe that failed for the engine's sake, not the file's (S7V-106): it timed out, crashed or
+ * was starting, or answered with an error other than "can't read this media" or "not found".
+ */
+export const isTransientProbeError = (error: EngineError) =>
+  error.reason === "timeout" ||
+  error.reason === "crashed" ||
+  error.reason === "start_failed" ||
+  (error.reason === "rpc_error" &&
+    error.rpcCode !== ENGINE_RPC_ERROR_CODES.mediaError &&
+    error.rpcCode !== ENGINE_RPC_ERROR_CODES.fileNotFound);
+
+/** Only the engine's media error says the file can't be read (UX guide rule 10). */
+export const probeFailure = (error: EngineError, name: string) => {
+  if (error.reason === "rpc_error" && error.rpcCode === ENGINE_RPC_ERROR_CODES.mediaError) {
+    return fail("unreadable", "s7video could not read this file as video or audio.");
+  }
+  if (error.reason === "rpc_error" && error.rpcCode === ENGINE_RPC_ERROR_CODES.fileNotFound) {
+    return fail("not-found", "That file was not found.");
+  }
+  if (isTransientProbeError(error)) return fail("busy", `Couldn't add ${name} just now.`);
+  return fail("unreadable", error.message);
+};
 
 const editFailure = (error: EditDocumentService.EditApplyError) =>
   error._tag === "EditUnavailableError" &&
@@ -898,16 +924,13 @@ const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibr
     return { real, size: Number(info.value.size) };
   });
 
-  const probeSource = Effect.fnUntraced(function* (source: string) {
-    const probe = yield* engine
-      .probe({ path: source })
-      .pipe(
-        Effect.mapError((error) =>
-          error.reason === "rpc_error"
-            ? fail("unreadable", "s7video could not read this file as video or audio.")
-            : fail("unreadable", error.message),
-        ),
-      );
+  /** A busy or restarting engine gets one more try before the import gives up (S7V-106). */
+  const probeSource = Effect.fnUntraced(function* (source: string, name: string) {
+    const probeOnce = engine.probe({ path: source });
+    const probe = yield* probeOnce.pipe(
+      Effect.catchIf(isTransientProbeError, () => probeOnce),
+      Effect.mapError((error) => probeFailure(error, name)),
+    );
     if (isStillImage(probe)) {
       return yield* fail("not-a-media-file", "Only video and audio files can be imported.");
     }
@@ -957,7 +980,11 @@ const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibr
   ) {
     const root = yield* projectRoot(input.projectId);
     const before = yield* readDocument(input.projectId);
-    const probe = yield* probeSource(real);
+    const label =
+      input.label === undefined || input.label.trim() === ""
+        ? path.basename(real)
+        : path.basename(input.label.trim());
+    const probe = yield* probeSource(real, label);
     const fingerprint = yield* MediaFiles.fingerprint(real).pipe(
       Effect.mapError(() => fail("unreadable", "The file could not be read.")),
     );
@@ -981,10 +1008,6 @@ const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibr
       yield* startMediaData(input.projectId, root, source, existing);
       return { mediaId: existing.id, ...(retried === undefined ? {} : { jobId: retried }) };
     }
-    const label =
-      input.label === undefined || input.label.trim() === ""
-        ? path.basename(real)
-        : path.basename(input.label.trim());
     const assets = path.join(root, ASSETS_DIR);
     // Already in the project's own assets/ folder: record it where it is, copy nothing.
     const inAssets = real.startsWith(assets + path.sep);

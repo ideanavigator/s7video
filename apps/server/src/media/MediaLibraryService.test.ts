@@ -5,6 +5,7 @@ import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  ENGINE_RPC_ERROR_CODES,
   EngineError,
   EngineJobId,
   type MediaFilmstripInput,
@@ -105,6 +106,8 @@ interface FakeEngine {
   proxyOutcome: Deferred.Deferred<"succeed" | "cancelled" | "failed">;
   readonly proxies: Array<MediaProxyInput>;
   readonly probed: Array<string>;
+  /** Errors the next probes fail with, in order, before probing works again (S7V-106). */
+  probeErrors?: Array<EngineError>;
   /** When set, probing `path` settles `seen`. */
   probeWatch?: { readonly path: string; readonly seen: Deferred.Deferred<void> };
   /** When set, probing `path` waits for `release` after `probeWatch`. */
@@ -127,10 +130,13 @@ const layerFakeEngine = (fake: FakeEngine) =>
         if (fake.probeWatch?.path === path)
           yield* Deferred.succeed(fake.probeWatch.seen, undefined);
         if (fake.probeHold?.path === path) yield* Deferred.await(fake.probeHold.release);
+        const queued = fake.probeErrors?.shift();
+        if (queued !== undefined) return yield* queued;
         if (NodeFS.statSync(path).size === 0) {
           return yield* new EngineError({
             reason: "rpc_error",
             method: "media.probe",
+            rpcCode: ENGINE_RPC_ERROR_CODES.mediaError,
             rpcMessage: "ffprobe could not read the media",
           });
         }
@@ -736,6 +742,94 @@ describe("MediaLibraryService", () => {
       }),
     ),
   );
+
+  describe("a probe that fails for the engine's sake (S7V-106)", () => {
+    const probeError = (
+      reason: "timeout" | "crashed" | "start_failed" | "rpc_error",
+      rpcCode?: number,
+    ) =>
+      new EngineError({
+        reason,
+        method: "media.probe",
+        ...(rpcCode === undefined ? {} : { rpcCode, rpcMessage: "engine said no" }),
+      });
+
+    it("calls a file unreadable only for the engine's media error", () => {
+      const media = MediaLibraryService.probeFailure(
+        probeError("rpc_error", ENGINE_RPC_ERROR_CODES.mediaError),
+        "bed.wav",
+      );
+      assert.deepInclude(media, {
+        reason: "unreadable",
+        explanation: "s7video could not read this file as video or audio.",
+      });
+      const missing = MediaLibraryService.probeFailure(
+        probeError("rpc_error", ENGINE_RPC_ERROR_CODES.fileNotFound),
+        "bed.wav",
+      );
+      assert.deepInclude(missing, { reason: "not-found", explanation: "That file was not found." });
+      for (const error of [
+        probeError("timeout"),
+        probeError("crashed"),
+        probeError("start_failed"),
+        probeError("rpc_error", -32603),
+        probeError("rpc_error", ENGINE_RPC_ERROR_CODES.toolTimeout),
+        probeError("rpc_error"),
+      ]) {
+        assert.isTrue(MediaLibraryService.isTransientProbeError(error), error.reason);
+        assert.deepInclude(MediaLibraryService.probeFailure(error, "bed.wav"), {
+          reason: "busy",
+          explanation: "Couldn't add bed.wav just now.",
+        });
+      }
+    });
+
+    it.effect("tries once more and imports as if nothing happened", () =>
+      withLibrary(({ projectId, root, desktop, fake, library }) =>
+        Effect.gen(function* () {
+          const bed = writeClip(desktop, "bed.wav", 150, 200_000);
+          fake.probeErrors = [probeError("timeout")];
+          const result = yield* library.import({ projectId, sourcePath: bed, mode: "reference" });
+          assert.equal(result.mediaId, "bed");
+          assert.deepEqual(fake.probed, [bed, bed]);
+          assert.equal(editJson(root).media.length, 1);
+        }),
+      ),
+    );
+
+    it.effect('says "just now" after two busy tries, and adds nothing', () =>
+      withLibrary(({ projectId, root, desktop, fake, library }) =>
+        Effect.gen(function* () {
+          const bed = writeClip(desktop, "bed.wav", 150, 200_000);
+          fake.probeErrors = [probeError("crashed"), probeError("rpc_error", -32603)];
+          const error = yield* library
+            .import({ projectId, sourcePath: bed, mode: "copy", label: "Music bed.wav" })
+            .pipe(Effect.flip);
+          assert.equal(error.reason, "busy");
+          assert.equal(error.explanation, "Couldn't add Music bed.wav just now.");
+          assert.deepEqual(fake.probed, [bed, bed]);
+          assert.deepEqual(editJson(root).media, []);
+          // Adding it again works once the engine is free.
+          yield* library.import({ projectId, sourcePath: bed, mode: "copy" });
+          assert.equal(editJson(root).media.length, 1);
+        }),
+      ),
+    );
+
+    it.effect("does not try again for a file the engine can't read", () =>
+      withLibrary(({ projectId, desktop, fake, library }) =>
+        Effect.gen(function* () {
+          const notVideo = NodePath.join(desktop, "notes.mp4");
+          NodeFS.writeFileSync(notVideo, "");
+          const error = yield* library
+            .import({ projectId, sourcePath: notVideo, mode: "copy" })
+            .pipe(Effect.flip);
+          assert.equal(error.reason, "unreadable");
+          assert.deepEqual(fake.probed, [notVideo]);
+        }),
+      ),
+    );
+  });
 
   it.effect("should import audio dropped in chat", () =>
     withLibrary(({ projectId, desktop, library }) =>
