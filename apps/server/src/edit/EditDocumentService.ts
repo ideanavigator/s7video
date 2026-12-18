@@ -204,8 +204,15 @@ export class EditDocumentService extends Context.Service<
 >()("t3/edit/EditDocumentService") {}
 
 /** The version lines undo, redo and restore write; the remove-silences skill quotes them. */
-export const UNDO_CHANGE = "Undid the last change";
+export const UNDO_PREFIX = "Took back: ";
+export const REDO_PREFIX = "Redid: ";
+/** For steps saved before S7V-104, whose line is not known. */
+export const UNDO_CHANGE = "Took back the last change";
 export const REDO_CHANGE = "Redid a change";
+const undoChange = (taken: string | undefined) =>
+  taken === undefined ? UNDO_CHANGE : `${UNDO_PREFIX}${taken}`;
+const redoChange = (redone: string | undefined) =>
+  redone === undefined ? REDO_CHANGE : `${REDO_PREFIX}${redone}`;
 export const restoredChange = (n: number) => `Restored from v${n}`;
 
 /** What clients see of a version: its record without the object ids. */
@@ -628,7 +635,7 @@ const make = Effect.gen(function* () {
           return yield* commit(projectId, root, current, editText, validated.document, {
             author: options.origin === "agent" ? "assistant" : "you",
             reply: options.reply,
-            change: options.summary ?? describeOps(ops, options.origin),
+            change: options.summary ?? describeOps(ops, current.document, options.origin),
           });
         }),
       );
@@ -665,7 +672,7 @@ const make = Effect.gen(function* () {
       return yield* unavailable(
         projectId,
         "library-conflict",
-        `${doing} would clash with the clip "${clash.id}". Remove that clip from Assets first, then ${again}.`,
+        `${doing} would clash with the clip "${clash.id}". Remove that clip from Media first, then ${again}.`,
       );
     }
     const merged = validateEditDocument({
@@ -676,7 +683,7 @@ const make = Effect.gen(function* () {
       return yield* unavailable(
         projectId,
         "library-conflict",
-        `${doing} does not fit the clips in Assets: ${merged.issues[0]!.explanation}`,
+        `${doing} does not fit the clips in Media: ${merged.issues[0]!.explanation}`,
       );
     }
     return EditProjectLayout.editFileContents(merged.document);
@@ -710,12 +717,12 @@ const make = Effect.gen(function* () {
                   ),
                 ),
               ),
-            () =>
+            (stepChange) =>
               visible
                 ? {
                     author: reply === undefined ? "you" : "assistant",
                     reply,
-                    change: direction === "undo" ? UNDO_CHANGE : REDO_CHANGE,
+                    change: direction === "undo" ? undoChange(stepChange) : redoChange(stepChange),
                   }
                 : undefined,
           )

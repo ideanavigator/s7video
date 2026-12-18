@@ -47,6 +47,8 @@ export const HistoryEntry = Schema.Struct({
   files: HistoryFiles,
   /** When the step was saved, epoch milliseconds. */
   at: Schema.Int,
+  /** The step's version line, so an undo or redo can name it (S7V-104); older logs lack it. */
+  change: Schema.optionalKey(Schema.String),
 });
 export type HistoryEntry = typeof HistoryEntry.Type;
 

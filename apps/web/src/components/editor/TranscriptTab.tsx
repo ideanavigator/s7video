@@ -247,7 +247,7 @@ function TranscribePrompt(props: {
 }
 
 const WORD_CLASS =
-  "cursor-pointer rounded-sm px-0.5 hover:bg-accent data-[selected]:bg-primary/30 data-[selected]:text-foreground data-[selected]:ring-1 data-[selected]:ring-primary data-[selected]:ring-inset data-[selected]:data-[current]:bg-primary/30 data-[selected]:data-[removed]:text-foreground data-[removed]:text-muted-foreground data-[removed]:line-through data-[current]:bg-primary/20 data-[current]:text-foreground group-focus-visible/transcript:data-[active]:ring-2 group-focus-visible/transcript:data-[active]:ring-ring group-focus-visible/transcript:data-[active]:ring-inset";
+  "cursor-pointer rounded-sm px-0.5 hover:bg-accent data-[selected]:bg-primary/30 data-[selected]:text-foreground data-[selected]:data-[current]:bg-primary/30 data-[selected]:data-[removed]:text-foreground data-[removed]:text-muted-foreground data-[removed]:line-through data-[current]:bg-primary/20 data-[current]:text-foreground group-focus-visible/transcript:data-[active]:ring-2 group-focus-visible/transcript:data-[active]:ring-ring group-focus-visible/transcript:data-[active]:ring-inset";
 
 function Row(props: {
   readonly row: TranscriptRow;

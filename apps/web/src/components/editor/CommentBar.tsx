@@ -65,8 +65,26 @@ export function CommentBar(props: {
     event.preventDefault();
     if (trimmed !== "" && !props.saving) props.onSave();
   };
+  // Tab stays in the bar while a comment is open (S7V-104): past the note it comes back round to
+  // the first tool, so the keys don't leave the Editor for the page behind it.
+  const keepTabInBar = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Tab" || event.altKey || event.metaKey || event.ctrlKey) return;
+    const stops = [
+      ...event.currentTarget.querySelectorAll<HTMLElement>(
+        "button:not(:disabled):not([tabindex='-1']), textarea",
+      ),
+    ];
+    const edge = event.shiftKey ? stops[0] : stops.at(-1);
+    if (edge === undefined || event.target !== edge) return;
+    event.preventDefault();
+    (event.shiftKey ? stops.at(-1) : stops[0])?.focus();
+  };
   return (
-    <div className="flex shrink-0 flex-col gap-1.5" data-testid="comment-bar">
+    <div
+      className="flex shrink-0 flex-col gap-1.5"
+      data-testid="comment-bar"
+      onKeyDown={keepTabInBar}
+    >
       <div className="flex min-h-7 items-center gap-1">
         <div
           role="toolbar"

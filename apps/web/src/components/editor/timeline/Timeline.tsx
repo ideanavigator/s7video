@@ -10,6 +10,8 @@ import { startTransition, useEffect, useLayoutEffect, useState, useSyncExternalS
 
 import type { PlayerFramePlan } from "../../../editor/editPlayback";
 import { useStableCallback } from "../../../hooks/useStableCallback";
+import { Kbd } from "../../ui/kbd";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
 import { formatTimecode, framesPerSecondRounded } from "./mediaTime";
 import { createTimelineController } from "./timelineController";
 import { createTimelineEditor, type TimelineEditActions } from "./timelineEditor";
@@ -203,10 +205,12 @@ export function Timeline(props: {
             ref={attachScroller}
             role="group"
             aria-label="Timeline tracks"
-            tabIndex={-1}
+            aria-keyshortcuts="T"
+            // A Tab stop, and T from anywhere in the Editor (S7V-104): the timeline's keys work here.
+            tabIndex={0}
             data-testid="timeline-scroller"
             data-px-per-frame={snapshot.pxPerFrame}
-            className="relative min-h-0 flex-1 overflow-auto overscroll-contain bg-background outline-none select-none [contain:strict]"
+            className="peer relative min-h-0 flex-1 overflow-auto overscroll-contain bg-background outline-none select-none [contain:strict]"
           >
             <div
               ref={attachContent}
@@ -296,6 +300,35 @@ export function Timeline(props: {
               />
             </div>
           </div>
+          {/*
+          The T hint sits over the ruler's corner from outside the scroller: inside it, the sticky
+          track names paint over that corner once the tracks scroll (S7V-104).
+        */}
+          <div
+            className="absolute top-0 left-0 z-40 flex items-center justify-end border-r border-b bg-background px-1"
+            style={{ width: LABELS_PX, height: TIMELINE_RULER_HEIGHT_PX }}
+            // A click here still gives the timeline the keys, as the corner under it did.
+            onPointerDown={(event) => {
+              if (event.button !== 0) return;
+              event.preventDefault();
+              event.currentTarget.parentElement
+                ?.querySelector<HTMLElement>("[data-testid=timeline-scroller]")
+                ?.focus({ preventScroll: true });
+            }}
+          >
+            <Tooltip>
+              <TooltipTrigger render={<span data-timeline-key-hint="" className="flex" />}>
+                <Kbd>T</Kbd>
+              </TooltipTrigger>
+              <TooltipPopup side="top">Jump to timeline (T)</TooltipPopup>
+            </Tooltip>
+          </div>
+          {/* The scroller's focus ring, drawn above its sticky ruler and track names (S7V-104). */}
+          <div
+            aria-hidden
+            data-testid="timeline-focus-ring"
+            className="pointer-events-none absolute inset-0 z-40 hidden ring-2 ring-ring ring-inset peer-focus-visible:block"
+          />
           {/*
           A refused drop says why over the clip lanes, under the ruler and beside the track names
           (S7V-106). The status area is always there, so its sentence is announced when it comes.

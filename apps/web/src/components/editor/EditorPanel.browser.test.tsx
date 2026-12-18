@@ -1581,7 +1581,7 @@ describe("EditorPanel", () => {
     const scroller = document.querySelector<HTMLElement>("[data-testid=timeline-scroller]")!;
     const ppf = Number(scroller.dataset.pxPerFrame);
     await userEvent.click(ruler, { position: { x: 12.5 * ppf, y: 10 } });
-    await toolbar.getByRole("button", { name: "Split" }).click();
+    await toolbar.getByRole("button", { name: "Split at the playhead" }).click();
     await vi.waitFor(() =>
       expect(commands.apply).toHaveBeenCalledWith({
         environmentId: EnvironmentId.make("env-1"),
@@ -1603,7 +1603,9 @@ describe("EditorPanel", () => {
         input: { projectId },
       }),
     );
-    await expect.element(toolbar.getByRole("button", { name: "Redo" })).toBeDisabled();
+    await expect
+      .element(toolbar.getByRole("button", { name: "Redo" }))
+      .toHaveAttribute("aria-disabled", "true");
   });
 
   // S7V-101: the Editor owns its keys; the composer's type-to-focus takes them only outside it.
@@ -2510,8 +2512,8 @@ describe("EditorPanel", () => {
             await using screen = await layout();
             await expect.element(screen.getByText("Main", { exact: true })).toBeVisible();
             await expect
-              .element(screen.getByRole("button", { name: "Make main, version 5" }))
-              .toBeVisible();
+              .element(screen.getByRole("button", { name: "Make v5 the main version" }))
+              .toBeInTheDocument();
             await page.screenshot({ path: `${SHOTS}/layout-versions-${theme}-${w}.png` });
             await drag(await videoOf(screen), clip(), "dragover");
             await expect
@@ -2524,6 +2526,122 @@ describe("EditorPanel", () => {
           }
         },
       );
+
+      // S7V-104 AC-7: the version list is one Tab stop, so the timeline is as near with 20
+      // versions as with 2; the tabs are one stop too, with the arrows between them.
+      it("reaches the timeline in the same Tab presses with 2 or 20 versions", async () => {
+        await page.viewport(1440, 900);
+        using _tracks = withTracks();
+        const presses: number[] = [];
+        for (const count of [2, 20]) {
+          setState([asset("clip-0")], true);
+          state.versions = {
+            _tag: "ready",
+            versions: Array.from({ length: count }, (_, index) => ({
+              n: count - index,
+              revision: count - index + 1,
+              at: at(index),
+              author: "you" as const,
+              changes: [`Trimmed clip ${index}`],
+              current: index === 0,
+            })),
+          };
+          try {
+            await using screen = await layout();
+            await expect.element(screen.getByText("Main", { exact: true })).toBeVisible();
+            (screen.getByRole("tab", { name: "Versions" }).element() as HTMLElement).focus();
+            let steps = 0;
+            while (
+              document.activeElement?.getAttribute("data-testid") !== "timeline-scroller" &&
+              steps < 40
+            ) {
+              await userEvent.tab();
+              steps += 1;
+              // No other tab is a stop on the way.
+              expect(document.activeElement?.getAttribute("role")).not.toBe("tab");
+            }
+            expect(document.activeElement?.getAttribute("data-testid")).toBe("timeline-scroller");
+            presses.push(steps);
+          } finally {
+            state.versions = { _tag: "loading" };
+          }
+        }
+        expect(presses[0]).toBe(presses[1]);
+        expect(presses[0]).toBeLessThanOrEqual(10);
+      });
+
+      it("moves between the Editor's tabs with the arrows, and T jumps to the timeline", async () => {
+        await page.viewport(1440, 900);
+        using _tracks = withTracks();
+        setState([asset("clip-0")], true);
+        state.versions = versions;
+        try {
+          await using screen = await layout();
+          const tab = (name: string) => screen.getByRole("tab", { name, exact: true });
+          await expect.element(tab("Versions")).toHaveAttribute("tabindex", "0");
+          await expect.element(tab("Media")).toHaveAttribute("tabindex", "-1");
+          (tab("Versions").element() as HTMLElement).focus();
+          await userEvent.keyboard("{ArrowRight}");
+          await expect.element(tab("Comments")).toHaveFocus();
+          await expect.element(tab("Comments")).toHaveAttribute("aria-selected", "true");
+          await userEvent.keyboard("{End}");
+          await expect.element(tab("Media")).toHaveFocus();
+          await userEvent.keyboard("{ArrowRight}");
+          await expect.element(tab("Versions")).toHaveFocus();
+          await userEvent.keyboard("{ArrowLeft}");
+          await expect.element(tab("Media")).toHaveAttribute("aria-selected", "true");
+          await userEvent.keyboard("{Home}");
+          await expect.element(tab("Versions")).toHaveAttribute("aria-selected", "true");
+          // T from anywhere in the Editor: here, a version row.
+          (screen.getByRole("listitem").first().element() as HTMLElement).focus();
+          await userEvent.keyboard("t");
+          const scroller = document.activeElement as HTMLElement;
+          expect(scroller.getAttribute("data-testid")).toBe("timeline-scroller");
+          // Its ring is drawn on all four sides, above the sticky ruler and track names.
+          const ring = document.querySelector<HTMLElement>("[data-testid=timeline-focus-ring]")!;
+          expect(getComputedStyle(ring).display).toBe("block");
+          expect(Number(getComputedStyle(ring).zIndex)).toBeGreaterThan(30);
+          const [box, drawn] = [scroller.getBoundingClientRect(), ring.getBoundingClientRect()];
+          expect([drawn.top, drawn.left, drawn.width]).toEqual([box.top, box.left, box.width]);
+          // The timeline says so on hover.
+          const hint = document.querySelector<HTMLElement>("[data-timeline-key-hint]")!;
+          await userEvent.hover(hint);
+          await expect
+            .poll(() => document.querySelector("[data-slot=tooltip-popup]")?.textContent ?? null)
+            .toBe("Jump to timeline (T)");
+        } finally {
+          state.versions = { _tag: "loading" };
+        }
+      });
+
+      // S7V-104 AC-8: the player's buttons and the Editor's icon buttons are 28 px or more.
+      it.each([
+        [1440, 900],
+        [1180, 760],
+      ] as const)("gives every icon button a 28 px target at %ix%i", async (w, h) => {
+        await page.viewport(w, h);
+        using _tracks = withTracks();
+        setState([asset("clip-0")], true);
+        state.versions = versions;
+        try {
+          await using screen = await layout();
+          await expect.element(screen.getByRole("button", { name: "Play" })).toBeVisible();
+          const icons = [
+            ...document.querySelectorAll<HTMLElement>("[data-testid=editor-panel] button"),
+          ].filter((button) => button.textContent?.trim() === "" && button.querySelector("svg"));
+          const names = icons.map((button) => button.getAttribute("aria-label"));
+          for (const name of ["Play", "Previous frame", "Next frame", "Split at the playhead"]) {
+            expect(names).toContain(name);
+          }
+          for (const button of icons) {
+            const rect = button.getBoundingClientRect();
+            expect(rect.width, button.getAttribute("aria-label") ?? "").toBeGreaterThanOrEqual(28);
+            expect(rect.height, button.getAttribute("aria-label") ?? "").toBeGreaterThanOrEqual(28);
+          }
+        } finally {
+          state.versions = { _tag: "loading" };
+        }
+      });
 
       // S7V-099: captions are shaped in the chat; the header keeps only Export.
       it.each([

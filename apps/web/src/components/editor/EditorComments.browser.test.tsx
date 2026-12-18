@@ -7,6 +7,7 @@ import {
   type CommentId,
   CommentsError,
   type CommentShape,
+  type ConfirmDialogOptions,
   type CommentState,
   type CommentView,
   EnvironmentId,
@@ -24,6 +25,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
+import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import type { ProjectCommentsState } from "../../editor/commentStore";
 import {
   type ProjectEditState,
@@ -61,7 +63,9 @@ const commands = vi.hoisted(() => ({
   apply: vi.fn(async () => ({ _tag: "Success", value: { revision: 8 } })),
 }));
 const toasts = vi.hoisted(() => ({ add: vi.fn() }));
-const confirm = vi.hoisted(() => ({ request: vi.fn(async () => true) }));
+const confirm = vi.hoisted(() => ({
+  request: vi.fn(async (_message: string, _options?: ConfirmDialogOptions) => true),
+}));
 
 vi.mock(import("../ui/toast"), async (importOriginal) => {
   const actual = await importOriginal();
@@ -568,6 +572,24 @@ describe("Editor comments", () => {
     await userEvent.keyboard("cuts");
     await expect.element(note()).toHaveValue("cuts");
 
+    // Tab stays in the bar (S7V-104): past the note it comes round to the first tool.
+    await userEvent.tab();
+    await expect.element(tools.getByRole("button", { name: BOX })).toHaveFocus();
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    await expect.element(note()).toHaveFocus();
+    // A typed note asks before Escape throws it away (S7V-104); No keeps it, and the keys.
+    confirm.request.mockClear();
+    confirm.request.mockResolvedValueOnce(false);
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() =>
+      expect(confirm.request).toHaveBeenCalledWith(
+        "Discard this comment? Its note and marks will be lost.",
+        { variant: "destructive", confirmLabel: "Discard" },
+      ),
+    );
+    await expect.element(note()).toHaveValue("cuts");
+    await expect.element(note()).toHaveFocus();
+
     await userEvent.keyboard("{Escape}");
     await expect.element(screen.getByRole("tablist", { name: "Editor views" })).toBeVisible();
     expect(document.querySelector("[data-testid=comment-bar]")).toBeNull();
@@ -596,6 +618,43 @@ describe("Editor comments", () => {
     expect(document.querySelector("[data-testid=comment-bar]")).toBeNull();
   });
 
+  // UX re-check: the press that opens the real discard dialog must not also close it.
+  it("keeps the real discard dialog open after Escape, and Discard leaves the comment", async () => {
+    await page.viewport(1440, 900);
+    reset();
+    const actual =
+      await vi.importActual<typeof import("../../confirmDialog")>("../../confirmDialog");
+    confirm.request.mockImplementation(
+      (message, options) => actual.requestConfirmDialog(message, options) ?? Promise.resolve(false),
+    );
+    try {
+      await using _screen = await render(
+        <>
+          {stage()}
+          <ConfirmDialogHost />
+        </>,
+        { router: false },
+      );
+      await expect.element(commentButton()).toBeVisible();
+      await pressC();
+      await expect.element(note()).toHaveFocus();
+      await userEvent.keyboard("cuts");
+      await userEvent.keyboard("{Escape}");
+      const dialog = page.getByRole("alertdialog");
+      await expect.element(dialog).toBeVisible();
+      await expect.element(dialog.getByText("Discard this comment?")).toBeVisible();
+      // Escape in the dialog keeps the comment.
+      await userEvent.keyboard("{Escape}");
+      await expect.element(dialog).not.toBeInTheDocument();
+      await expect.element(note()).toHaveValue("cuts");
+      await userEvent.keyboard("{Escape}");
+      await dialog.getByRole("button", { name: "Discard" }).click();
+      await expect.poll(() => document.querySelector("[data-testid=comment-bar]")).toBeNull();
+    } finally {
+      confirm.request.mockImplementation(async () => true);
+    }
+  });
+
   it("keeps plain C and S in the Editor: the chat's type-to-focus leaves them alone", async () => {
     await page.viewport(1440, 900);
     reset();
@@ -619,8 +678,11 @@ describe("Editor comments", () => {
       ["s", false],
       ["c", false],
     ]);
+    // An empty comment goes without asking.
+    confirm.request.mockClear();
     await userEvent.keyboard("{Escape}");
     expect(screen.getByRole("textbox", { name: "Comment", exact: true }).query()).toBeNull();
+    expect(confirm.request).not.toHaveBeenCalled();
   });
 
   it.for([
@@ -1170,6 +1232,21 @@ describe("Editor comments", () => {
         "Comment at 0:12: cut this look-away",
       ]);
       expect(seeks).toEqual([360, 420]);
+      // A pin keeps its arrows, but S still splits at the playhead (S7V-104).
+      commands.apply.mockClear();
+      await userEvent.keyboard("s");
+      await vi.waitFor(() =>
+        expect(commands.apply).toHaveBeenCalledWith(
+          expect.objectContaining({
+            input: expect.objectContaining({
+              ops: [expect.objectContaining({ _tag: "splitItem", atFrame: 420 })],
+            }),
+          }),
+        ),
+      );
+      expect(document.activeElement?.getAttribute("aria-label")).toBe(
+        "Comment at 0:12: cut this look-away",
+      );
     } finally {
       stop();
     }
@@ -2842,7 +2919,9 @@ describe("comments the assistant resolved", () => {
         expect(lane.bottom).toBeLessThanOrEqual(timeline().getBoundingClientRect().bottom);
         await userEvent.click(clip, { position: { x: 40, y: lane.height / 2 } });
         await expect.poll(() => clip.dataset.selected).toBe("true");
-        await expect.element(toolbarButton("Delete")).toBeEnabled();
+        expect(
+          toolbarButton("Delete, leave a gap").element().getAttribute("aria-disabled"),
+        ).toBeNull();
       };
       const nothingDeletes = async () => {
         await expect
@@ -2850,8 +2929,12 @@ describe("comments the assistant resolved", () => {
             () => document.querySelector<HTMLElement>('[data-timeline-item="a"]')?.dataset.selected,
           )
           .not.toBe("true");
-        await expect.element(toolbarButton("Delete")).toBeDisabled();
-        await expect.element(toolbarButton("Ripple delete")).toBeDisabled();
+        await expect
+          .element(toolbarButton("Delete, leave a gap"))
+          .toHaveAttribute("aria-disabled", "true");
+        await expect
+          .element(toolbarButton("Delete and close the gap"))
+          .toHaveAttribute("aria-disabled", "true");
         document.querySelector<HTMLElement>("[data-testid=timeline-scroller]")?.focus();
         await userEvent.keyboard("{Delete}");
         await userEvent.keyboard("{Shift>}{Delete}{/Shift}");

@@ -271,9 +271,11 @@ export function QueuedRunsControl({
                   <>
                     <Tooltip>
                       <TooltipTrigger render={<span className="flex shrink-0" />}>
+                        {/* s7video (S7V-104): 28 px icons, like Edit beside it, with plain tooltips. */}
                         <Button
-                          size="xs"
+                          size="icon-sm"
                           variant="ghost-muted"
+                          aria-label="Send now"
                           disabled={item.runId === null || busyRunId !== null}
                           onClick={() => {
                             if (item.runId !== null) {
@@ -282,11 +284,10 @@ export function QueuedRunsControl({
                           }}
                         >
                           <ArrowUpIcon />
-                          Send now
                         </Button>
                       </TooltipTrigger>
                       <TooltipPopup>
-                        {`${workflow?.canSendNow ? "Start a turn with this message" : workflow?.promoteSkipsCompaction ? "Skip compaction and send this message" : "Send into the current turn"}${item.serverIndex === 0 && props.steerShortcutLabel ? ` (${props.steerShortcutLabel})` : ""}`}
+                        {`${workflow?.canSendNow || workflow?.promoteSkipsCompaction ? "Send now" : "Send now, while the assistant is still working"}${item.serverIndex === 0 && props.steerShortcutLabel ? ` (${props.steerShortcutLabel})` : ""}`}
                       </TooltipPopup>
                     </Tooltip>
                   </>
@@ -299,7 +300,7 @@ export function QueuedRunsControl({
                 ) : null}
                 {isEditing ? (
                   <>
-                    <span className="px-1 text-foreground">Editing in the composer</span>
+                    <span className="px-1 text-foreground">Editing in the chat box</span>
                     <Button
                       size="xs"
                       variant="ghost"
@@ -315,7 +316,7 @@ export function QueuedRunsControl({
                       {/* The span keeps the tooltip, and its reason, on a disabled button. */}
                       <TooltipTrigger render={<span className="flex shrink-0" />}>
                         <Button
-                          size="icon-xs"
+                          size="icon-sm"
                           variant="ghost-muted"
                           aria-label="Edit queued message"
                           disabled={
@@ -340,14 +341,14 @@ export function QueuedRunsControl({
                       </TooltipTrigger>
                       <TooltipPopup>
                         {props.editBlockedReason ??
-                          `Edit in the composer${item.serverIndex === queued.length - 1 && props.editShortcutLabel ? ` (${props.editShortcutLabel})` : ""}`}
+                          `Edit in the chat box${item.serverIndex === queued.length - 1 && props.editShortcutLabel ? ` (${props.editShortcutLabel})` : ""}`}
                       </TooltipPopup>
                     </Tooltip>
                     <Tooltip>
                       <TooltipTrigger
                         render={
                           <Button
-                            size="icon-xs"
+                            size="icon-sm"
                             variant="ghost-muted"
                             aria-label="Remove queued message"
                             disabled={item.runId === null || busyRunId !== null}

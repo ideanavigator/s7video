@@ -3,7 +3,7 @@ import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import * as DateTime from "effect/DateTime";
 import type { ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   projection: null as unknown,
@@ -108,7 +108,19 @@ it("previews assistant quotes as readable text and preserves the citation when e
   await page.getByRole("button", { name: "Edit queued message", exact: true }).nth(1).click();
   expect(onEditQueuedRun).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ text: quoteAndText }),
-  );
+  ); // S7V-104: Send now is an icon, named, like Edit beside it.
+  const sendNow = page.getByRole("button", { name: "Send now", exact: true }).first();
+  await expect.element(sendNow).toBeInTheDocument();
+  await expect.element(sendNow).toHaveTextContent("");
+  // UX guide: every icon button in the queue row is a 28 px target.
+  for (const name of ["Send now", "Edit queued message", "Remove queued message"]) {
+    const button = page.getByRole("button", { name, exact: true }).first().element();
+    expect(button.getBoundingClientRect().width).toBeGreaterThanOrEqual(28);
+  }
+  await userEvent.hover(sendNow);
+  await expect
+    .poll(() => document.querySelector("[data-slot=tooltip-popup]")?.textContent ?? null)
+    .toMatch(/^Send now/u);
 });
 
 it("shows who sent a queued message and folds automation and agent prompts", async () => {

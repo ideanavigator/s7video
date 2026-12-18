@@ -182,8 +182,8 @@ describe("edit versions", () => {
         assert.deepEqual(
           versions.map(({ n, author, changes, threadId }) => ({ n, author, changes, threadId })),
           [
-            { n: 2, author: "you", changes: ["Removed a clip from Assets"], threadId: undefined },
-            { n: 1, author: "you", changes: ["Added a clip to Assets"], threadId: undefined },
+            { n: 2, author: "you", changes: ["Removed cam from Media"], threadId: undefined },
+            { n: 1, author: "you", changes: ["Added cam to Media"], threadId: undefined },
           ],
         );
       }),
@@ -242,9 +242,9 @@ describe("edit versions", () => {
             .slice(0, 3)
             .map(({ author, changes, threadId }) => ({ author, changes, threadId })),
           [
-            { author: "you", changes: ["Deleted 2 items from the timeline"], threadId: undefined },
-            { author: "you", changes: ["Trimmed an item"], threadId: undefined },
-            { author: "you", changes: ["Moved 3 items"], threadId: undefined },
+            { author: "you", changes: ["Deleted 2 clips and closed the gap"], threadId: undefined },
+            { author: "you", changes: ["Trimmed the clip's end to 0:07"], threadId: undefined },
+            { author: "you", changes: ["Moved 3 clips"], threadId: undefined },
           ],
         );
       }),
@@ -309,8 +309,8 @@ describe("edit versions", () => {
           versions.slice(0, 4).map(({ author, changes }) => ({ author, changes })),
           [
             { author: "you", changes: ["Put back words in the transcript"] },
-            { author: "you", changes: ["Moved an item"] },
-            { author: "assistant", changes: ["Trimmed an item"] },
+            { author: "you", changes: ["Moved a clip to 0:02"] },
+            { author: "assistant", changes: ["Trimmed the clip's end to 0:06"] },
             { author: "you", changes: ["Cut words in the transcript"] },
           ],
         );
@@ -464,11 +464,11 @@ describe("edit versions", () => {
             .slice(0, 2)
             .map(({ n, author, changes, runId }) => ({ n, author, changes, runId })),
           [
-            { n: 4, author: "you", changes: ["Redid a change"], runId: undefined },
+            { n: 4, author: "you", changes: ["Redid: Cut 7 s from cam"], runId: undefined },
             {
               n: 3,
               author: "assistant",
-              changes: ["Undid the last change"],
+              changes: ["Took back: Cut 7 s from cam"],
               runId: undoReply.runId,
             },
           ],

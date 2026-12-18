@@ -98,7 +98,8 @@ export function filterThirdPartyLicenseEntries(
 
 const BUNDLE_LABELS: Readonly<Record<string, string>> = {
   android: "Android",
-  assets: "Assets",
+  // "Assets" is the Media tab's old name (S7V-104); these are the app's own sounds and images.
+  assets: "Sounds and images",
   desktop: "Desktop",
   "device-tools": "Device tools",
   ios: "iOS",

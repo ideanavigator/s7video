@@ -207,6 +207,10 @@ from; the per-ticket entries and how this file is compiled are in
   its activity counts changes, not files and commands; each edit links to the version it made; chats
   are named from your words, never a clip's file name. Settings shows Editing, Assistant, Speech
   model, Appearance and Storage, with programmer settings in a closed Developer section. (S7V-103)
+- The Editor's buttons are icons with tooltips that name their version or key; the version list
+  says what changed in your video and what undo took back; short sounds stay visible and clickable;
+  lengths under 10 s read "0.7 s"; the version list, tabs and timeline toolbar are one Tab stop each,
+  T jumps to the timeline, and focus no longer looks like a choice. (S7V-104)
 
 ### Removed
 

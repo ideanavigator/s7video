@@ -121,7 +121,7 @@ describe("AssetsTab", () => {
           storage: "copy",
           location: "assets/whoosh.wav",
           sizeBytes: 200_000,
-          durationFrames: 60,
+          durationFrames: 21,
           hasVideo: false,
           hasThumbnail: false,
           width: undefined as never,
@@ -131,15 +131,32 @@ describe("AssetsTab", () => {
     });
     await using screen = await rendering;
     const big = screen.getByRole("listitem", {
-      name: "big4k.mp4, length 2 minutes 40 seconds, ready",
+      name: "big4k.mp4, length 2 minutes 40 seconds, uses the original file, ready",
     });
     await expect.element(big).toBeVisible();
     await expect.element(big.getByText("2:40 · 3840×2160 · 2.1 GB")).toBeVisible();
-    await expect.element(big.getByText("Linked")).toBeVisible();
-    // Audio has no frame rate of its own; it counts at the edit's rate.
-    const sound = screen.getByRole("listitem", { name: "whoosh.wav, length 2 seconds, ready" });
-    await expect.element(sound.getByText("0:02 · 195 KB")).toBeVisible();
-    await expect.element(sound.getByText("Copy")).toBeVisible();
+    // Audio has no frame rate of its own; it counts at the edit's rate. Under 10 s it shows tenths
+    // (S7V-104).
+    const sound = screen.getByRole("listitem", {
+      name: "whoosh.wav, length 0.7 seconds, copied into this project, ready",
+    });
+    await expect.element(sound.getByText("0.7 s · 195 KB")).toBeVisible();
+    // How each is kept is an icon that says so on hover, not a badge that reads as a button.
+    expect(screen.getByText(/^(Copy|Linked)$/u).query()).toBeNull();
+    expect(screen.getByRole("button", { name: /copy|link|original/iu }).query()).toBeNull();
+    const tooltip = () =>
+      window.document.querySelector("[data-slot=tooltip-popup]")?.textContent ?? null;
+    for (const [row, storage, words] of [
+      [big, "reference", "Uses the original file"],
+      [sound, "copy", "Copied into this project"],
+    ] as const) {
+      const icon = row.element().querySelector<HTMLElement>(`[data-storage=${storage}]`)!;
+      expect(icon.querySelector("svg")).not.toBeNull();
+      await userEvent.hover(icon);
+      await expect.poll(tooltip).toBe(words);
+      await userEvent.unhover(icon);
+      await expect.poll(tooltip).toBeNull();
+    }
   });
 
   it("shows a preparing preview, a failed preview and a copy in progress", async () => {

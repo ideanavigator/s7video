@@ -38,7 +38,7 @@ const failure = (code: OrchestratorMcpFailure["code"], message: string) =>
 const notInProject = () => failure("invalid_request", NOT_IN_PROJECT);
 
 export const NOT_SHARED =
-  "Only a file the user shared in this thread can be imported. Ask them to attach it or add it in Assets.";
+  "Only a file the user shared in this thread can be imported. Ask them to attach it or add it in Media.";
 
 export interface VideoProject {
   readonly projectId: ProjectId;

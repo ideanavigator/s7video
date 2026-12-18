@@ -325,7 +325,7 @@ describe("video_undo and video_redo", () => {
         expect(undo.structuredContent).toEqual({
           revision,
           message:
-            "Nothing on the timeline changed: that step only added or removed a clip in Assets, and clips stay in Assets when you undo or redo. There is nothing more to undo.",
+            "Nothing on the timeline changed: that step only added or removed a clip in Media, and clips stay in Media when you undo or redo. There is nothing more to undo.",
         });
         const restored = JSON.parse(readFile(root, "edit.json"));
         expect(restored.media.map((entry: { id: string }) => entry.id)).toEqual(["cam"]);
@@ -351,7 +351,7 @@ describe("video_undo and video_redo", () => {
         expect(redo.structuredContent).toEqual({
           revision,
           message:
-            "Nothing on the timeline changed: that step only added or removed a clip in Assets, and clips stay in Assets when you undo or redo. There is nothing more to redo.",
+            "Nothing on the timeline changed: that step only added or removed a clip in Media, and clips stay in Media when you undo or redo. There is nothing more to redo.",
         });
       }),
     ),
@@ -373,7 +373,7 @@ describe("video_undo and video_redo", () => {
 
         const noop = yield* call("video_undo");
         expect(textOf(noop).join("")).toContain(
-          "Nothing on the timeline changed: that step only added or removed a clip in Assets, and clips stay in Assets when you undo or redo. Say undo again to go back further.",
+          "Nothing on the timeline changed: that step only added or removed a clip in Media, and clips stay in Media when you undo or redo. Say undo again to go back further.",
         );
         const real = yield* call("video_undo");
         expect(textOf(real).join("")).toContain("Undone. The edit is now revision");
@@ -386,7 +386,7 @@ describe("video_undo and video_redo", () => {
         expect(textOf(redone).join("")).toContain("Redone. The edit is now revision");
         const again = yield* call("video_redo");
         expect(textOf(again).join("")).toContain(
-          "Nothing on the timeline changed: that step only added or removed a clip in Assets, and clips stay in Assets when you undo or redo. There is nothing more to redo.",
+          "Nothing on the timeline changed: that step only added or removed a clip in Media, and clips stay in Media when you undo or redo. There is nothing more to redo.",
         );
       }),
     ),
@@ -418,7 +418,7 @@ describe("video_undo and video_redo", () => {
         );
         expect(ids).toEqual(["mic", "cam"]);
         expect(textOf(redo).join("")).toContain(
-          "Nothing on the timeline changed: that step only added or removed a clip in Assets, and clips stay in Assets when you undo or redo. There is nothing more to redo.",
+          "Nothing on the timeline changed: that step only added or removed a clip in Media, and clips stay in Media when you undo or redo. There is nothing more to redo.",
         );
       }),
     ),

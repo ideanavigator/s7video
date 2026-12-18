@@ -29,9 +29,9 @@ The user asked you to cut the pauses from their clip. Do it with the video tools
    If the clip was already cut and the user wants pauses back ("looser", "keep the pause after
    ..."), check before you undo: an undo takes out the newest change, which may not be the cut. A
    version holds every change from one reply, so call `video_versions`, then `video_versions` with
-   the newest version (`version: "vN"`) to read its `Changes:` list. An "Undid the last change"
-   cancels the change just before it and a "Redid a change" brings it back, so an undone change is
-   not one to put back. If a list ends in "…and more changes", or a later version is "Restored from
+   the newest version (`version: "vN"`) to read its `Changes:` list. A "Took back: ..." line (or
+   "Took back the last change") cancels the change it names and a "Redid: ..." line (or "Redid a
+   change") brings it back, so an undone change is not one to put back. If a list ends in "…and more changes", or a later version is "Restored from
    vN", you can't see every change since the cut. Name the ones you can see, say there were more,
    and offer a safe choice, for example: "I can see the zoom and the music since the cut, and there
    were more changes I can't list. If I cut more loosely, I'll put back just those two and the

@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 s7video contributors
 // SPDX-License-Identifier: MIT
 /**
- * Level of detail (S7V-033, spike B1): clips narrower than 4 px are not mounted; they are drawn
- * into one canvas strip per track, so mounted DOM is bounded by screen pixels, not clip count.
- * The decision uses a lagging "detail scale" that moves only when the zoom changes by more than
- * a fifth, so a small zoom back and forth near the threshold does not swap clips in and out.
+ * Level of detail (S7V-033): clips under 4 px go to a canvas strip, unless they have 12 px to
+ * themselves (S7V-104), so mounted DOM is bounded by screen pixels, not clip count. A lagging
+ * "detail scale", moving only past a fifth of a zoom change, stops clips swapping in and out.
  */
+import { CLIP_MIN_DRAW_PX } from "./laneGeometry";
 import type { TimelineItem } from "./timelineModel";
 
 export const LOD_MIN_CLIP_PX = 4;
@@ -18,9 +18,22 @@ export function nextDetailScale(previous: number | null, pxPerFrame: number): nu
   return ratio > DETAIL_SCALE_STEP || ratio < 1 / DETAIL_SCALE_STEP ? pxPerFrame : previous;
 }
 
-/** Whether a clip of `durationFrames` is mounted as a DOM block at detail scale `detailScale`. */
+/** Whether a clip of `durationFrames` is wide enough to mount at detail scale `detailScale`. */
 export const isMountedClip = (durationFrames: number, detailScale: number): boolean =>
   durationFrames * detailScale >= LOD_MIN_CLIP_PX;
+
+/**
+ * Whether a clip may draw wider than its frames before the next render: under the minimum at this
+ * scale, or within the zoom band the detail scale holds through.
+ */
+export const mayDrawWide = (durationFrames: number, detailScale: number): boolean =>
+  durationFrames * detailScale < CLIP_MIN_DRAW_PX * DETAIL_SCALE_STEP;
+
+/** Whether `items[index]` has its row to itself for the `CLIP_MIN_DRAW_PX` it draws over. */
+const isIsolated = (items: ReadonlyArray<TimelineItem>, index: number, detailScale: number) => {
+  const next = items[index + 1];
+  return next === undefined || (next.start - items[index]!.start) * detailScale >= CLIP_MIN_DRAW_PX;
+};
 
 export interface LodSplit {
   /** Indexes into the row's items, mounted as `TimelineClip`. */
@@ -41,8 +54,9 @@ export function splitByDetail(
   for (let index = from; index < items.length; index += 1) {
     const item = items[index]!;
     if (item.start >= endFrame) break;
-    if (isMountedClip(item.duration, detailScale)) mounted.push(index);
-    else strip.push(item);
+    if (isMountedClip(item.duration, detailScale) || isIsolated(items, index, detailScale)) {
+      mounted.push(index);
+    } else strip.push(item);
   }
   return { mounted, strip };
 }

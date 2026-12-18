@@ -19,11 +19,16 @@ const fiveTracks = engineB as unknown as EditDocument;
 
 async function mount(
   document: EditDocument,
-  options: { onSeek?: (frame: number) => void; playheadVisible?: boolean; width?: number } = {},
+  options: {
+    onSeek?: (frame: number) => void;
+    playheadVisible?: boolean;
+    width?: number;
+    height?: number;
+  } = {},
 ) {
   await page.viewport(1_280, 800);
   const container = window.document.createElement("div");
-  container.style.cssText = `width: ${options.width ?? 1_112}px; height: 260px;`;
+  container.style.cssText = `width: ${options.width ?? 1_112}px; height: ${options.height ?? 260}px;`;
   const onSeek = vi.fn(options.onSeek ?? (() => {}));
   const ui = (next: EditDocument, playheadVisible = options.playheadVisible ?? true) => (
     <Timeline
@@ -244,10 +249,12 @@ describe("Timeline", () => {
       `[data-track-id="${fiveTracks.tracks[4]!.id}"]`,
     )!;
     const query = () => small.container.querySelector(`[data-timeline-item="${tiny.id}"]`);
-    // Fully zoomed out the 1-frame clip is under 4 px, so the lane's canvas strip draws it.
+    // Fully zoomed out the 1-frame clip is under 4 px but alone on its row, so it is mounted and
+    // drawn 12 px wide (S7V-104); the dense rows above still go to the canvas strips.
     if (small.ppf() < 4) {
-      expect(query()).toBeNull();
-      expect(Number(overlayRow.querySelector("canvas")?.dataset.lodClips)).toBeGreaterThan(0);
+      expect(query()).not.toBeNull();
+      expect(query()!.getBoundingClientRect().width).toBeCloseTo(12, 0);
+      expect(overlayRow.querySelector("canvas")).toBeNull();
     }
     // Fully zoomed in on it, it is a block one frame wide.
     while (small.ppf() < 1_000 / 8 - 1e-6) {
@@ -257,6 +264,24 @@ describe("Timeline", () => {
     }
     await vi.waitFor(() => expect(query()).not.toBeNull());
     expect(query()!.getBoundingClientRect().width).toBeCloseTo(small.ppf() - 1, 0);
+  });
+
+  // S7V-104 UX re-check: the sticky track names scroll under the T hint, never over it.
+  it("keeps the T hint on top when the tracks scroll down", async () => {
+    const view = await mount(fiveTracks, { height: 120 });
+    await using _screen = view.screen;
+    view.scroller.scrollTop = view.scroller.scrollHeight;
+    expect(view.scroller.scrollTop).toBeGreaterThan(0);
+    const hint = view.container.querySelector<HTMLElement>("[data-timeline-key-hint]")!;
+    const box = hint.getBoundingClientRect();
+    const top = window.document.elementFromPoint(
+      box.left + box.width / 2,
+      box.top + box.height / 2,
+    );
+    expect(hint.contains(top)).toBe(true);
+    // A click on it gives the timeline the keys, as the corner under it does.
+    await userEvent.click(hint);
+    expect(window.document.activeElement).toBe(view.scroller);
   });
 
   it("keeps its scroll position when an edit arrives mid-scroll", async () => {

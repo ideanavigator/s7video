@@ -45,6 +45,7 @@ import {
 } from "react";
 
 import { useAssetUrlState } from "../../assets/assetUrls";
+import { requestConfirmDialog } from "../../confirmDialog";
 import { DraftId, useComposerThreadDraft } from "../../composerDraftStore";
 import {
   addCommentToChat,
@@ -163,7 +164,7 @@ export const DROP_OVERLAY_TEXT = "Drop to add to this project. Nothing is upload
  * share of the Editor. Banners and the tabs shrink and the timeline scrolls before it does.
  */
 export const PLAYER_SHARE = 0.45;
-/** The player's controls under the picture, with their gap. */
+/** The player's controls under the picture (28 px targets, S7V-104), with their gap. */
 const PLAYER_CONTROLS_PX = 30;
 /** The panel's padding on each axis. */
 const PANEL_PADDING_PX = 16;
@@ -1757,6 +1758,22 @@ export default function EditorPanel(props: {
             };
           }),
         };
+  /** A comment with a note or marks asks before it is thrown away (S7V-104); an empty one goes. */
+  const leaveComment = async () => {
+    const draft = commentMode.draft;
+    if (draft !== null && (draft.note.trim() !== "" || draft.shapes.length > 0)) {
+      const confirmed =
+        (await requestConfirmDialog("Discard this comment? Its note and marks will be lost.", {
+          variant: "destructive",
+          confirmLabel: "Discard",
+        })) ?? false;
+      if (!confirmed) {
+        noteRef.current?.focus({ preventScroll: true });
+        return;
+      }
+    }
+    commentMode.cancel();
+  };
   const onEditorKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented) return;
     // A dialog opened from the Editor is elsewhere on the page; its keys are its own.
@@ -1764,15 +1781,46 @@ export default function EditorPanel(props: {
     // Escape while an input method is composing only ends the composition; the comment stays.
     if (event.key === "Escape" && commenting && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      commentMode.cancel();
+      // The discard dialog opens during this press; its own Escape listener must not see it.
+      event.stopPropagation();
+      void leaveComment();
       return;
     }
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     // The scrub bar is a slider: C on it still comments (S7V-123).
-    if (event.key.toLowerCase() !== "c" || takesText(event.target)) return;
-    if (!canStartComment) return;
+    if (takesText(event.target)) return;
+    const key = event.key.toLowerCase();
+    if (key === "t") {
+      // T jumps to the timeline (S7V-104), whose keys then split, delete and nudge.
+      const scroller = event.currentTarget.querySelector<HTMLElement>(
+        "[data-testid=timeline-scroller]",
+      );
+      if (scroller === null) return;
+      event.preventDefault();
+      scroller.focus({ preventScroll: true });
+      return;
+    }
+    if (key !== "c" || !canStartComment) return;
     event.preventDefault();
     startComment();
+  };
+  /** The tabs are one Tab stop; Left, Right, Home and End move between them and open one. */
+  const onTabsKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const index = TABS.findIndex((entry) => entry.id === tab);
+    const next =
+      event.key === "ArrowRight"
+        ? TABS[(index + 1) % TABS.length]
+        : event.key === "ArrowLeft"
+          ? TABS[(index - 1 + TABS.length) % TABS.length]
+          : event.key === "Home"
+            ? TABS[0]
+            : event.key === "End"
+              ? TABS.at(-1)
+              : undefined;
+    if (next === undefined) return;
+    event.preventDefault();
+    setTab(next.id);
+    event.currentTarget.querySelector<HTMLElement>(`#editor-tab-${next.id}`)?.focus();
   };
   // A press on what waits while a comment is open (the timeline, the player's controls, the
   // panel's own background) would take focus out of the Editor, and the next letters would go
@@ -1871,7 +1919,7 @@ export default function EditorPanel(props: {
                           }
                           aria-pressed={commenting}
                           aria-disabled={commentPlan === null}
-                          onClick={() => (commenting ? commentMode.cancel() : startComment())}
+                          onClick={() => (commenting ? void leaveComment() : startComment())}
                         >
                           <MessageSquarePlusIcon aria-hidden />
                         </Button>
@@ -2045,7 +2093,7 @@ export default function EditorPanel(props: {
             saving={draft.saving}
             message={draft.message}
             onSave={commentMode.save}
-            onCancel={commentMode.cancel}
+            onCancel={() => void leaveComment()}
             onNoteElement={(element) => {
               noteRef.current = element;
             }}
@@ -2065,6 +2113,7 @@ export default function EditorPanel(props: {
             role="tablist"
             aria-label="Editor views"
             data-tight={commentsShort}
+            onKeyDown={onTabsKeyDown}
             className={cn(
               "-mb-px flex overflow-x-auto pb-px [scrollbar-width:none]",
               commentsShort ? "gap-0.5" : "gap-1",
@@ -2079,6 +2128,7 @@ export default function EditorPanel(props: {
                 role="tab"
                 id={`editor-tab-${entry.id}`}
                 aria-selected={tab === entry.id}
+                tabIndex={tab === entry.id ? 0 : -1}
                 aria-controls={`editor-tabpanel-${entry.id}`}
                 aria-label={
                   entry.id === "comments" ? commentsTabLabel(waitingComments).name : undefined
