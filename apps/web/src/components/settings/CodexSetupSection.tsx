@@ -101,6 +101,11 @@ interface CodexSetupSectionProps {
   readonly displayName?: string | undefined;
   readonly onAutoStartConsumed?: () => void;
   readonly onSignInCancelled?: (() => void) | undefined;
+  /**
+   * s7video's set-up (S7V-147): plain words for an editor, and "Use existing CLI" moves to the
+   * set-up's Advanced section instead of this card.
+   */
+  readonly editorWording?: boolean;
 }
 
 export function CodexSetupSection(props: CodexSetupSectionProps) {
@@ -134,15 +139,21 @@ export function CodexSetupSection(props: CodexSetupSectionProps) {
                 />
                 .
               </>
+            ) : props.editorWording ? (
+              "Signed in."
             ) : (
               "Connected with your Codex CLI."
             )
           ) : existingChecking ? (
-            "Checking your Codex CLI..."
-          ) : props.provider?.installed ? (
+            props.editorWording ? (
+              "Checking..."
+            ) : (
+              "Checking your Codex CLI..."
+            )
+          ) : props.provider?.installed && !props.editorWording ? (
             existingSummary.headline
           ) : (
-            "Code with your ChatGPT subscription."
+            idleDescription(props.editorWording)
           )
         }
         control={
@@ -171,7 +182,7 @@ export function CodexSetupSection(props: CodexSetupSectionProps) {
           )
         }
         secondaryControl={
-          !existingAuthenticated && !existingReady && !existingChecking ? (
+          !existingAuthenticated && !existingReady && !existingChecking && !props.editorWording ? (
             <Button size="sm" variant="ghost-muted" onClick={() => props.onModeChange("existing")}>
               Use existing CLI
             </Button>
@@ -201,6 +212,7 @@ export function CodexSetupSection(props: CodexSetupSectionProps) {
       <ManagedCodexSetup
         key={`${props.environmentId}:${props.instanceId}`}
         {...props}
+        allowExistingCli={props.editorWording !== true}
         autoStart={requested || props.autoStart === true}
         onAutoStartConsumed={() => {
           setRequested(false);
@@ -261,6 +273,7 @@ function ManagedCodexSetup({
   presentation,
   displayName,
   onSignInCancelled,
+  editorWording,
 }: CodexSetupSectionProps & {
   readonly autoStart: boolean;
   readonly onAutoStartConsumed: () => void;
@@ -838,7 +851,7 @@ function ManagedCodexSetup({
             ) : authActive || auth?.phase === "failed" || auth?.phase === "cancelled" ? (
               accountDescription
             ) : (
-              "Code with your ChatGPT subscription."
+              idleDescription(editorWording)
             )
           }
           control={
@@ -1124,6 +1137,9 @@ export function CodexManagedRuntimeFields({
     </>
   );
 }
+
+const idleDescription = (editorWording: boolean | undefined) =>
+  editorWording ? "Sign in once in your browser." : "Code with your ChatGPT subscription.";
 
 function CodexSignInDescription({
   label = "Complete sign-in in your browser.",

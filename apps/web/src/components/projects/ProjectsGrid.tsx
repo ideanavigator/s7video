@@ -7,16 +7,18 @@
  */
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
+import type { EnvironmentId } from "@t3tools/contracts";
 import {
   LibraryIcon,
   MessageSquareIcon,
   PinIcon,
+  PlayIcon,
   PlusIcon,
   RefreshCwIcon,
   SearchIcon,
 } from "lucide-react";
 import * as Schema from "effect/Schema";
-import { useId } from "react";
+import { useId, useState } from "react";
 
 import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -36,6 +38,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
+import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
 import { openSearch } from "../search/searchStore";
@@ -43,6 +46,7 @@ import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { openNewVideoProjectDialog } from "./newVideoProjectDialogStore";
 import { useOpenProjectEditor, useVideoProjectCards, type VideoProjectCard } from "./projectData";
 import { ProjectPoster } from "./ProjectPoster";
+import { SAMPLE_CLIP_CREDIT, useSampleClipPath, useSampleClipProject } from "./sampleClip";
 import {
   formatLength,
   plural,
@@ -155,7 +159,7 @@ export function ProjectsPage() {
               </EmptyHeader>
             </Empty>
           ) : cards.value.length === 0 ? (
-            <NoProjectsYet />
+            <NoProjectsYet environmentId={environmentId} />
           ) : (
             <ProjectCards cards={sortProjectCards(cards.value, sort)} />
           )}
@@ -165,7 +169,7 @@ export function ProjectsPage() {
   );
 }
 
-function NoProjectsYet() {
+function NoProjectsYet(props: { readonly environmentId: EnvironmentId | null }) {
   return (
     <Empty>
       <EmptyHeader>
@@ -173,14 +177,62 @@ function NoProjectsYet() {
         <EmptyDescription>
           Start a video project, then tell the assistant what to make.
         </EmptyDescription>
-        <div className="mt-5 flex justify-center gap-2">
-          <Button onClick={openNewVideoProjectDialog}>
-            <PlusIcon />
-            New video project
-          </Button>
-        </div>
+        {props.environmentId === null ? (
+          <div className="mt-5 flex justify-center gap-2">
+            <NewVideoProjectButton />
+          </div>
+        ) : (
+          <StartActions environmentId={props.environmentId} />
+        )}
       </EmptyHeader>
     </Empty>
+  );
+}
+
+function NewVideoProjectButton() {
+  return (
+    <Button onClick={openNewVideoProjectDialog}>
+      <PlusIcon />
+      New video project
+    </Button>
+  );
+}
+
+/**
+ * New video project, and Try a sample clip when this copy of the app has the sample (S7V-147
+ * AC-12): a project from the short talk the app ships, opened on its first chat.
+ */
+function StartActions(props: { readonly environmentId: EnvironmentId }) {
+  const samplePath = useSampleClipPath(props.environmentId);
+  const makeSampleProject = useSampleClipProject(props.environmentId);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const trySample = async (path: string) => {
+    setBusy(true);
+    setFailure(null);
+    await makeSampleProject(path)
+      .then(setFailure)
+      .finally(() => setBusy(false));
+  };
+  return (
+    <>
+      <div className="mt-5 flex justify-center gap-2">
+        <NewVideoProjectButton />
+        {samplePath === null ? null : (
+          <Button variant="outline" disabled={busy} onClick={() => void trySample(samplePath)}>
+            {busy ? <Spinner aria-hidden /> : <PlayIcon />}
+            Try a sample clip
+          </Button>
+        )}
+      </div>
+      {failure !== null ? (
+        <p role="alert" className="mt-3 text-destructive-foreground text-sm">
+          {failure}
+        </p>
+      ) : samplePath === null ? null : (
+        <p className="mt-3 text-muted-foreground text-xs">Sample clip: {SAMPLE_CLIP_CREDIT}</p>
+      )}
+    </>
   );
 }
 

@@ -568,6 +568,21 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/general",
     searchTerms: ["notification sound alert completion input approval desktop"],
   },
+  // s7video's set-up (S7V-147); General moves into Developer with S7V-103.
+  {
+    id: "your-role",
+    title: "Your role",
+    to: "/settings/general",
+    searchTerms: [
+      "what best describes you editor marketer creative team developer example requests",
+    ],
+  },
+  {
+    id: "run-setup-again",
+    title: "Run set-up again",
+    to: "/settings/general",
+    searchTerms: ["welcome onboarding first launch start assistant library sample clip"],
+  },
   {
     id: "in-app-notifications",
     title: "In-app notifications",

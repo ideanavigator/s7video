@@ -151,3 +151,33 @@ export function resolveHostedFirstRunDecision(hydrated: boolean): {
 } {
   return { decision: hydrated ? "app" : "pending", persistCompletion: false };
 }
+
+export type SetupFlavour = "editor" | "t3";
+
+/**
+ * Which set-up `/welcome` shows (S7V-147): s7video's four steps in the editor shell on this Mac,
+ * otherwise T3 Code's wizard, which still connects other computers and sets up coding agents.
+ * "Run set-up again" asks for the editor's set-up by name, so the Developer setting it sits
+ * behind doesn't send it to T3 Code's.
+ */
+export function resolveSetupFlavour(input: {
+  /** The build's editor shell (brand config). */
+  readonly editorBuild: boolean;
+  readonly developerSettingOn: boolean;
+  /** This browser is signed in to its own server, not a hosted page waiting for a computer. */
+  readonly localAvailable: boolean;
+  /** Set-up came back from a sign-in for this computer (`#agents:<id>`). */
+  readonly resumeEnvironmentId: string | undefined;
+  readonly primaryEnvironmentId: string | null;
+  readonly requested: "editor" | undefined;
+}): SetupFlavour {
+  if (!input.editorBuild || !input.localAvailable) return "t3";
+  if (
+    input.resumeEnvironmentId !== undefined &&
+    input.resumeEnvironmentId !== input.primaryEnvironmentId
+  ) {
+    return "t3";
+  }
+  if (input.requested === "editor") return "editor";
+  return input.developerSettingOn ? "t3" : "editor";
+}
