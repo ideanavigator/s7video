@@ -47,13 +47,14 @@ function chatRow(page: Page, title: string) {
     .filter({ hasText: title });
 }
 
-/** Creates a named project from the command palette, as a new user does. */
+/** Creates a video project from the command palette's New video project dialog (S7V-149). */
 async function newVideoProject(page: Page): Promise<void> {
   await page.keyboard.press("ControlOrMeta+k");
-  await page.getByRole("option", { name: "New project" }).click();
-  await page.keyboard.type(VIDEO_PROJECT);
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: `Created ${VIDEO_PROJECT}` })).toBeVisible();
+  await page.getByRole("option", { name: "New video project" }).click();
+  const dialog = page.getByRole("dialog", { name: "New video project" });
+  await dialog.getByRole("textbox", { name: "Name" }).fill(VIDEO_PROJECT);
+  await dialog.getByRole("button", { name: "Create project" }).click();
+  await expect(dialog).toBeHidden();
   await expect(
     page
       .getByRole("navigation", { name: "Chat breadcrumb" })
