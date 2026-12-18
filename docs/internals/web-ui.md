@@ -117,8 +117,20 @@ header words come back unchanged; the editor shell swaps them in `AppSidebarLayo
 `ChatHeader.tsx` and does not edit `Sidebar.tsx`, so upstream merges stay cheap. Two T3 Code
 behaviours are not in the editor sidebar: settle-and-advance (a settled chat stays open) and
 older settled threads the server leaves out of the shell (Recents lists loaded chats only;
-Search, S7V-152, is to cover the rest). Until S7V-149 and S7V-151 build them, `/projects` and
-`/libraries` redirect to the projects list in Settings. In the editor shell, pinned chats list under Pinned after
+Search, S7V-152, is to cover the rest). In the editor shell, `/` and `/projects` are the Projects
+page and `/projects/<key>` a video project's page (S7V-149); they list video projects only, so a
+code project's page is still the projects list in Settings, as it is with the shell off. Chat
+counts, the project page's chats and Open editor read the same loaded shell as Recents, so settled
+chats past the newest 25 (`ShellStream.ts`) are left out there too. Cards and a project's page
+follow its edit and comments while a chat or the page has it open (`useFollowVideoProjectEdits`),
+read summaries again each time Projects or a project page opens, and read summaries (and that
+project's poster) again whenever a turn ends, so a cut made in a chat nobody has open still
+reaches them without polling (`state/videoProjects.ts`). The library picker and the project
+page's Library use the Libraries page's queries (`state/libraries.ts`), so both show one list.
+New video project (sidebar, Projects, the
+command palette and anything that asks the palette to add a project) opens
+`NewVideoProjectDialog`; the palette's folder and Git sources come back with the Developer setting.
+In the editor shell, pinned chats list under Pinned after
 pinned projects, and the chat name's menu is T3 Code's thread menu in chat words without its
 git, settle, snooze and copy items (`editorChatMenu.logic.ts`). The header's breadcrumb is a
 container (`@container/chat-breadcrumb`) so it can give way when the Editor opens beside the

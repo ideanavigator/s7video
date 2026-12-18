@@ -222,6 +222,7 @@ import * as EditDocumentService from "./edit/EditDocumentService.ts";
 import { refuseClientMediaOps } from "./edit/clientEditOps.ts";
 import * as MediaLibraryService from "./media/MediaLibraryService.ts";
 import * as LibraryService from "./library/LibraryService.ts";
+import * as VideoProjectService from "./project/VideoProjectService.ts";
 import * as ScratchThreadPromotion from "./project/ScratchThreadPromotion.ts";
 import { mutateProjectWithClone } from "./project/ProjectMutation.ts";
 import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
@@ -1317,6 +1318,7 @@ export const layerWsRpc = (
       const comments = yield* CommentService.CommentService;
       const mediaLibrary = yield* MediaLibraryService.MediaLibraryService;
       const libraries = yield* LibraryService.LibraryService;
+      const videoProjects = yield* VideoProjectService.VideoProjectService;
       const scratchThreadPromotion = yield* ScratchThreadPromotion.ScratchThreadPromotion;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
       const threadSearch = yield* ThreadSearch.ThreadSearch;
@@ -2809,6 +2811,11 @@ export const layerWsRpc = (
         [WS_METHODS.mediaList]: (input) => mediaLibrary.list(input.projectId),
         [WS_METHODS.mediaSubscribe]: (input) => mediaLibrary.subscribe(input.projectId),
         [WS_METHODS.mediaRelink]: (input) => mediaLibrary.relink(input),
+        [WS_METHODS.videoProjectSummaries]: () => videoProjects.summaries,
+        [WS_METHODS.videoProjectPoster]: (input) => videoProjects.poster(input.projectId),
+        [WS_METHODS.videoProjectCreate]: (input) => videoProjects.create(input),
+        [WS_METHODS.videoProjectSetDescription]: (input) =>
+          videoProjects.setDescription(input.projectId, input.description),
         [WS_METHODS.libraryList]: () => libraries.list,
         [WS_METHODS.libraryGet]: (input) => libraries.get(input.id),
         [WS_METHODS.libraryCreate]: (input) => libraries.create(input),

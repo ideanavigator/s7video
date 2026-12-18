@@ -100,6 +100,7 @@ import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts
 import * as NativeAppIconResolver from "./assets/NativeAppIconResolver.ts";
 import * as MediaLibraryService from "./media/MediaLibraryService.ts";
 import * as LibraryService from "./library/LibraryService.ts";
+import * as VideoProjectService from "./project/VideoProjectService.ts";
 import * as AntigravityInstallation from "./provider/AntigravityInstallation.ts";
 import * as CodexInstallation from "./provider/CodexInstallation.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
@@ -616,7 +617,11 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
 // Export and transcription resolve projects and their edit documents, so they sit above both;
 // imports and the project-media asset route share one library (S7V-025).
 // Libraries copy music and sound into projects through the media import (S7V-150).
-const layerLibraries = LibraryService.layer.pipe(Layer.provideMerge(MediaLibraryService.layer));
+// Video project summaries, posters and New video project (S7V-149) link libraries and draw frames.
+const layerLibraries = VideoProjectService.layer.pipe(
+  Layer.provideMerge(LibraryService.layer),
+  Layer.provideMerge(MediaLibraryService.layer),
+);
 
 const layerRuntimeDependencies = layerLibraries.pipe(
   Layer.provideMerge(SilenceCutService.layer),

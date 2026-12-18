@@ -115,6 +115,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.librarySetColour]: AuthOrchestrationOperateScope,
   [WS_METHODS.libraryRenameItem]: AuthOrchestrationOperateScope,
   [WS_METHODS.libraryLocate]: AuthOrchestrationOperateScope,
+  // S7V-149: making a project writes a folder and links a library; a description writes
+  // project.json. Summaries and posters need only read scope.
+  [WS_METHODS.videoProjectCreate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.videoProjectSetDescription]: AuthOrchestrationOperateScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

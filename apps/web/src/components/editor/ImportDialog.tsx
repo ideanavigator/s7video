@@ -15,14 +15,13 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Radio, RadioGroup } from "../ui/radio-group";
+import { mediaFileName } from "./mediaImportByPath";
 
 export interface ImportRequest {
   /** Absolute paths on the machine the project lives on. */
   readonly paths: ReadonlyArray<string>;
   readonly plan: MediaImportPlan;
 }
-
-const fileName = (path: string) => path.split(/[\\/]/u).at(-1) ?? path;
 
 export function formatBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
@@ -58,7 +57,7 @@ function ImportChoice(props: {
   const { paths, plan } = props.request;
   const [mode, setMode] = useState<MediaImportMode>(plan.suggestedMode);
   const labelId = useId();
-  const names = paths.map(fileName);
+  const names = paths.map(mediaFileName);
   const shown =
     names.length <= 3
       ? names.join(", ")

@@ -508,3 +508,29 @@ describe.skipIf(!realEngineAvailable)("EditFrameService with the real engine", (
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
+
+describe("posterFrameOf (S7V-149)", () => {
+  const edit = (items: ReadonlyArray<{ start: number; duration: number }>) =>
+    ({
+      version: 1,
+      fps: { num: 30, den: 1 },
+      canvas: { width: 1080, height: 1920 },
+      media: [],
+      tracks: [
+        {
+          kind: "video",
+          id: "V1",
+          items: items.map((item, index) => ({ id: `v${index}`, media: "cam", in: 0, ...item })),
+        },
+      ],
+      markers: [],
+      metadata: {},
+    }) as unknown as Parameters<typeof EditFrameService.posterFrameOf>[0];
+
+  it("is about one second in, the last frame of a shorter edit, or a clip's first after a gap", () => {
+    assert.strictEqual(EditFrameService.posterFrameOf(edit([{ start: 0, duration: 300 }])), 30);
+    assert.strictEqual(EditFrameService.posterFrameOf(edit([{ start: 0, duration: 12 }])), 11);
+    assert.strictEqual(EditFrameService.posterFrameOf(edit([{ start: 45, duration: 60 }])), 45);
+    assert.strictEqual(EditFrameService.posterFrameOf(edit([])), null);
+  });
+});

@@ -554,7 +554,7 @@ const layerFor = (fixture: Fixture, cancelSignal: Deferred.Deferred<string>) => 
         Effect.sync(() =>
           NodeFS.writeFileSync(
             NodePath.join(projectId === projectA ? fixture.rootA : fixture.rootB, "project.json"),
-            projectFileContents(0, libraryIds),
+            projectFileContents(0, { libraryIds }),
           ),
         ),
       read: (projectId) =>

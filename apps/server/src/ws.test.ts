@@ -81,6 +81,7 @@ import * as CaptionTrackService from "./edit/CaptionTrackService.ts";
 import * as ExportService from "./export/ExportService.ts";
 import * as TranscriptService from "./transcript/TranscriptService.ts";
 import * as LibraryService from "./library/LibraryService.ts";
+import * as VideoProjectService from "./project/VideoProjectService.ts";
 import * as MediaLibraryService from "./media/MediaLibraryService.ts";
 import * as ProjectSetupScriptRunner from "./project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "./provider/ProviderAuthService.ts";
@@ -583,6 +584,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
   Layer.mock(MediaLibraryService.MediaLibraryService)({}),
   Layer.mock(LibraryService.LibraryService)({}),
+  Layer.mock(VideoProjectService.VideoProjectService)({}),
   Layer.mock(EngineService.EngineService)({}),
   Layer.mock(ExportService.ExportService)({}),
   Layer.mock(CaptionStillsService.CaptionStillsService)({}),

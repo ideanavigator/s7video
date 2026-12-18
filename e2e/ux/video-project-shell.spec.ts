@@ -47,13 +47,14 @@ function chatRow(page: Page, title: string) {
     .filter({ hasText: title });
 }
 
-/** Creates a named project from the command palette, as a new user does. */
+/** Creates a video project from the command palette's New video project dialog (S7V-149). */
 async function newVideoProject(page: Page): Promise<void> {
   await page.keyboard.press("ControlOrMeta+k");
-  await page.getByRole("option", { name: "New project" }).click();
-  await page.keyboard.type(VIDEO_PROJECT);
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: `Created ${VIDEO_PROJECT}` })).toBeVisible();
+  await page.getByRole("option", { name: "New video project" }).click();
+  const dialog = page.getByRole("dialog", { name: "New video project" });
+  await dialog.getByRole("textbox", { name: "Name" }).fill(VIDEO_PROJECT);
+  await dialog.getByRole("button", { name: "Create project" }).click();
+  await expect(dialog).toBeHidden();
   await expect(
     page
       .getByRole("navigation", { name: "Chat breadcrumb" })
@@ -122,6 +123,15 @@ test.describe("video project shell", () => {
     await expect
       .poll(() => NodeFS.existsSync(readme) && NodeFS.readFileSync(readme, "utf8"))
       .toBe(NOTE);
+
+    // A new chat in the project starts as a draft with the same video shell (S7V-102 AC-1).
+    await app.getByRole("button", { name: `New chat in ${VIDEO_PROJECT}` }).click();
+    await expect(app).toHaveURL(/\/draft\//);
+    await expect(
+      app.getByText("Tell me what to change, e.g. 'cut the pauses' or 'add captions'"),
+    ).toBeVisible();
+    const draft = codingControls(app);
+    for (const control of Object.values(draft)) await expect(control).toHaveCount(0);
   });
 
   test("should follow the project when switching chats, with screenshots for the UX review", async ({

@@ -300,6 +300,14 @@ const make = Effect.gen(function* () {
         itemCount: items.length,
         missingCount: items.filter((item) => item.state === "missing").length,
         linkedProjects: links.get(file.value.id) ?? [],
+        holds: {
+          brand:
+            file.value.brand.colours.length +
+            items.filter((item) => item.kind === "logo" || item.kind === "font").length,
+          templates: items.filter((item) => item.kind === "template").length,
+          music: items.filter((item) => item.kind === "music").length,
+          sounds: items.filter((item) => item.kind === "sound").length,
+        },
       });
     }
     return summaries.toSorted((left, right) => left.name.localeCompare(right.name));

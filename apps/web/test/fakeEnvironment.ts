@@ -341,6 +341,14 @@ let projects: ReadonlyArray<OrchestrationProjectShell> = [project];
 let dispatched: OrchestrationV2Command[] = [];
 let sequence = 1;
 let vcsStatusSubscriber: Queue.Queue<VcsStatusStreamEvent> | null = null;
+let shellSubscriber: Queue.Queue<OrchestrationV2ShellStreamItem> | null = null;
+let extraHandlers: FakeRpcHandlers = {};
+let onDispatch: ((command: OrchestrationV2Command) => void) | undefined;
+let configChange: ((config: ServerConfig) => ServerConfig) | undefined;
+const currentServerConfig = () => configChange?.(serverConfig) ?? serverConfig;
+
+/** Answers for RPCs the fixtures above leave pending, keyed by method (S7V-149). */
+export type FakeRpcHandlers = Readonly<Record<string, (input: never) => unknown>>;
 
 const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>) => () => void) =>
   Stream.unwrap(
@@ -359,6 +367,7 @@ const handlers: Record<string, (input: never) => unknown> = {
   // Commands are recorded and accepted; the shell does not change, as no events follow.
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) => {
     dispatched.push(command);
+    onDispatch?.(command);
     return Effect.succeed({ sequence });
   },
   [WS_METHODS.subscribeTerminalMetadata]: () =>
@@ -369,19 +378,27 @@ const handlers: Record<string, (input: never) => unknown> = {
       };
     }),
   [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () =>
-    subscribe<OrchestrationV2ShellStreamItem>([
-      {
-        kind: "snapshot",
-        snapshot: {
-          schemaVersion: 1,
-          snapshotSequence: sequence,
-          projects: [...projects],
-          threads: threads.map(shellOf),
-          archivedThreads: [],
+    subscribe<OrchestrationV2ShellStreamItem>(
+      [
+        {
+          kind: "snapshot",
+          snapshot: {
+            schemaVersion: 1,
+            snapshotSequence: sequence,
+            projects: [...projects],
+            threads: threads.map(shellOf),
+            archivedThreads: [],
+          },
         },
+        { kind: "synchronized" },
+      ],
+      (queue) => {
+        shellSubscriber = queue;
+        return () => {
+          if (shellSubscriber === queue) shellSubscriber = null;
+        };
       },
-      { kind: "synchronized" },
-    ]),
+    ),
   [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: { readonly threadId: ThreadId }) => {
     const thread = threads.find((candidate) => candidate.id === input.threadId);
     if (!thread) return Stream.never;
@@ -408,12 +425,13 @@ const handlers: Record<string, (input: never) => unknown> = {
       };
     }),
   [WS_METHODS.subscribeServerConfig]: () =>
-    subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig }]),
+    subscribe([{ version: 1 as const, type: "snapshot" as const, config: currentServerConfig() }]),
 };
 
 // Unanswered calls stay pending, like a server that has not replied yet.
 const client = new Proxy(handlers, {
   get: (target, method: string) =>
+    extraHandlers[method] ??
     target[method] ??
     (() => {
       const rpc = WsRpcGroup.requests.get(method);
@@ -423,9 +441,9 @@ const client = new Proxy(handlers, {
 
 const session: EnvironmentConnectionLease["session"] = {
   client: client as unknown as WsRpcProtocolClient,
-  initialConfig: Effect.succeed(serverConfig),
+  initialConfig: Effect.sync(() => currentServerConfig()),
   subscribeServerConfig: () =>
-    subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig }]),
+    subscribe([{ version: 1 as const, type: "snapshot" as const, config: currentServerConfig() }]),
   ready: Effect.void,
   probe: Effect.void,
   inboundFrames: Effect.succeed(0),
@@ -461,11 +479,22 @@ const encodedDescriptor = Schema.encodeSync(ExecutionEnvironmentDescriptor)(
 /** Serves the environment's HTTP API and these threads until disposed. */
 export function installFakeEnvironment(
   fixtures: ReadonlyArray<FakeThread>,
-  options: { readonly projects?: ReadonlyArray<OrchestrationProjectShell> } = {},
+  options: {
+    readonly projects?: ReadonlyArray<OrchestrationProjectShell>;
+    /** Answers for other RPCs; read on each call, so a test can change them as it goes. */
+    readonly rpc?: FakeRpcHandlers;
+    /** Sees each dispatched command, for example to send the shell event a server would. */
+    readonly onDispatch?: (command: OrchestrationV2Command) => void;
+    /** Changes the server config; read when the app first connects, so once per test file. */
+    readonly serverConfig?: (config: ServerConfig) => ServerConfig;
+  } = {},
 ): Disposable {
   threads = fixtures;
   projects = options.projects ?? [project];
   dispatched = [];
+  extraHandlers = options.rpc ?? {};
+  onDispatch = options.onDispatch;
+  configChange = options.serverConfig;
   globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
     if (url.origin !== window.location.origin) return realFetch(input, init);
@@ -488,6 +517,9 @@ export function installFakeEnvironment(
       globalThis.fetch = realFetch;
       threads = [];
       projects = [project];
+      extraHandlers = {};
+      onDispatch = undefined;
+      configChange = undefined;
     },
   };
 }
@@ -539,4 +571,15 @@ export { userItem };
 export async function emitVcsStatus(event: VcsStatusStreamEvent): Promise<void> {
   if (vcsStatusSubscriber === null) throw new Error("No VCS status subscription");
   await Effect.runPromise(Queue.offer(vcsStatusSubscriber, event));
+}
+
+/** Sends a shell update, as the server does when a project or chat changes (S7V-149). */
+export async function emitShell(item: OrchestrationV2ShellStreamItem): Promise<void> {
+  if (shellSubscriber === null) throw new Error("No shell subscription is open.");
+  await Effect.runPromise(Queue.offer(shellSubscriber, item));
+}
+
+/** The shell the server would send for this thread. */
+export function fakeThreadShell(thread: FakeThread): OrchestrationV2ThreadShell {
+  return shellOf(thread);
 }

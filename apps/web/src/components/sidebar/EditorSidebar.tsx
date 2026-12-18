@@ -34,6 +34,7 @@ import {
 } from "react";
 
 import { openCommandPalette, isCommandPaletteOpen } from "../../commandPaletteBus";
+import { openNewVideoProjectDialog } from "../projects/newVideoProjectDialogStore";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { isElectron } from "../../env";
 import { useProjectPin } from "../../hooks/useProjectGroupUpdate";
@@ -133,10 +134,9 @@ function EditorNav() {
   const closeOnMobile = () => {
     if (isMobile) setOpenMobile(false);
   };
-  // S7V-149 replaces the palette's add-project flow with the New video project dialog.
   const startNewVideoProject = () => {
     closeOnMobile();
-    openCommandPalette({ open: "add-project" });
+    openNewVideoProjectDialog();
   };
   // S7V-152 replaces the palette with search across every chat.
   const openSearch = () => {

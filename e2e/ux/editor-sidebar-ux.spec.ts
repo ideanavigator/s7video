@@ -9,6 +9,7 @@ import {
   composer,
   expect,
   openApp,
+  runFromSearch,
   sendMockedTurn,
   screenshot,
   test,
@@ -30,18 +31,6 @@ const SIZES = Object.keys(WINDOW_SIZES) as WindowSize[];
 const sidebar = (page: Page) => page.getByRole("navigation", { name: "Projects and chats" });
 const recentRows = (page: Page) => sidebar(page).locator("[data-recent-chat]");
 const breadcrumb = (page: Page) => page.getByRole("navigation", { name: "Chat breadcrumb" });
-
-/** Runs a command palette entry by its full name, from the sidebar's Search. */
-async function runFromSearch(page: Page, entry: string): Promise<void> {
-  await sidebar(page)
-    .getByRole("button", { name: /^Search/ })
-    .click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog).toBeVisible();
-  await page.keyboard.type(entry);
-  await dialog.getByText(entry, { exact: true }).first().click();
-  await expect(dialog).toBeHidden();
-}
 
 async function chatIn(page: Page, project: string, message: string): Promise<void> {
   await runFromSearch(page, `New thread in ${project}`);
@@ -117,10 +106,10 @@ test.describe("editor sidebar UX", () => {
     await last.context.close();
   });
 
-  test("should go back to the projects list from the header", async ({ app }) => {
+  test("should go back to the Projects page from the header", async ({ app }) => {
     await breadcrumb(app).getByRole("link", { name: "Projects" }).click();
-    // The projects list stands in for the Projects page until S7V-149.
-    await expect(app).toHaveURL(/\/settings\/projects/);
+    await expect(app).toHaveURL(/\/projects$/);
+    await expect(app.getByRole("heading", { name: "Projects", level: 1 })).toBeVisible();
   });
 
   test("should keep the chat's name whole beside a video project's Editor", async ({
@@ -132,13 +121,11 @@ test.describe("editor sidebar UX", () => {
     const chat = "Remove the long pauses";
     const setup = await openApp(browser, { server, network, newThread: false });
     await sidebar(setup.page).getByRole("button", { name: "New video project" }).first().click();
-    const dialog = setup.page.getByRole("dialog");
-    await dialog.getByText("New project", { exact: true }).first().click();
-    await setup.page.keyboard.type("Spring launch film");
-    await setup.page.keyboard.press("Enter");
-    // The palette confirms the new project before it closes.
-    await expect(dialog.getByText("Created Spring launch film")).toBeVisible();
-    await setup.page.keyboard.press("Escape");
+    const dialog = setup.page.getByRole("dialog", { name: "New video project" });
+    await dialog.getByRole("textbox", { name: "Name" }).fill("Spring launch film");
+    await dialog.getByRole("button", { name: "Create project" }).click();
+    // Creating the project opens its first chat.
+    await expect(dialog).toBeHidden();
     await expect(composer(setup.page)).toBeVisible();
     await sendMockedTurn(setup.page, chat);
     await setup.context.close();

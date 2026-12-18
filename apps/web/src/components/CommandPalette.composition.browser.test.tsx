@@ -95,6 +95,8 @@ vi.mock("../state/query", async (original) => ({
   ...(await original<typeof import("../state/query")>()),
   useEnvironmentQuery: () => ({ data: undefined, isLoading: false }),
 }));
+// T3 Code's add-project flow, as code set-ups and the Developer setting show it (S7V-149).
+vi.mock("../editorShell", () => ({ useEditorShell: () => false, isEditorShell: () => false }));
 vi.mock("./settings/useAvailableSettingsSearchItems", () => ({
   useAvailableSettingsSearchItems: () => [],
 }));

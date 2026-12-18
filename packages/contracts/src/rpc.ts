@@ -414,6 +414,15 @@ import {
   LibrarySummary,
 } from "./library.ts";
 import {
+  VideoProjectCreateInput,
+  VideoProjectCreateResult,
+  VideoProjectError,
+  VideoProjectInput,
+  VideoProjectPoster,
+  VideoProjectSetDescriptionInput,
+  VideoProjectSummary,
+} from "./videoProject.ts";
+import {
   EditApplyInput,
   EditOpError,
   EditHistoryCleanInput,
@@ -743,6 +752,11 @@ export const WS_METHODS = {
   librarySetColour: "library.setColour",
   libraryRenameItem: "library.renameItem",
   libraryLocate: "library.locate",
+  // Video projects: Projects page, project page, New video project (S7V-149)
+  videoProjectSummaries: "project.summaries",
+  videoProjectPoster: "project.poster",
+  videoProjectCreate: "project.createVideo",
+  videoProjectSetDescription: "project.setDescription",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2404,6 +2418,28 @@ const WsLibraryLocateRpc = Rpc.make(WS_METHODS.libraryLocate, {
   error: LibraryRpcError,
 });
 
+// Video projects (S7V-149).
+const VideoProjectRpcError = Schema.Union([VideoProjectError, EnvironmentAuthorizationError]);
+const WsVideoProjectSummariesRpc = Rpc.make(WS_METHODS.videoProjectSummaries, {
+  success: Schema.Array(VideoProjectSummary),
+  error: VideoProjectRpcError,
+});
+const WsVideoProjectPosterRpc = Rpc.make(WS_METHODS.videoProjectPoster, {
+  payload: VideoProjectInput,
+  success: VideoProjectPoster,
+  error: VideoProjectRpcError,
+});
+const WsVideoProjectCreateRpc = Rpc.make(WS_METHODS.videoProjectCreate, {
+  payload: VideoProjectCreateInput,
+  success: VideoProjectCreateResult,
+  error: VideoProjectRpcError,
+});
+const WsVideoProjectSetDescriptionRpc = Rpc.make(WS_METHODS.videoProjectSetDescription, {
+  payload: VideoProjectSetDescriptionInput,
+  success: VideoProjectSummary,
+  error: VideoProjectRpcError,
+});
+
 export const WsRpcGroup = RpcGroup.make(
   WsServerProbeRpc,
   WsServerGetConfigRpc,
@@ -2658,6 +2694,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsLibrarySetBrandColoursRpc,
   WsLibraryRelinkRpc,
   WsLibraryLinkProjectRpc,
+  WsVideoProjectSummariesRpc,
+  WsVideoProjectPosterRpc,
+  WsVideoProjectCreateRpc,
+  WsVideoProjectSetDescriptionRpc,
   WsLibraryLinkedProjectsRpc,
   WsLibraryProjectLinkRpc,
   WsLibrarySetColourRpc,

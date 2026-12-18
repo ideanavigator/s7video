@@ -121,6 +121,18 @@ export const LibrarySummary = Schema.Struct({
   itemCount: NonNegativeInt,
   missingCount: NonNegativeInt,
   linkedProjects: Schema.Array(ProjectId),
+  /**
+   * What it holds, for the library picker's "brand, 5 templates" line (S7V-149). `brand` counts
+   * logos, brand colours and fonts. Absent from an older server.
+   */
+  holds: Schema.optionalKey(
+    Schema.Struct({
+      brand: NonNegativeInt,
+      templates: NonNegativeInt,
+      music: NonNegativeInt,
+      sounds: NonNegativeInt,
+    }),
+  ),
 });
 export type LibrarySummary = typeof LibrarySummary.Type;
 
