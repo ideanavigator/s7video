@@ -38,11 +38,12 @@ function codingControls(page: Page) {
   };
 }
 
-/** The sidebar row of the one thread in `project`. */
-function threadRow(page: Page, project: string) {
+/** The editor sidebar's Recents row of a chat (S7V-148). */
+function chatRow(page: Page, title: string) {
   return page
-    .getByRole("treeitem")
-    .filter({ hasText: project, has: page.getByRole("button", { name: "Snooze thread" }) });
+    .getByRole("navigation", { name: "Projects and chats" })
+    .locator("[data-recent-chat]")
+    .filter({ hasText: title });
 }
 
 /** Creates a named project from the command palette, as a new user does. */
@@ -53,7 +54,9 @@ async function newVideoProject(page: Page): Promise<void> {
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: `Created ${VIDEO_PROJECT}` })).toBeVisible();
   await expect(
-    page.getByRole("button", { name: `New thread in ${VIDEO_PROJECT}`, exact: true }),
+    page
+      .getByRole("navigation", { name: "Chat breadcrumb" })
+      .getByRole("link", { name: `Open project ${VIDEO_PROJECT}` }),
   ).toBeVisible();
 }
 
@@ -76,9 +79,6 @@ test.describe("video project shell", () => {
     for (const control of Object.values(video)) await expect(control).toHaveCount(0);
     await sendMockedTurn(app, "A video project turn");
     for (const control of Object.values(video)) await expect(control).toHaveCount(0);
-
-    await expect(threadRow(app, "E2E project")).toContainText("main");
-    await expect(threadRow(app, VIDEO_PROJECT)).not.toContainText("main");
 
     // A video thread opens on the Editor; the add menu leads with Editor and Notes (AC-2).
     await app.getByRole("button", { name: "Add panel surface" }).click();
@@ -120,7 +120,7 @@ test.describe("video project shell", () => {
           theme,
           newThread: false,
         });
-        await threadRow(page, VIDEO_PROJECT).click();
+        await chatRow(page, "A video project turn").click();
         await expect(composer(page)).toBeVisible();
         await screenshot(page, "video-project-shell-thread");
         await page.getByRole("button", { name: "Add panel surface" }).click();
@@ -128,7 +128,7 @@ test.describe("video project shell", () => {
         await expect(page.getByRole("menuitem", { name: /^Terminal/ })).toBeVisible();
         await screenshot(page, "video-project-shell-menu");
         await page.keyboard.press("Escape");
-        await threadRow(page, "E2E project").click();
+        await chatRow(page, "A code project turn").click();
         await expect(composer(page)).toBeVisible();
         await screenshot(page, "video-project-shell-code-project");
         await context.close();
