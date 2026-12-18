@@ -32,6 +32,10 @@ export function createMediaEnvironmentAtoms<R, E>(
       label: "environment-data:media:relink",
       tag: WS_METHODS.mediaRelink,
     }),
+    retryAttachment: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:media:retry-attachment",
+      tag: WS_METHODS.mediaRetryAttachment,
+    }),
     readEdit: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:edit:get",
       tag: WS_METHODS.editGet,

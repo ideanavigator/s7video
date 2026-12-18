@@ -100,7 +100,8 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "..
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { BROWSER_ADD_MEDIA_HINT } from "./addMediaHint";
+import { BROWSER_ADD_MEDIA_HINT, emptyMediaHint } from "./addMediaHint";
+import { EditorChatTarget } from "./EditorPhraseChip";
 import { AssetsTab, useAssetsActions } from "./AssetsTab";
 import { CaptionOverlay } from "./CaptionOverlay";
 import { EditPlayer } from "./EditPlayer";
@@ -672,9 +673,7 @@ function PlayerArea(props: {
           <PlayerMessage
             icon={<FilmIcon />}
             title="No clips yet"
-            description={
-              canAddFiles ? "Drop a clip here or into the chat." : BROWSER_ADD_MEDIA_HINT
-            }
+            description={emptyMediaHint(canAddFiles)}
             descriptionId={hintId}
           >
             <Button
@@ -1786,497 +1785,507 @@ export default function EditorPanel(props: {
   };
 
   return (
-    <div
-      ref={observePanel}
-      className="relative flex h-full min-h-0 flex-col gap-2 overflow-hidden p-2"
-      data-testid="editor-panel"
-      // The Editor owns its keys: S, Delete and Mod+Z never reach the chat composer (S7V-101).
-      data-editor-keys
-      data-dragging={dragging}
-      data-commenting={commenting}
-      onKeyDown={onEditorKeyDown}
-      onFocus={(event) => {
-        if (event.target instanceof HTMLElement) lastFocused.current = event.target;
-      }}
-      onMouseDownCapture={keepNoteFocused}
-      onDragOver={onDragOver}
-      onDragLeave={onDragLeave}
-      onDrop={onDrop}
-    >
-      {dragging ? (
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-1 z-20 flex items-center justify-center rounded-md border-2 border-dashed border-ring bg-background/85 p-4 text-center text-sm font-medium"
-        >
-          {DROP_OVERLAY_TEXT}
-        </div>
-      ) : null}
-      <div role="status" aria-live="polite" className="sr-only">
-        {dragging ? DROP_OVERLAY_TEXT : ""}
-      </div>
+    <EditorChatTarget value={props.threadRef ?? null}>
       <div
-        ref={observeTop}
-        // While a comment is written, the export row and the notices wait: the picture gets
-        // their room (UX guide rule 3), and they are back when the comment is saved or left.
-        className="flex shrink-0 flex-col gap-2 [&[data-commenting=true]>*:not(:first-child)]:hidden"
+        ref={observePanel}
+        className="relative flex h-full min-h-0 flex-col gap-2 overflow-hidden p-2"
+        data-testid="editor-panel"
+        // The Editor owns its keys: S, Delete and Mod+Z never reach the chat composer (S7V-101).
+        data-editor-keys
+        data-dragging={dragging}
         data-commenting={commenting}
-        data-testid="editor-top"
+        onKeyDown={onEditorKeyDown}
+        onFocus={(event) => {
+          if (event.target instanceof HTMLElement) lastFocused.current = event.target;
+        }}
+        onMouseDownCapture={keepNoteFocused}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
+        onDrop={onDrop}
       >
-        <div className="flex min-h-7 shrink-0 items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2 text-sm">
-            {view._tag === "play" && view.mode === "clip" ? (
-              <>
-                <span className="min-w-0 truncate text-muted-foreground">
-                  Clip: {view.asset.label}
-                </span>
-                {source.kind === "clip" ? (
-                  <Button size="compact" variant="ghost" onClick={showEdit}>
-                    Back to edit
-                  </Button>
-                ) : null}
-              </>
-            ) : null}
-            {previewingVersion !== null ? (
-              <>
-                <span role="status" className="min-w-0 truncate text-muted-foreground">
-                  Previewing v{previewingVersion}
-                </span>
-                <Button size="compact" variant="ghost" onClick={showEdit}>
-                  Back to main
-                </Button>
-              </>
-            ) : null}
+        {dragging ? (
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-1 z-20 flex items-center justify-center rounded-md border-2 border-dashed border-ring bg-background/85 p-4 text-center text-sm font-medium"
+          >
+            {DROP_OVERLAY_TEXT}
           </div>
-          <div className="flex min-w-0 items-center gap-2">
-            {/* Where the speech model's notice folds to when it would hide the tabs. */}
-            <span ref={setSpeechSlot} className="contents" data-testid="editor-folded-notices" />
-            {edit._tag === "ready" && playerShowsVideo ? (
-              <>
-                {/* Off, not gone, while an older version or a clip plays: its tooltip says why. */}
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        size="icon-sm"
-                        variant={commenting ? "secondary" : "ghost"}
-                        data-testid="editor-comment"
-                        aria-label={
-                          commentPlan === null
-                            ? `${COMMENT_LABEL}. ${COMMENT_OFF_TEXT}.`
-                            : COMMENT_LABEL
-                        }
-                        aria-pressed={commenting}
-                        aria-disabled={commentPlan === null}
-                        onClick={() => (commenting ? commentMode.cancel() : startComment())}
-                      >
-                        <MessageSquarePlusIcon aria-hidden />
-                      </Button>
-                    }
-                  />
-                  <TooltipPopup side="bottom">
-                    {commentPlan === null ? COMMENT_OFF_TEXT : `${COMMENT_LABEL} (C)`}
-                  </TooltipPopup>
-                </Tooltip>
-                {previewingVersion === null &&
-                (view._tag === "play-timeline" ||
-                  (view._tag === "play" && view.mode === "edit")) ? (
-                  <>
-                    {exportResult.playHidden === null ? null : (
-                      // The hidden export row's way back, so the latest export stays reachable.
-                      <IconAction label="Play the latest export" onClick={exportResult.playHidden}>
-                        <PlayIcon aria-hidden />
-                      </IconAction>
-                    )}
-                    <ExportButton
-                      projectRef={projectRef}
-                      projectExport={projectExport}
-                      started={startedExport}
-                      onStarted={setStartedExport}
-                    />
-                  </>
-                ) : null}
-              </>
-            ) : null}
-          </div>
+        ) : null}
+        <div role="status" aria-live="polite" className="sr-only">
+          {dragging ? DROP_OVERLAY_TEXT : ""}
         </div>
-        {exportResult.row}
-        {/*
+        <div
+          ref={observeTop}
+          // While a comment is written, the export row and the notices wait: the picture gets
+          // their room (UX guide rule 3), and they are back when the comment is saved or left.
+          className="flex shrink-0 flex-col gap-2 [&[data-commenting=true]>*:not(:first-child)]:hidden"
+          data-commenting={commenting}
+          data-testid="editor-top"
+        >
+          <div className="flex min-h-7 shrink-0 items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2 text-sm">
+              {view._tag === "play" && view.mode === "clip" ? (
+                <>
+                  <span className="min-w-0 truncate text-muted-foreground">
+                    Clip: {view.asset.label}
+                  </span>
+                  {source.kind === "clip" ? (
+                    <Button size="compact" variant="ghost" onClick={showEdit}>
+                      Back to edit
+                    </Button>
+                  ) : null}
+                </>
+              ) : null}
+              {previewingVersion !== null ? (
+                <>
+                  <span role="status" className="min-w-0 truncate text-muted-foreground">
+                    Previewing v{previewingVersion}
+                  </span>
+                  <Button size="compact" variant="ghost" onClick={showEdit}>
+                    Back to main
+                  </Button>
+                </>
+              ) : null}
+            </div>
+            <div className="flex min-w-0 items-center gap-2">
+              {/* Where the speech model's notice folds to when it would hide the tabs. */}
+              <span ref={setSpeechSlot} className="contents" data-testid="editor-folded-notices" />
+              {edit._tag === "ready" && playerShowsVideo ? (
+                <>
+                  {/* Off, not gone, while an older version or a clip plays: its tooltip says why. */}
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          size="icon-sm"
+                          variant={commenting ? "secondary" : "ghost"}
+                          data-testid="editor-comment"
+                          aria-label={
+                            commentPlan === null
+                              ? `${COMMENT_LABEL}. ${COMMENT_OFF_TEXT}.`
+                              : COMMENT_LABEL
+                          }
+                          aria-pressed={commenting}
+                          aria-disabled={commentPlan === null}
+                          onClick={() => (commenting ? commentMode.cancel() : startComment())}
+                        >
+                          <MessageSquarePlusIcon aria-hidden />
+                        </Button>
+                      }
+                    />
+                    <TooltipPopup side="bottom">
+                      {commentPlan === null ? COMMENT_OFF_TEXT : `${COMMENT_LABEL} (C)`}
+                    </TooltipPopup>
+                  </Tooltip>
+                  {previewingVersion === null &&
+                  (view._tag === "play-timeline" ||
+                    (view._tag === "play" && view.mode === "edit")) ? (
+                    <>
+                      {exportResult.playHidden === null ? null : (
+                        // The hidden export row's way back, so the latest export stays reachable.
+                        <IconAction
+                          label="Play the latest export"
+                          onClick={exportResult.playHidden}
+                        >
+                          <PlayIcon aria-hidden />
+                        </IconAction>
+                      )}
+                      <ExportButton
+                        projectRef={projectRef}
+                        projectExport={projectExport}
+                        started={startedExport}
+                        onStarted={setStartedExport}
+                      />
+                    </>
+                  ) : null}
+                </>
+              ) : null}
+            </div>
+          </div>
+          {exportResult.row}
+          {/*
           The one to read now comes first. Only whole notices show; the rest wait behind
           "Show N more notices"; once opened, a count on "Show fewer notices" says how many are
           still left out.
         */}
-        <div
-          className="flex flex-col [&:not(:has([data-notice]:not(:empty)))]:hidden"
-          data-testid="editor-notices-group"
-          onFocus={(event) => {
-            // A folded notice's button is this group's child in React only, not on the page.
-            if (event.currentTarget.contains(event.target)) focusInNotices.current = true;
-          }}
-          onBlur={(event) => {
-            // A notice or button that goes away blurs with nowhere to go: focus is still "here".
-            const next = event.relatedTarget;
-            if (next instanceof Node && !event.currentTarget.contains(next)) {
-              focusInNotices.current = false;
-            }
-          }}
-        >
-          <div className="flex items-start gap-2">
-            <div
-              className="min-w-0 flex-1 overflow-hidden"
-              style={{ maxHeight: noticesFit ? undefined : page.heightPx }}
-              data-testid="editor-notices-scroller"
-            >
+          <div
+            className="flex flex-col [&:not(:has([data-notice]:not(:empty)))]:hidden"
+            data-testid="editor-notices-group"
+            onFocus={(event) => {
+              // A folded notice's button is this group's child in React only, not on the page.
+              if (event.currentTarget.contains(event.target)) focusInNotices.current = true;
+            }}
+            onBlur={(event) => {
+              // A notice or button that goes away blurs with nowhere to go: focus is still "here".
+              const next = event.relatedTarget;
+              if (next instanceof Node && !event.currentTarget.contains(next)) {
+                focusInNotices.current = false;
+              }
+            }}
+          >
+            <div className="flex items-start gap-2">
               <div
-                ref={observeNotices}
-                className="flex flex-col gap-2"
-                style={{ marginTop: pageOffsetPx === 0 ? undefined : -pageOffsetPx }}
-                data-testid="editor-notices"
+                className="min-w-0 flex-1 overflow-hidden"
+                style={{ maxHeight: noticesFit ? undefined : page.heightPx }}
+                data-testid="editor-notices-scroller"
               >
                 <div
-                  data-notice="refused"
-                  tabIndex={-1}
-                  className="rounded-xl outline-none empty:hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-                  inert={noticeOutOfView("refused")}
+                  ref={observeNotices}
+                  className="flex flex-col gap-2"
+                  style={{ marginTop: pageOffsetPx === 0 ? undefined : -pageOffsetPx }}
+                  data-testid="editor-notices"
                 >
-                  <RefusedChangeNotice snapshot={edit._tag === "ready" ? edit.snapshot : null} />
-                </div>
-                <div
-                  data-notice="old-versions"
-                  tabIndex={-1}
-                  className="rounded-xl outline-none empty:hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-                  inert={noticeOutOfView("old-versions")}
-                >
-                  <HistoryCleanupBanner
-                    projectRef={projectRef}
-                    snapshot={edit._tag === "ready" ? edit.snapshot : null}
-                  />
-                </div>
-                <div
-                  data-notice="speech-model"
-                  tabIndex={-1}
-                  className="rounded-xl outline-none empty:hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-                  inert={noticeOutOfView("speech-model")}
-                >
-                  <SpeechModelPrompt
-                    projectRef={projectRef}
-                    foldInto={speechFolds && !commenting ? speechSlot : null}
-                  />
+                  <div
+                    data-notice="refused"
+                    tabIndex={-1}
+                    className="rounded-xl outline-none empty:hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                    inert={noticeOutOfView("refused")}
+                  >
+                    <RefusedChangeNotice snapshot={edit._tag === "ready" ? edit.snapshot : null} />
+                  </div>
+                  <div
+                    data-notice="old-versions"
+                    tabIndex={-1}
+                    className="rounded-xl outline-none empty:hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                    inert={noticeOutOfView("old-versions")}
+                  >
+                    <HistoryCleanupBanner
+                      projectRef={projectRef}
+                      snapshot={edit._tag === "ready" ? edit.snapshot : null}
+                    />
+                  </div>
+                  <div
+                    data-notice="speech-model"
+                    tabIndex={-1}
+                    className="rounded-xl outline-none empty:hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                    inert={noticeOutOfView("speech-model")}
+                  >
+                    <SpeechModelPrompt
+                      projectRef={projectRef}
+                      foldInto={speechFolds && !commenting ? speechSlot : null}
+                    />
+                  </div>
                 </div>
               </div>
-            </div>
-            {/* Once opened, the way back stays beside the notices, even when they all fit. */}
-            {opened ? (
-              <div className="relative shrink-0">
-                <IconAction
-                  label={
-                    noticesLeft > 0
-                      ? `Show fewer notices · ${noticesLeft} more: close one to see ${noticesLeft === 1 ? "it" : "them"}`
-                      : "Show fewer notices"
-                  }
-                  onClick={toggleNotices}
-                >
-                  <ChevronUpIcon aria-hidden />
-                </IconAction>
-                {noticesLeft > 0 ? (
-                  <span
-                    aria-hidden
-                    className="pointer-events-none absolute -end-1 -bottom-1 rounded-full bg-muted px-1 text-3xs leading-4 text-muted-foreground tabular-nums"
-                    data-testid="editor-notices-left"
+              {/* Once opened, the way back stays beside the notices, even when they all fit. */}
+              {opened ? (
+                <div className="relative shrink-0">
+                  <IconAction
+                    label={
+                      noticesLeft > 0
+                        ? `Show fewer notices · ${noticesLeft} more: close one to see ${noticesLeft === 1 ? "it" : "them"}`
+                        : "Show fewer notices"
+                    }
+                    onClick={toggleNotices}
                   >
-                    +{noticesLeft}
-                  </span>
-                ) : null}
+                    <ChevronUpIcon aria-hidden />
+                  </IconAction>
+                  {noticesLeft > 0 ? (
+                    <span
+                      aria-hidden
+                      className="pointer-events-none absolute -end-1 -bottom-1 rounded-full bg-muted px-1 text-3xs leading-4 text-muted-foreground tabular-nums"
+                      data-testid="editor-notices-left"
+                    >
+                      +{noticesLeft}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+            {!noticesFit && !opened ? (
+              <div
+                className={cn("flex h-7 items-center", page.shown > 0 && "mt-2")}
+                data-testid="editor-notices-cue"
+              >
+                <Button size="sm" variant="ghost" aria-expanded={false} onClick={toggleNotices}>
+                  <ChevronDownIcon aria-hidden />
+                  {`Show ${noticesLeft} more ${noticesLeft === 1 ? "notice" : "notices"}`}
+                </Button>
               </div>
             ) : null}
           </div>
-          {!noticesFit && !opened ? (
-            <div
-              className={cn("flex h-7 items-center", page.shown > 0 && "mt-2")}
-              data-testid="editor-notices-cue"
-            >
-              <Button size="sm" variant="ghost" aria-expanded={false} onClick={toggleNotices}>
-                <ChevronDownIcon aria-hidden />
-                {`Show ${noticesLeft} more ${noticesLeft === 1 ? "notice" : "notices"}`}
-              </Button>
-            </div>
-          ) : null}
         </div>
-      </div>
-      {exportResult.dialog}
-      {/*
+        {exportResult.dialog}
+        {/*
         The player takes the room first, in its canvas shape, and keeps its share of the panel. It
         grows far ahead of the tabs, so they get only what is left once its canvas fills the width.
       */}
-      <div
-        className="flex min-h-0 flex-col"
-        style={{
-          flex: "1000 0 0%",
-          minHeight: playerRoom?.min,
-          // While a comment is written the tabs are away and the picture takes their room too.
-          maxHeight: commenting ? undefined : room === null ? playerRoom?.max : room.playerMaxPx,
-        }}
-        data-testid="editor-player-area"
-      >
-        <PlayerArea projectRef={projectRef} view={view} actions={actions} comment={playerComment} />
-      </div>
-      {draft !== null && fps !== null ? (
-        <CommentBar
-          timecode={formatPlaybackClock(draft.frame, fps)}
-          tool={draft.tool}
-          onTool={commentMode.setTool}
-          canDraw={draft.still._tag === "ready"}
-          marks={draft.shapes.length}
-          onUndo={commentMode.undoShape}
-          onClear={commentMode.clearShapes}
-          note={draft.note}
-          onNote={commentMode.setNote}
-          saving={draft.saving}
-          message={draft.message}
-          onSave={commentMode.save}
-          onCancel={commentMode.cancel}
-          onNoteElement={(element) => {
-            noteRef.current = element;
+        <div
+          className="flex min-h-0 flex-col"
+          style={{
+            flex: "1000 0 0%",
+            minHeight: playerRoom?.min,
+            // While a comment is written the tabs are away and the picture takes their room too.
+            maxHeight: commenting ? undefined : room === null ? playerRoom?.max : room.playerMaxPx,
           }}
-        />
-      ) : null}
-      <div
-        hidden={commenting}
-        className={commenting ? "hidden" : "flex shrink-0 gap-1 border-b"}
-        data-testid="editor-tab-bar"
-      >
-        {/*
+          data-testid="editor-player-area"
+        >
+          <PlayerArea
+            projectRef={projectRef}
+            view={view}
+            actions={actions}
+            comment={playerComment}
+          />
+        </div>
+        {draft !== null && fps !== null ? (
+          <CommentBar
+            timecode={formatPlaybackClock(draft.frame, fps)}
+            tool={draft.tool}
+            onTool={commentMode.setTool}
+            canDraw={draft.still._tag === "ready"}
+            marks={draft.shapes.length}
+            onUndo={commentMode.undoShape}
+            onClear={commentMode.clearShapes}
+            note={draft.note}
+            onNote={commentMode.setNote}
+            saving={draft.saving}
+            message={draft.message}
+            onSave={commentMode.save}
+            onCancel={commentMode.cancel}
+            onNoteElement={(element) => {
+              noteRef.current = element;
+            }}
+          />
+        ) : null}
+        <div
+          hidden={commenting}
+          className={commenting ? "hidden" : "flex shrink-0 gap-1 border-b"}
+          data-testid="editor-tab-bar"
+        >
+          {/*
           In the narrowest panel the tabs scroll sideways under the actions rather than run into
           them. The tab list reaches over the bar's border, so the chosen tab's line still covers it.
         */}
-        <div
-          ref={observeTabList}
-          role="tablist"
-          aria-label="Editor views"
-          data-tight={commentsShort}
-          className={cn(
-            "-mb-px flex overflow-x-auto pb-px [scrollbar-width:none]",
-            commentsShort ? "gap-0.5" : "gap-1",
-            tabsHidden && !hintOwnLine ? "shrink-0" : "min-w-0",
-          )}
-        >
-          {TABS.map((entry) => (
-            <button
-              key={entry.id}
-              ref={entry.id === "comments" ? observeCommentsTab : undefined}
-              type="button"
-              role="tab"
-              id={`editor-tab-${entry.id}`}
-              aria-selected={tab === entry.id}
-              aria-controls={`editor-tabpanel-${entry.id}`}
-              aria-label={
-                entry.id === "comments" ? commentsTabLabel(waitingComments).name : undefined
-              }
-              className={cn(
-                "-mb-px shrink-0 border-b-2 border-transparent py-1 text-sm whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-selected:border-primary aria-selected:text-foreground",
-                commentsShort ? "px-1" : "px-2",
-              )}
-              onClick={() => setTab(entry.id)}
-            >
-              {entry.id === "comments" ? (
-                <>
-                  {commentsTabLabel(waitingComments).text}
-                  {waitingComments > 0 ? (
-                    <span data-waiting-word hidden={commentsShort}>
-                      {commentsTabLabel(waitingComments).waiting}
-                    </span>
-                  ) : null}
-                </>
-              ) : (
-                entry.label
-              )}
-            </button>
-          ))}
+          <div
+            ref={observeTabList}
+            role="tablist"
+            aria-label="Editor views"
+            data-tight={commentsShort}
+            className={cn(
+              "-mb-px flex overflow-x-auto pb-px [scrollbar-width:none]",
+              commentsShort ? "gap-0.5" : "gap-1",
+              tabsHidden && !hintOwnLine ? "shrink-0" : "min-w-0",
+            )}
+          >
+            {TABS.map((entry) => (
+              <button
+                key={entry.id}
+                ref={entry.id === "comments" ? observeCommentsTab : undefined}
+                type="button"
+                role="tab"
+                id={`editor-tab-${entry.id}`}
+                aria-selected={tab === entry.id}
+                aria-controls={`editor-tabpanel-${entry.id}`}
+                aria-label={
+                  entry.id === "comments" ? commentsTabLabel(waitingComments).name : undefined
+                }
+                className={cn(
+                  "-mb-px shrink-0 border-b-2 border-transparent py-1 text-sm whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-selected:border-primary aria-selected:text-foreground",
+                  commentsShort ? "px-1" : "px-2",
+                )}
+                onClick={() => setTab(entry.id)}
+              >
+                {entry.id === "comments" ? (
+                  <>
+                    {commentsTabLabel(waitingComments).text}
+                    {waitingComments > 0 ? (
+                      <span data-waiting-word hidden={commentsShort}>
+                        {commentsTabLabel(waitingComments).waiting}
+                      </span>
+                    ) : null}
+                  </>
+                ) : (
+                  entry.label
+                )}
+              </button>
+            ))}
+          </div>
+          {/* The open tab's own actions, beside the tabs and outside the tab list. */}
+          <div className="ms-auto flex min-w-0 items-center gap-1">
+            {tab === "media" ? (
+              <AddMediaButton canAddFiles={canAddFiles} onAdd={() => void actions.addMedia()} />
+            ) : null}
+            {room?.folds === true ? (
+              <IconAction
+                label={room.folded ? "Show the timeline's tracks" : "Show more rows"}
+                onClick={() => chooseTracks(!showTracks)}
+              >
+                {room.folded ? <ChevronDownIcon aria-hidden /> : <ChevronUpIcon aria-hidden />}
+              </IconAction>
+            ) : null}
+            {tabsHidden && !hintOwnLine ? (
+              <p
+                className="line-clamp-2 min-w-0 self-center ps-2 text-end text-xs leading-3.5 text-muted-foreground"
+                data-testid="editor-tabs-hint"
+              >
+                {hint}
+              </p>
+            ) : null}
+          </div>
         </div>
-        {/* The open tab's own actions, beside the tabs and outside the tab list. */}
-        <div className="ms-auto flex min-w-0 items-center gap-1">
-          {tab === "media" ? (
-            <AddMediaButton canAddFiles={canAddFiles} onAdd={() => void actions.addMedia()} />
-          ) : null}
-          {room?.folds === true ? (
-            <IconAction
-              label={room.folded ? "Show the timeline's tracks" : "Show more rows"}
-              onClick={() => chooseTracks(!showTracks)}
-            >
-              {room.folded ? <ChevronDownIcon aria-hidden /> : <ChevronUpIcon aria-hidden />}
-            </IconAction>
-          ) : null}
-          {tabsHidden && !hintOwnLine ? (
-            <p
-              className="line-clamp-2 min-w-0 self-center ps-2 text-end text-xs leading-3.5 text-muted-foreground"
-              data-testid="editor-tabs-hint"
-            >
-              {hint}
-            </p>
-          ) : null}
-        </div>
-      </div>
-      {tabsHidden && hintOwnLine ? (
-        <p
-          className="line-clamp-2 shrink-0 px-2 text-xs leading-3.5 text-muted-foreground"
-          style={{ height: HINT_LINE_PX }}
-          data-testid="editor-tabs-hint"
-        >
-          {hint}
-        </p>
-      ) : null}
-      {/*
+        {tabsHidden && hintOwnLine ? (
+          <p
+            className="line-clamp-2 shrink-0 px-2 text-xs leading-3.5 text-muted-foreground"
+            style={{ height: HINT_LINE_PX }}
+            data-testid="editor-tabs-hint"
+          >
+            {hint}
+          </p>
+        ) : null}
+        {/*
         The tab room: whole rows of the active tab, or one plain line when not even one row fits.
         Every tab stays mounted, so each keeps its scroll position.
       */}
-      <div
-        ref={(element) => {
-          tabRoomElement.current = element;
-          return observeTabRoom(element);
-        }}
-        hidden={(tabsCollapsed && !folded) || commenting}
-        className={
-          (tabsCollapsed && !folded) || commenting ? "hidden" : "relative flex min-h-0 flex-col"
-        }
-        style={{ flex: "1 1 0%", minHeight: roomTabsMin }}
-        data-testid="editor-tab-room"
-        onScrollCapture={onListScroll}
-      >
-        {/* Rows wait out of view (S7V-122): a soft shadow on that edge, over the rows' gutter. */}
-        {rowsAbove ? (
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-x-0 top-0 z-10 bg-linear-to-b from-foreground/10 to-transparent"
-            style={{ height: FADE_PX }}
-            data-testid="editor-rows-above"
-          />
-        ) : null}
-        {rowsBelow ? (
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-x-0 z-10 bg-linear-to-t from-foreground/10 to-transparent"
-            style={{ top: (tabPanelPx ?? 0) - FADE_PX, height: FADE_PX }}
-            data-testid="editor-rows-below"
-          />
-        ) : null}
         <div
-          role="tabpanel"
-          id="editor-tabpanel-transcript"
-          aria-labelledby="editor-tab-transcript"
-          hidden={tab !== "transcript"}
-          className="min-h-0"
-          style={tabPanelStyle}
-        >
-          {view._tag === "play-timeline" ? (
-            <TimelineTranscriptTab
-              projectRef={projectRef}
-              plan={view.plan}
-              editing={transcriptEditing}
-            />
-          ) : (
-            <TranscriptTab
-              projectRef={projectRef}
-              editing={transcriptEditing}
-              {...transcriptSourceOf(view, library, edit)}
-            />
-          )}
-        </div>
-        <div
-          role="tabpanel"
-          id="editor-tabpanel-media"
-          aria-labelledby="editor-tab-media"
-          hidden={tab !== "media"}
-          className="min-h-0"
-          style={tabPanelStyle}
-        >
-          <AssetsTab
-            projectRef={projectRef}
-            onOpenMedia={(mediaId) => {
-              rememberPlayerFrame(projectKey, 0);
-              setSource(projectKey, { kind: "clip", mediaId });
-            }}
-          />
-        </div>
-        <div
-          role="tabpanel"
-          id="editor-tabpanel-comments"
-          aria-labelledby="editor-tab-comments"
-          hidden={tab !== "comments"}
-          className="min-h-0"
-          style={tabPanelStyle}
-        >
-          {fps === null ? null : (
-            <CommentsTab
-              projectRef={projectRef}
-              state={comments}
-              fps={fps}
-              shownId={shownCommentId}
-              onShow={showComment}
-              taggedIds={taggedIds}
-              queuedIds={queuedIds}
-              onAddToChat={
-                props.threadRef === undefined
-                  ? undefined
-                  : (target) => addCommentToChat(props.threadRef!, projectRef.projectId, target)
-              }
-              onRemoveFromChat={
-                props.threadRef === undefined
-                  ? undefined
-                  : (target) => removeCommentFromChat(props.threadRef!, target.comment.id)
-              }
-              onShowVersion={showVersionInTab}
-            />
-          )}
-        </div>
-        <div
-          role="tabpanel"
-          id="editor-tabpanel-versions"
-          aria-labelledby="editor-tab-versions"
-          hidden={tab !== "versions"}
-          className="min-h-0"
-          style={tabPanelStyle}
-        >
-          <VersionsTab
-            projectRef={projectRef}
-            previewing={previewingVersion}
-            onPreview={(n, document) => {
-              rememberPlayerFrame(projectKey, 0);
-              setSource(projectKey, { kind: "version", n, document });
-            }}
-            onShowCurrent={showEdit}
-          />
-        </div>
-      </div>
-      {edit._tag === "unavailable" ? null : (
-        <TimelinePane
-          projectKey={projectKey}
-          document={edit._tag === "ready" ? edit.snapshot.document : null}
-          playheadVisible={!previewingClip && previewingVersion === null}
-          initialFrame={rememberedPlayerFrame(projectKey)}
-          onSeek={seekFromTimeline}
-          plan={playingPlan}
-          projectRef={projectRef}
-          mediaById={mediaById}
-          editing={editing}
-          pins={pins}
-          frozen={commenting}
-          minAbovePx={
-            aboveTabsPx === null
-              ? undefined
-              : commenting && panelSize !== null
-                ? // The timeline keeps its ruler, with the pins, and the video row.
-                  panelSize.height - TIMELINE_FLOOR_PX
-                : aboveTabsPx + (tabsHidden ? hintLinePx : GAP_PX + roomTabsMin)
+          ref={(element) => {
+            tabRoomElement.current = element;
+            return observeTabRoom(element);
+          }}
+          hidden={(tabsCollapsed && !folded) || commenting}
+          className={
+            (tabsCollapsed && !folded) || commenting ? "hidden" : "relative flex min-h-0 flex-col"
           }
-          folded={folded && !commenting}
-          foldedHeightPx={room?.timelinePx}
-          onHeightChange={onTimelineHeight}
+          style={{ flex: "1 1 0%", minHeight: roomTabsMin }}
+          data-testid="editor-tab-room"
+          onScrollCapture={onListScroll}
+        >
+          {/* Rows wait out of view (S7V-122): a soft shadow on that edge, over the rows' gutter. */}
+          {rowsAbove ? (
+            <div
+              aria-hidden
+              className="pointer-events-none absolute inset-x-0 top-0 z-10 bg-linear-to-b from-foreground/10 to-transparent"
+              style={{ height: FADE_PX }}
+              data-testid="editor-rows-above"
+            />
+          ) : null}
+          {rowsBelow ? (
+            <div
+              aria-hidden
+              className="pointer-events-none absolute inset-x-0 z-10 bg-linear-to-t from-foreground/10 to-transparent"
+              style={{ top: (tabPanelPx ?? 0) - FADE_PX, height: FADE_PX }}
+              data-testid="editor-rows-below"
+            />
+          ) : null}
+          <div
+            role="tabpanel"
+            id="editor-tabpanel-transcript"
+            aria-labelledby="editor-tab-transcript"
+            hidden={tab !== "transcript"}
+            className="min-h-0"
+            style={tabPanelStyle}
+          >
+            {view._tag === "play-timeline" ? (
+              <TimelineTranscriptTab
+                projectRef={projectRef}
+                plan={view.plan}
+                editing={transcriptEditing}
+              />
+            ) : (
+              <TranscriptTab
+                projectRef={projectRef}
+                editing={transcriptEditing}
+                {...transcriptSourceOf(view, library, edit)}
+              />
+            )}
+          </div>
+          <div
+            role="tabpanel"
+            id="editor-tabpanel-media"
+            aria-labelledby="editor-tab-media"
+            hidden={tab !== "media"}
+            className="min-h-0"
+            style={tabPanelStyle}
+          >
+            <AssetsTab
+              projectRef={projectRef}
+              onOpenMedia={(mediaId) => {
+                rememberPlayerFrame(projectKey, 0);
+                setSource(projectKey, { kind: "clip", mediaId });
+              }}
+            />
+          </div>
+          <div
+            role="tabpanel"
+            id="editor-tabpanel-comments"
+            aria-labelledby="editor-tab-comments"
+            hidden={tab !== "comments"}
+            className="min-h-0"
+            style={tabPanelStyle}
+          >
+            {fps === null ? null : (
+              <CommentsTab
+                projectRef={projectRef}
+                state={comments}
+                fps={fps}
+                shownId={shownCommentId}
+                onShow={showComment}
+                taggedIds={taggedIds}
+                queuedIds={queuedIds}
+                onAddToChat={
+                  props.threadRef === undefined
+                    ? undefined
+                    : (target) => addCommentToChat(props.threadRef!, projectRef.projectId, target)
+                }
+                onRemoveFromChat={
+                  props.threadRef === undefined
+                    ? undefined
+                    : (target) => removeCommentFromChat(props.threadRef!, target.comment.id)
+                }
+                onShowVersion={showVersionInTab}
+              />
+            )}
+          </div>
+          <div
+            role="tabpanel"
+            id="editor-tabpanel-versions"
+            aria-labelledby="editor-tab-versions"
+            hidden={tab !== "versions"}
+            className="min-h-0"
+            style={tabPanelStyle}
+          >
+            <VersionsTab
+              projectRef={projectRef}
+              previewing={previewingVersion}
+              onPreview={(n, document) => {
+                rememberPlayerFrame(projectKey, 0);
+                setSource(projectKey, { kind: "version", n, document });
+              }}
+              onShowCurrent={showEdit}
+            />
+          </div>
+        </div>
+        {edit._tag === "unavailable" ? null : (
+          <TimelinePane
+            projectKey={projectKey}
+            document={edit._tag === "ready" ? edit.snapshot.document : null}
+            playheadVisible={!previewingClip && previewingVersion === null}
+            initialFrame={rememberedPlayerFrame(projectKey)}
+            onSeek={seekFromTimeline}
+            plan={playingPlan}
+            projectRef={projectRef}
+            mediaById={mediaById}
+            editing={editing}
+            pins={pins}
+            frozen={commenting}
+            minAbovePx={
+              aboveTabsPx === null
+                ? undefined
+                : commenting && panelSize !== null
+                  ? // The timeline keeps its ruler, with the pins, and the video row.
+                    panelSize.height - TIMELINE_FLOOR_PX
+                  : aboveTabsPx + (tabsHidden ? hintLinePx : GAP_PX + roomTabsMin)
+            }
+            folded={folded && !commenting}
+            foldedHeightPx={room?.timelinePx}
+            onHeightChange={onTimelineHeight}
+          />
+        )}
+        <ImportDialog
+          request={actions.request}
+          onConfirm={(mode) => void actions.confirmImport(mode)}
+          onCancel={actions.cancelImport}
         />
-      )}
-      <ImportDialog
-        request={actions.request}
-        onConfirm={(mode) => void actions.confirmImport(mode)}
-        onCancel={actions.cancelImport}
-      />
-    </div>
+      </div>
+    </EditorChatTarget>
   );
 }

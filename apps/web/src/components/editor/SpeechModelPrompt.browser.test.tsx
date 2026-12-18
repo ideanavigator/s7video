@@ -22,6 +22,8 @@ import type { TranscriptionJobs } from "../../editor/editStore";
 const state = vi.hoisted(() => ({
   status: null as TranscribeModelsStatus | null,
   jobs: { transcribe: null, download: null } as TranscriptionJobs,
+  /** How many clips the project's Media holds. */
+  clips: 1,
 }));
 
 /** The status query and jobs stream: setting either re-renders their readers. */
@@ -50,6 +52,15 @@ vi.mock(import("../../editor/editStore"), async (importOriginal) => ({
   useSpeechModelStatus: () => useSyncExternalStore(store.subscribe, () => state.status),
   useTranscriptionJobs: () => useSyncExternalStore(store.subscribe, () => state.jobs),
   refreshSpeechModelStatus: () => {},
+}));
+vi.mock(import("../../state/media"), () => ({
+  useMediaLibrary: () => {
+    const clips = useSyncExternalStore(store.subscribe, () => state.clips);
+    return {
+      _tag: "ready",
+      snapshot: { items: Array.from({ length: clips }, () => ({})), importing: [] },
+    } as never;
+  },
 }));
 vi.mock(import("../../state/use-atom-command"), () => ({
   useAtomCommand: ((command: { label: string }) => {
@@ -95,44 +106,51 @@ const press = (name: string) =>
     found!.click();
   });
 
-const PROMPT = "The assistant needs the speech model to read your clip";
-const promptShown = () => document.body.textContent?.includes(PROMPT) ?? false;
+const PROMPT = "Captions and cutting pauses need the speech model (3.7 GB, downloads once).";
+const promptShown = () => document.body.textContent?.includes("need the speech model (") ?? false;
 
-/** Each test starts from no status, no jobs and fresh command mocks. */
+/** Each test starts from no status, no jobs, one clip and fresh command mocks. */
 const reset = () => {
-  store.set({ status: null, jobs: { transcribe: null, download: null } });
+  store.set({ status: null, jobs: { transcribe: null, download: null }, clips: 1 });
   useSpeechModelRequests.setState({ requested: {} });
   commands.download.mockReset();
   commands.dismiss.mockClear();
 };
 
+/** Something needed the model: the assistant's tool, or the Transcript tab on a clip with no words. */
+const needModel = () => act(async () => useSpeechModelRequests.getState().request(environmentId));
+
 describe("SpeechModelPrompt", () => {
-  it("asks at the top of the panel while the model is missing, and hides once it is downloaded", async () => {
+  it("shows only when something needs the model, as one line, and hides once it is downloaded", async () => {
     reset();
-    store.set({ status: status({ recommended: "light" }) });
+    store.set({ status: status() });
     let finish: (value: unknown) => void = () => {};
     commands.download.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
     await using screen = await render(<SpeechModelPrompt projectRef={projectRef} />, {
       router: false,
     });
+    // The model is missing, but nothing needs it yet: no notice (S7V-105).
+    expect(promptShown()).toBe(false);
+    await needModel();
+    // The size is the model this Mac would download.
     await expect.element(screen.getByText(PROMPT)).toBeVisible();
-    // One line (S7V-101): the prompt and two icon buttons, so it never squeezes the player.
+    // One line (S7V-101, S7V-105): the sentence and two icon buttons, at most 40 px.
     const region = screen.getByRole("region", { name: "Speech model" }).element();
     expect(region.getBoundingClientRect().height).toBeLessThanOrEqual(40);
-    const button = screen.getByRole("button", { name: "Download the speech model (once)" });
+    const button = screen.getByRole("button", { name: "Download the speech model" });
     await expect.element(button).toBeVisible();
-    // Keyboard reachable: the prompt's button takes focus with Tab.
+    await expect.element(screen.getByRole("button", { name: "Not now" })).toBeVisible();
+    // Keyboard reachable: the notice's button takes focus with Tab.
     await act(async () => (button.element() as HTMLElement).focus());
     expect(document.activeElement).toBe(button.element());
 
     // Pressing it only opens the question; nothing downloads before the user says yes.
-    await press("Download the speech model (once)");
+    await press("Download the speech model");
     expect(commands.download).not.toHaveBeenCalled();
-    await expect.element(screen.getByRole("radio", { name: /Light/ })).toBeChecked();
-    await press("Download 2.3 GB");
+    await press("Download 3.7 GB");
     expect(commands.download).toHaveBeenCalledWith({
       environmentId,
-      input: { model: "light", projectId },
+      input: { model: "default", projectId },
     });
     await act(async () => {
       finish({ _tag: "Success", value: { jobId: EngineJobId.make("job-1") } });
@@ -141,20 +159,61 @@ describe("SpeechModelPrompt", () => {
     expect(promptShown()).toBe(false);
   });
 
-  it("records Not now and stays away until the assistant asks again", async () => {
+  it("is never shown on an empty project, even when asked for", async () => {
+    reset();
+    store.set({ status: status(), clips: 0 });
+    await using _screen = await render(<SpeechModelPrompt projectRef={projectRef} />, {
+      router: false,
+    });
+    await needModel();
+    expect(promptShown()).toBe(false);
+    await act(async () => store.set({ clips: 1 }));
+    expect(promptShown()).toBe(true);
+  });
+
+  it("records Not now and stays away until the next action that needs the model", async () => {
     reset();
     store.set({ status: status() });
     await using screen = await render(<SpeechModelPrompt projectRef={projectRef} />, {
       router: false,
     });
-    // The prompt's own X says Not now, without opening the question.
+    await needModel();
+    // The notice's own X says Not now, without opening the question.
     await press("Not now");
     expect(commands.dismiss).toHaveBeenCalledWith({ environmentId, input: {} });
-    await act(async () => store.set({ status: status({ consent: "dismissed" }) }));
     expect(promptShown()).toBe(false);
 
-    await act(async () => useSpeechModelRequests.getState().request(environmentId));
+    await needModel();
     await expect.element(screen.getByText(PROMPT)).toBeVisible();
+  });
+
+  it("closing the download question only closes it; Not now in it hides the notice", async () => {
+    reset();
+    store.set({ status: status() });
+    await using screen = await render(<SpeechModelPrompt projectRef={projectRef} />, {
+      router: false,
+    });
+    await needModel();
+    await press("Download the speech model");
+    await expect.element(screen.getByRole("dialog")).toBeVisible();
+    await act(async () => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    await expect.poll(() => document.querySelector("[role=dialog]")).toBeNull();
+    expect(commands.dismiss).not.toHaveBeenCalled();
+    await expect.element(screen.getByText(PROMPT)).toBeVisible();
+
+    await press("Download the speech model");
+    await act(async () => {
+      const inDialog = [...document.querySelectorAll("[role=dialog] button")].find(
+        (element) => element.textContent?.trim() === "Not now",
+      );
+      (inDialog as HTMLButtonElement).click();
+    });
+    expect(commands.dismiss).toHaveBeenCalledTimes(1);
+    await expect.poll(promptShown).toBe(false);
   });
 
   it("shows a download already running instead of asking", async () => {
@@ -177,9 +236,7 @@ describe("SpeechModelPrompt", () => {
     });
     await expect.element(screen.getByText("Downloading the speech model…")).toBeVisible();
     await expect.element(screen.getByText(/25% downloaded/)).toBeVisible();
-    expect(
-      screen.getByRole("button", { name: "Download the speech model (once)" }).query(),
-    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Download the speech model" }).query()).toBeNull();
   });
 
   it("says it is checking, not downloading, while it takes a copy found on this Mac", async () => {

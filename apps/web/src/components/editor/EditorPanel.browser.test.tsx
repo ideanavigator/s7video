@@ -25,6 +25,7 @@ import {
   type ProjectVersionsState,
   subscribePlayerSeek,
   useEditPlayerStore,
+  useSpeechModelRequests,
 } from "../../editor/editStore";
 import type { MediaLibraryState } from "../../state/media";
 
@@ -164,7 +165,7 @@ import EditorPanel, {
   PLAYER_SHARE,
 } from "./EditorPanel";
 import { EXPORT_GONE, latestEditorsFilesStorageKey, latestExportStorageKey } from "./ExportResult";
-import { SPEECH_MODEL_PROMPT } from "./SpeechModelPrompt";
+const SPEECH_MODEL_PROMPT = /^Captions and cutting pauses need the speech model/u;
 
 const FPS = { num: 30, den: 1 };
 const projectId = ProjectId.make("project-1");
@@ -262,7 +263,9 @@ describe("EditorPanel", () => {
     window.desktopBridge = {} as NonNullable<typeof window.desktopBridge>;
     try {
       await using screen = await renderPanel();
-      await expect.element(screen.getByText("Drop a clip here or into the chat.")).toBeVisible();
+      await expect
+        .element(screen.getByText("Drop a video here or into the chat.").first())
+        .toBeVisible();
       await expect.element(screen.getByRole("button", { name: "Add media" }).first()).toBeEnabled();
       expect(screen.getByText(BROWSER_ADD_MEDIA_HINT).query()).toBeNull();
       expect(document.querySelector("video")).toBeNull();
@@ -278,13 +281,13 @@ describe("EditorPanel", () => {
     expect(player).not.toBeNull();
     const button = page.elementLocator(player!).getByRole("button", { name: "Add media" });
     await expect.element(button).toBeDisabled();
-    await expect.element(button).toHaveAccessibleDescription(BROWSER_ADD_MEDIA_HINT);
-    expect(screen.getByText("Drop a clip here", { exact: false }).query()).toBeNull();
+    await expect.element(button).toHaveAccessibleDescription("Drop a video into the chat.");
+    expect(screen.getByText("Drop a video here", { exact: false }).query()).toBeNull();
     // The player and the Media tab each say it once; Media's "Add media" is in the tab bar
     // (S7V-122), off, with the hint as its description.
     await screen.getByRole("tab", { name: "Media" }).click();
     const assets = page.elementLocator(document.getElementById("editor-tabpanel-media")!);
-    expect(assets.getByText(BROWSER_ADD_MEDIA_HINT).elements()).toHaveLength(1);
+    expect(assets.getByText("Drop a video into the chat.").elements()).toHaveLength(1);
     const tabBar = screen.getByTestId("editor-tab-bar");
     await expect
       .element(tabBar.getByRole("button", { name: "Add media" }))
@@ -2082,6 +2085,7 @@ describe("EditorPanel", () => {
             consent: "unasked",
             loadedProfile: null,
           } as TranscribeModelsStatus;
+          useSpeechModelRequests.getState().request(EnvironmentId.make("env-1"));
           const exportKey = latestExportStorageKey({
             environmentId: EnvironmentId.make("env-1"),
             projectId,
@@ -2232,6 +2236,7 @@ describe("EditorPanel", () => {
           } finally {
             state.versions = { _tag: "loading" };
             state.speech = null;
+            useSpeechModelRequests.getState().clear(EnvironmentId.make("env-1"));
             localStorage.removeItem(exportKey);
           }
         },
@@ -2259,6 +2264,7 @@ describe("EditorPanel", () => {
           consent: "unasked",
           loadedProfile: null,
         } as TranscribeModelsStatus;
+        useSpeechModelRequests.getState().request(EnvironmentId.make("env-1"));
         const exportKey = latestExportStorageKey({
           environmentId: EnvironmentId.make("env-1"),
           projectId,
@@ -2310,6 +2316,7 @@ describe("EditorPanel", () => {
         } finally {
           state.versions = { _tag: "loading" };
           state.speech = null;
+          useSpeechModelRequests.getState().clear(EnvironmentId.make("env-1"));
           localStorage.removeItem(exportKey);
         }
       });
@@ -2333,6 +2340,7 @@ describe("EditorPanel", () => {
           consent: "unasked",
           loadedProfile: null,
         } as TranscribeModelsStatus;
+        useSpeechModelRequests.getState().request(EnvironmentId.make("env-1"));
         const layoutUi = () => (
           <div className="flex h-screen w-screen bg-background text-foreground">
             <div className="w-[255px] shrink-0 border-r">Sidebar (stand-in)</div>
@@ -2409,6 +2417,7 @@ describe("EditorPanel", () => {
           await expect.poll(refusalInView).toBe(true);
         } finally {
           state.speech = null;
+          useSpeechModelRequests.getState().clear(EnvironmentId.make("env-1"));
         }
       });
 
@@ -2431,6 +2440,7 @@ describe("EditorPanel", () => {
           consent: "unasked",
           loadedProfile: null,
         } as TranscribeModelsStatus;
+        useSpeechModelRequests.getState().request(EnvironmentId.make("env-1"));
         const layoutUi = () => (
           <div className="flex h-screen w-screen bg-background text-foreground">
             <div className="w-[255px] shrink-0 border-r">Sidebar (stand-in)</div>
@@ -2479,6 +2489,7 @@ describe("EditorPanel", () => {
           expect(document.activeElement).toBe(exportButton);
         } finally {
           state.speech = null;
+          useSpeechModelRequests.getState().clear(EnvironmentId.make("env-1"));
         }
       });
 

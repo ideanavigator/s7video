@@ -27,7 +27,8 @@ import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
-import { BROWSER_ADD_MEDIA_HINT } from "./addMediaHint";
+import { emptyMediaHint } from "./addMediaHint";
+import { MediaProgressBar } from "./MediaProgressBar";
 import { formatBytes, ImportDialog, type ImportRequest } from "./ImportDialog";
 import { explanationOf } from "./mediaErrorExplanation";
 import { mediaFileName, useMediaImportByPath } from "./mediaImportByPath";
@@ -148,7 +149,8 @@ function ImportingRow({ entry }: { readonly entry: MediaImporting }) {
       className="flex h-[60px] items-center gap-3 px-2 text-sm text-muted-foreground"
     >
       <Spinner aria-hidden />
-      <span className="min-w-0 flex-1 truncate">Copying {entry.label}</span>
+      <span className="min-w-0 flex-1 truncate">Adding {entry.label}</span>
+      <MediaProgressBar label={`Adding ${entry.label}`} percent={percent} />
       <span className="tabular-nums">{percent}%</span>
     </div>
   );
@@ -203,11 +205,7 @@ export function AssetsList(props: AssetsListProps) {
               <FilmIcon />
             </EmptyMedia>
             <EmptyTitle>No clips yet</EmptyTitle>
-            <EmptyDescription>
-              {props.canAddFiles
-                ? "Drop clips here or Add media. Nothing is uploaded."
-                : BROWSER_ADD_MEDIA_HINT}
-            </EmptyDescription>
+            <EmptyDescription>{emptyMediaHint(props.canAddFiles)}</EmptyDescription>
           </EmptyHeader>
         </Empty>
       );

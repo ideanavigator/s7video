@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: 2026 s7video contributors
 // SPDX-License-Identifier: MIT
 /**
- * The Editor panel's speech model prompt (S7V-067): while no model is downloaded it asks at the
- * top of the panel, so the user finds what the assistant asked for without the Transcript tab.
- * After "Not now" (kept by the server) it stays away until the assistant asks again. The download
- * still needs a yes, in the dialog.
+ * The Editor panel's speech model notice (S7V-067, S7V-105): one line, shown only when something
+ * needs the model (the assistant asked for it, or the Transcript tab opened on a clip with no
+ * words) and the project has clips. "Not now" hides it until the next such moment. The download
+ * still needs a yes, in the dialog; closing the dialog only closes it.
  */
-import type { ScopedProjectRef, TranscribeModel } from "@t3tools/contracts";
+import type { ScopedProjectRef, TranscribeModel, TranscribeModelsStatus } from "@t3tools/contracts";
 import { AudioLinesIcon, DownloadIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { createPortal } from "react-dom";
@@ -16,14 +16,21 @@ import {
   useSpeechModelRequests,
   useSpeechModelStatus,
 } from "../../editor/editStore";
+import { useMediaLibrary } from "../../state/media";
 import { toastManager } from "../ui/toast";
 import { IconAction } from "./IconAction";
-import { type FoundModel, ModelDownloadDialog } from "./ModelDownloadDialog";
+import { type FoundModel, formatGigabytes, ModelDownloadDialog } from "./ModelDownloadDialog";
 import { REUSE_STAGE, useModelDownload } from "./useModelDownload";
 
-export const SPEECH_MODEL_PROMPT = "The assistant needs the speech model to read your clip";
-/** The notice folded into one icon button (S7V-083): the same sentence, and what the button does. */
-export const SPEECH_MODEL_FOLDED = `${SPEECH_MODEL_PROMPT}. Download it (once)…`;
+/** The notice's sentence, with the size of the model this Mac would download. */
+function speechModelPrompt(status: TranscribeModelsStatus): string {
+  const size = formatGigabytes(status.profiles[status.recommended].sizeBytes);
+  return `Captions and cutting pauses need the speech model (${size}, downloads once).`;
+}
+const SPEECH_MODEL_DOWNLOAD = "Download the speech model";
+/** The notice folded into one icon button (S7V-083): what it needs, and what the button does. */
+export const SPEECH_MODEL_FOLDED =
+  "Captions and cutting pauses need the speech model. Download it…";
 
 export function SpeechModelPrompt(props: {
   readonly projectRef: ScopedProjectRef;
@@ -36,11 +43,15 @@ export function SpeechModelPrompt(props: {
   const { environmentId, projectId } = props.projectRef;
   const status = useSpeechModelStatus(environmentId);
   const requested = useSpeechModelRequests((state) => state.requested[environmentId] === true);
+  const library = useMediaLibrary(props.projectRef);
   const model = useModelDownload(environmentId, projectId);
   const [open, setOpen] = useState(false);
 
   if (status === null || anySpeechModelReady(status)) return null;
-  if (status.consent === "dismissed" && !requested && !open) return null;
+  const running = model.job !== null && model.state === null;
+  // Never on an empty project: nothing there needs words yet.
+  const hasClips = library._tag === "ready" && library.snapshot.items.length > 0;
+  if (!running && !open && !(requested && hasClips)) return null;
 
   const take = async (choice: TranscribeModel, reuse?: FoundModel["reuse"]) => {
     const outcome = await model.start(choice, reuse);
@@ -55,7 +66,6 @@ export function SpeechModelPrompt(props: {
     }
   };
 
-  const running = model.job !== null && model.state === null;
   const checking = model.job?.stage === REUSE_STAGE;
   const progress = Math.round((model.job?.progress ?? 0) * 100);
   const ask = () => {
@@ -71,6 +81,7 @@ export function SpeechModelPrompt(props: {
       onUse={(found) => void take(found.model, found.reuse)}
       hideFound={model.reuseRefused}
       onCancelDownload={model.cancel}
+      onClose={() => setOpen(false)}
       onDismiss={() => {
         setOpen(false);
         void model.notNow();
@@ -114,12 +125,12 @@ export function SpeechModelPrompt(props: {
             </span>
           </>
         ) : (
-          SPEECH_MODEL_PROMPT
+          speechModelPrompt(status)
         )}
       </span>
       {running ? null : (
         <>
-          <IconAction label="Download the speech model (once)" onClick={ask}>
+          <IconAction label={SPEECH_MODEL_DOWNLOAD} onClick={ask}>
             <DownloadIcon aria-hidden />
           </IconAction>
           <IconAction label="Not now" onClick={() => void model.notNow()}>

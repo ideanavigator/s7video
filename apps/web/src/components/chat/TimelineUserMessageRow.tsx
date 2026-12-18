@@ -43,6 +43,7 @@ import { ModelSwitchRow } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
+import { SentMediaStatus } from "./SentMediaStatus";
 import {
   buildAttachmentVideoAsset,
   buildAttachmentVideoPreview,
@@ -770,14 +771,16 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           </div>
         ))}
         {userVideos.map((file) => (
-          <UserVideoAttachment
-            key={file.id}
-            file={file}
-            standalone={standaloneMedia}
-            cornerClassName={
-              regularImages.length + userVideos.length === 1 ? mediaCornerClassName : undefined
-            }
-          />
+          <div key={file.id} className="flex min-w-0 flex-col gap-1">
+            <UserVideoAttachment
+              file={file}
+              standalone={standaloneMedia}
+              cornerClassName={
+                regularImages.length + userVideos.length === 1 ? mediaCornerClassName : undefined
+              }
+            />
+            <SentMediaStatus threadRef={ctx.threadRef} attachmentId={file.id} />
+          </div>
         ))}
       </div>
     ) : null;
@@ -911,20 +914,22 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             {userAudio.length > 0 ? (
               <div className={cn("flex max-w-full flex-col gap-1", !audioOnly && "mb-2")}>
                 {userAudio.map((file) => (
-                  <InlineAudioPreview
-                    key={file.id}
-                    name={file.name}
-                    variant={audioOnly ? "bubble" : "chip"}
-                    environmentId={ctx.activeThreadEnvironmentId}
-                    resource={{
-                      _tag: "attachment",
-                      attachmentId: file.id,
-                      fileName: file.name,
-                      mimeType: file.mimeType,
-                      disposition: "inline",
-                    }}
-                    onOpen={() => ctx.onFileOpen(file)}
-                  />
+                  <div key={file.id} className="flex min-w-0 flex-col gap-1">
+                    <InlineAudioPreview
+                      name={file.name}
+                      variant={audioOnly ? "bubble" : "chip"}
+                      environmentId={ctx.activeThreadEnvironmentId}
+                      resource={{
+                        _tag: "attachment",
+                        attachmentId: file.id,
+                        fileName: file.name,
+                        mimeType: file.mimeType,
+                        disposition: "inline",
+                      }}
+                      onOpen={() => ctx.onFileOpen(file)}
+                    />
+                    <SentMediaStatus threadRef={ctx.threadRef} attachmentId={file.id} />
+                  </div>
                 ))}
               </div>
             ) : null}

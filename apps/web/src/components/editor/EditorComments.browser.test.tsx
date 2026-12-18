@@ -32,6 +32,7 @@ import {
   requestPlayerSeek,
   subscribePlayerSeek,
   useEditPlayerStore,
+  useSpeechModelRequests,
 } from "../../editor/editStore";
 import type { MediaLibraryState } from "../../state/media";
 
@@ -160,7 +161,9 @@ import { VideoCommentChip } from "./VideoCommentChip";
 import { applyThemePalette, brandThemeTokenVariables } from "../../themePalette";
 import { BROWSER_ADD_MEDIA_HINT } from "./addMediaHint";
 import { ComposerContextActionsContext } from "../composerContextPresentation";
-import { SPEECH_MODEL_FOLDED, SPEECH_MODEL_PROMPT } from "./SpeechModelPrompt";
+import { SPEECH_MODEL_FOLDED } from "./SpeechModelPrompt";
+
+const SPEECH_MODEL_PROMPT = /^Captions and cutting pauses need the speech model/u;
 
 const BOX = "Draw a box";
 const ARROW = "Draw an arrow";
@@ -362,6 +365,7 @@ const reset = (canvas?: Canvas) => {
   setComments([]);
   state.versions = { _tag: "loading" };
   state.speech = null;
+  useSpeechModelRequests.getState().clear(EnvironmentId.make("env-1"));
   state.thread = null;
   useComposerDraftStore.setState({ draftsByThreadKey: {} });
   burn.hold = null;
@@ -1384,6 +1388,7 @@ describe("Editor comments", () => {
       consent: "unasked",
       loadedProfile: null,
     } as TranscribeModelsStatus;
+    useSpeechModelRequests.getState().request(EnvironmentId.make("env-1"));
     const within = (inner: Element, outer: Element) => {
       const a = inner.getBoundingClientRect();
       const b = outer.getBoundingClientRect();
@@ -1834,6 +1839,7 @@ describe("Editor comments", () => {
           consent: "unasked",
           loadedProfile: null,
         } as TranscribeModelsStatus;
+        useSpeechModelRequests.getState().request(EnvironmentId.make("env-1"));
         const saved = view({
           frame: 0,
           note: "make this brighter",

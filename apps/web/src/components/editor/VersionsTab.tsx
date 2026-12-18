@@ -207,7 +207,7 @@ function VersionsList(props: VersionsListProps) {
             <HistoryIcon />
           </EmptyMedia>
           <EmptyTitle>No versions yet</EmptyTitle>
-          <EmptyDescription>Ask the assistant for a change, or drop a video here.</EmptyDescription>
+          <EmptyDescription>Each change you or the assistant make is saved here.</EmptyDescription>
         </EmptyHeader>
       </Empty>
     );

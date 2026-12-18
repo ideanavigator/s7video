@@ -75,9 +75,7 @@ describe("AssetsTab", () => {
   it("explains how to add clips when the project has none", async () => {
     const { screen: rendering } = renderList({});
     await using screen = await rendering;
-    await expect
-      .element(screen.getByText("Drop clips here or Add media.", { exact: false }))
-      .toBeVisible();
+    await expect.element(screen.getByText("Drop a video here or into the chat.")).toBeVisible();
     expect(screen.getByText(BROWSER_ADD_MEDIA_HINT).query()).toBeNull();
     // "Add media" is the Editor's, in its tab bar (S7V-122).
     expect(screen.getByRole("button", { name: "Add media" }).query()).toBeNull();
@@ -86,9 +84,10 @@ describe("AssetsTab", () => {
   it("says the browser hint once, and offers no drop, without the desktop app", async () => {
     const { screen: rendering } = renderList({ canAddFiles: false });
     await using screen = await rendering;
-    await expect.element(screen.getByText(BROWSER_ADD_MEDIA_HINT)).toBeVisible();
-    expect(screen.getByText(BROWSER_ADD_MEDIA_HINT).elements()).toHaveLength(1);
-    expect(screen.getByText("Drop clips here", { exact: false }).query()).toBeNull();
+    // S7V-105: the empty state names where a video goes in the browser build.
+    await expect.element(screen.getByText("Drop a video into the chat.")).toBeVisible();
+    expect(screen.getByText("Drop a video into the chat.").elements()).toHaveLength(1);
+    expect(screen.getByText("Drop a video here", { exact: false }).query()).toBeNull();
   });
 
   // S7V-122: no title, button or hint line over the clips, and no padding above them, so the
@@ -159,7 +158,7 @@ describe("AssetsTab", () => {
       .toBeVisible();
     await expect.element(screen.getByText("Preparing preview 42%")).toBeVisible();
     await expect.element(screen.getByText("Preview failed")).toBeVisible();
-    await expect.element(screen.getByRole("status").getByText("Copying cam.mov")).toBeVisible();
+    await expect.element(screen.getByRole("status").getByText("Adding cam.mov")).toBeVisible();
     await expect.element(screen.getByText("40%")).toBeVisible();
   });
 

@@ -34,8 +34,11 @@ import {
   requestPlayerSeek,
   subscribePlayerFrame,
   useMediaTranscript,
+  useSpeechModelRequests,
+  useSpeechModelStatus,
   useTranscriptionJobs,
 } from "../../editor/editStore";
+import { EditorPhraseChip } from "./EditorPhraseChip";
 import {
   buildTranscriptModel,
   samePlayback,
@@ -102,11 +105,21 @@ function Message(props: {
 }
 
 /** "Not transcribed yet", Transcribe, its progress, and the one-time model question. */
+const TRANSCRIPT_EMPTY_HINT =
+  'Say "transcribe my video", or add captions, and the words appear here.';
+
 function TranscribePrompt(props: {
   readonly projectRef: ScopedProjectRef;
   readonly mediaId: string;
 }) {
   const { environmentId, projectId } = props.projectRef;
+  const modelStatus = useSpeechModelStatus(environmentId);
+  const needsModel = modelStatus !== null && !anySpeechModelReady(modelStatus);
+  const { mediaId } = props;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opening a clip with no words is an action that needs the speech model, so the Editor's one-line notice offers it (S7V-105)
+  useEffect(() => {
+    if (needsModel && mediaId !== "") useSpeechModelRequests.getState().request(environmentId);
+  }, [needsModel, environmentId, mediaId]);
   const run = useAtomCommand(editEnvironment.transcribeRun, { reportFailure: false });
   const readStatus = useAtomCommand(editEnvironment.modelsStatus, { reportFailure: false });
   const jobs = useTranscriptionJobs(environmentId, projectId);
@@ -189,11 +202,14 @@ function TranscribePrompt(props: {
         <Message
           icon={<FileTextIcon />}
           title="Not transcribed yet"
-          description="Transcribe the clip to read what was said and jump to any word."
+          description={TRANSCRIPT_EMPTY_HINT}
         >
-          <Button size="sm" variant="outline" onClick={() => void transcribe()}>
-            Transcribe
-          </Button>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <EditorPhraseChip phrase="Transcribe my video" />
+            <Button size="sm" variant="outline" onClick={() => void transcribe()}>
+              Transcribe
+            </Button>
+          </div>
           {failure === null ? null : (
             <p role="alert" className="text-destructive-foreground text-sm">
               {failure}
@@ -210,6 +226,7 @@ function TranscribePrompt(props: {
           onUse={(found) => void downloadModel(found.model, found.reuse)}
           hideFound={model.reuseRefused}
           onCancelDownload={model.cancel}
+          onClose={() => setAsking(null)}
           onDismiss={() => {
             setAsking(null);
             void model.notNow();

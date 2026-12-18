@@ -146,7 +146,10 @@ export function ModelDownloadDialog(props: {
   readonly onUse?: (found: FoundModel) => void;
   readonly hideFound?: boolean;
   readonly onCancelDownload: () => void;
+  /** "Not now". */
   readonly onDismiss: () => void;
+  /** Esc, the X or a click outside; without it they count as "Not now". */
+  readonly onClose?: () => void;
 }) {
   const [model, setModel] = useState<TranscribeModel>(props.status.recommended);
   const size = formatGigabytes(props.status.profiles[model].sizeBytes);
@@ -156,7 +159,7 @@ export function ModelDownloadDialog(props: {
     <Dialog
       open={props.open}
       onOpenChange={(open) => {
-        if (!open && state.phase !== "downloading") props.onDismiss();
+        if (!open && state.phase !== "downloading") (props.onClose ?? props.onDismiss)();
       }}
     >
       <DialogPopup className="sm:max-w-md">
