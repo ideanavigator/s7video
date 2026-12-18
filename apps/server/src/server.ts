@@ -618,8 +618,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
 // Export and transcription resolve projects and their edit documents, so they sit above both;
 // imports and the project-media asset route share one library (S7V-025).
 // Libraries copy music and sound into projects through the media import (S7V-150).
-// Video project summaries, posters and New video project (S7V-149) link libraries and draw frames.
-// Clips sent in a video project's chat go to Media as the message is sent (S7V-105).
+// Video projects (S7V-149) and clips sent in their chats (S7V-105) also go through the library.
 const layerLibraries = Layer.mergeAll(VideoProjectService.layer, SentMediaImport.layer).pipe(
   Layer.provideMerge(LibraryService.layer),
   Layer.provideMerge(MediaLibraryService.layer),
