@@ -9,9 +9,10 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { foldSearchQuery, scoreSearchTerms, type SearchRange } from "@t3tools/shared/paletteSearch";
 
 import {
+  newestChatFirst,
+  openableChats,
   projectKeyOf,
   recentChatKey,
-  selectChats,
   type RecentChatInput,
 } from "../sidebar/EditorSidebar.logic";
 
@@ -33,16 +34,10 @@ export function selectSearchChats<T extends SearchChatInput>(input: {
   readonly delegatedUnderParent: ReadonlySet<string>;
   readonly within: ReadonlySet<string> | null;
 }): T[] {
-  const { pinned, recents } = selectChats(input);
   const within = input.within;
-  return [...pinned, ...recents]
+  return openableChats(input)
     .filter((thread) => within === null || within.has(projectKeyOf(thread)))
-    .toSorted(
-      (left, right) =>
-        chatActivityAt(right) - chatActivityAt(left) ||
-        Date.parse(right.createdAt) - Date.parse(left.createdAt) ||
-        (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
-    );
+    .toSorted(newestChatFirst);
 }
 
 /** When the editor last wrote in the chat (else when it last changed), as the sidebar sorts. */

@@ -53,7 +53,7 @@ import {
   useAllEnvironmentProjectSnapshotsReady,
   useDelegatedUnderParent,
   useProjects,
-  useVisibleThreadShells,
+  useQuietThreadShells,
 } from "../../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { useMediaSearch, type EnvironmentMediaMatch } from "../../state/mediaSearch";
@@ -100,8 +100,9 @@ export function SearchDialog() {
   useSearchMount();
   const open = useSearchStore((state) => state.open);
   const session = useSearchStore((state) => state.session);
-  // Set when a result opened something: the destination owns focus then, not the opener.
-  const navigated = useRef(false);
+  // The session in which a result opened something: the destination owns focus then, not the
+  // opener. Keyed by session, so the next open returns focus to its own opener again.
+  const navigatedSession = useRef<number | null>(null);
   return (
     <CommandDialog
       open={open}
@@ -117,7 +118,7 @@ export function SearchDialog() {
           data-command-palette="true"
           data-testid="search-dialog"
           finalFocus={() => {
-            if (navigated.current) return false;
+            if (navigatedSession.current === session) return false;
             return searchOpener() ?? true;
           }}
           onBackdropPointerDown={closeSearch}
@@ -125,11 +126,8 @@ export function SearchDialog() {
           <SearchContent
             key={session}
             onNavigate={() => {
-              navigated.current = true;
+              navigatedSession.current = session;
               closeSearch();
-            }}
-            onReset={() => {
-              navigated.current = false;
             }}
           />
         </CommandDialogPopup>
@@ -210,13 +208,15 @@ function LoadMoreSentinel(props: { readonly onVisible: () => void }) {
   return <span ref={ref} aria-hidden className="size-0" />;
 }
 
-function SearchContent(props: { readonly onNavigate: () => void; readonly onReset: () => void }) {
+function SearchContent(props: { readonly onNavigate: () => void }) {
   const router = useRouter();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
-  const threads = useVisibleThreadShells();
+  // Held through streaming ticks, as the sidebar's lists are: a reply being written does not
+  // redraw Search.
+  const threads = useQuietThreadShells();
   const delegatedUnderParent = useDelegatedUnderParent();
   const projects = useProjects();
   const groups = useSidebarProjectGroups().filter((group) => !group.archived);
@@ -274,7 +274,10 @@ function SearchContent(props: { readonly onNavigate: () => void; readonly onRese
   const listedChats = chats.filter(olderShelf.isListed);
   useOlderSettledShelfGrowth(olderShelf, listedChats);
 
-  const messageSearch = useConnectedThreadSearch(filter === "chats" ? query : "");
+  const messageSearch = useConnectedThreadSearch(
+    filter === "chats" ? query : "",
+    within?.map((ref) => ref.projectId),
+  );
   const media = useMediaSearch({
     enabled: filter === "media",
     environmentIds: connectedIds,
@@ -317,14 +320,8 @@ function SearchContent(props: { readonly onNavigate: () => void; readonly onRese
   const openMedia = (match: EnvironmentMediaMatch) => {
     const project = projectByKey.get(`${match.environmentId}:${match.projectId}`);
     const chat = newestChatOf(everyChat, match);
-    requestEditorMedia({
-      projectKey: scopedProjectKey({
-        environmentId: match.environmentId,
-        projectId: match.projectId,
-      }),
-      mediaId: match.mediaId,
-    });
     if (chat === undefined) {
+      // No chat holds an Editor to show the clip in; the project page is the way in.
       if (project !== undefined) openProject(projectPageKeyOf(project));
       return;
     }
@@ -332,7 +329,17 @@ function SearchContent(props: { readonly onNavigate: () => void; readonly onRese
       const threadRef = scopeThreadRef(chat.environmentId, chat.id);
       void router
         .navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(threadRef) })
-        .then(() => useRightPanelStore.getState().openEditor(threadRef, chat.projectId));
+        .then(() => {
+          useRightPanelStore.getState().openEditor(threadRef, chat.projectId);
+          // Asked only now, so the Editor of the chat Search left cannot take it on the way out.
+          requestEditorMedia({
+            projectKey: scopedProjectKey({
+              environmentId: match.environmentId,
+              projectId: match.projectId,
+            }),
+            mediaId: match.mediaId,
+          });
+        });
     });
   };
 
@@ -381,14 +388,18 @@ function SearchContent(props: { readonly onNavigate: () => void; readonly onRese
     };
   };
 
-  const moreItem = (label: string, onMore: () => void): CommandPaletteActionItem => ({
+  const moreItem = (
+    label: string,
+    onMore: () => void,
+    options: { readonly onScroll: boolean } = { onScroll: true },
+  ): CommandPaletteActionItem => ({
     kind: "action",
     value: MORE_VALUE,
     searchTerms: [],
     title: (
       <span className="text-muted-foreground">
         {label}
-        <LoadMoreSentinel onVisible={onMore} />
+        {options.onScroll ? <LoadMoreSentinel onVisible={onMore} /> : null}
       </span>
     ),
     icon: <ChevronDownIcon className={ITEM_ICON_CLASS} />,
@@ -411,16 +422,21 @@ function SearchContent(props: { readonly onNavigate: () => void; readonly onRese
       const hasMore =
         listedChats.length > visibleCount ||
         olderShelf.loading ||
+        olderShelf.failed ||
         olderShelf.unloadedCount(chats) > 0;
       if (hasMore && dayGroups.length > 0) {
         dayGroups.push({
           value: "more",
           label: "",
           items: [
-            moreItem(olderShelf.loading ? "Loading older chats…" : "Show older chats", () => {
-              // One page at a time: the next waits until the chats asked for have loaded.
-              if (!olderShelf.loading) showNextPage();
-            }),
+            olderShelf.failed
+              ? moreItem("Couldn't load older chats. Try again", olderShelf.retry, {
+                  onScroll: false,
+                })
+              : moreItem(olderShelf.loading ? "Loading older chats…" : "Show older chats", () => {
+                  // One page at a time: the next waits until the chats asked for have loaded.
+                  if (!olderShelf.loading) showNextPage();
+                }),
           ],
         });
       }
@@ -494,20 +510,23 @@ function SearchContent(props: { readonly onNavigate: () => void; readonly onRese
     (filter === "media" && media.isLoading && media.matches.length === 0);
   const searchingMessages = filter === "chats" && !browsing && messageSearch.isPending;
 
-  const emptyMessage = browsing
-    ? filter === "chats"
-      ? projectFilter
-        ? `No chats in ${projectFilter.displayName} yet.`
-        : "Your chats from every project will show here."
-      : filter === "projects"
-        ? "No projects yet."
-        : projectFilter
-          ? `No media in ${projectFilter.displayName} yet.`
-          : "No media in your projects yet."
-    : // Until every message search answers, nothing is said not to match.
-      searchingMessages
-      ? "Searching chats…"
-      : `No ${NOUN[filter]} match “${trimmed}”.`;
+  const mediaFailed = filter === "media" && media.failed;
+  const emptyMessage = mediaFailed
+    ? "Couldn't search media. Check that the app is up to date, then try again."
+    : browsing
+      ? filter === "chats"
+        ? projectFilter
+          ? `No chats in ${projectFilter.displayName} yet.`
+          : "Your chats from every project will show here."
+        : filter === "projects"
+          ? "No projects yet."
+          : projectFilter
+            ? `No media in ${projectFilter.displayName} yet.`
+            : "No media in your projects yet."
+      : // Until every message search answers, nothing is said not to match.
+        searchingMessages
+        ? "Searching chats…"
+        : `No ${NOUN[filter]} match “${trimmed}”.`;
 
   const changeFilter = (next: SearchFilter) => {
     setFilter(next);
@@ -528,17 +547,24 @@ function SearchContent(props: { readonly onNavigate: () => void; readonly onRese
       footerTrailing={
         searchingMessages ? (
           <span className="text-muted-foreground text-xs">Searching messages…</span>
+        ) : filter === "media" && media.truncated ? (
+          <span className="text-muted-foreground text-xs">
+            Showing the first matches. Type more to narrow them.
+          </span>
         ) : null
       }
       inputAccessory={
-        <div className="absolute inset-y-0 end-3 flex items-center">
-          <ProjectFilterMenu
-            groups={groups}
-            value={projectFilterKey}
-            current={projectFilter}
-            onChange={changeProjectFilter}
-          />
-        </div>
+        // Projects lists projects, so a one-project filter has nothing to narrow there.
+        filter === "projects" ? undefined : (
+          <div className="absolute inset-y-0 end-3 flex items-center">
+            <ProjectFilterMenu
+              groups={groups}
+              value={projectFilterKey}
+              current={projectFilter}
+              onChange={changeProjectFilter}
+            />
+          </div>
+        )
       }
       inputProps={{
         placeholder: "Search chats, projects and media…",
@@ -549,7 +575,6 @@ function SearchContent(props: { readonly onNavigate: () => void; readonly onRese
         setHighlighted(typeof value === "string" ? value : null);
       }}
       onValueChange={(value) => {
-        props.onReset();
         setQuery(value);
         setVisibleCount(SEARCH_PAGE_SIZE);
         setHighlighted(null);
@@ -583,7 +608,7 @@ function SearchContent(props: { readonly onNavigate: () => void; readonly onRese
       ) : resultGroups.length === 0 ? (
         <div className="flex flex-col items-center gap-3 py-10 text-center text-sm text-muted-foreground">
           <p data-testid="search-empty">{emptyMessage}</p>
-          {projectFilter !== null && !searchingMessages ? (
+          {projectFilter !== null && filter !== "projects" && !searchingMessages && !mediaFailed ? (
             <Button size="sm" variant="outline" onClick={() => changeProjectFilter(ALL_PROJECTS)}>
               Search all projects
             </Button>

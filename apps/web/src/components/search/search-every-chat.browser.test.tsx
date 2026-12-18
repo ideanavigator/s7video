@@ -49,6 +49,8 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 const SPRING = fakeProject("project-spring", "Spring launch film", { colour: 1 });
 const FOUNDER = fakeProject("project-founder", "Founder interview", { colour: 2 });
 const TEASER = fakeProject("project-teaser", "Product teaser", { colour: 3 });
+// A project with a clip and no chat yet.
+const BRAND = fakeProject("project-brand", "Brand kit", { colour: 4 });
 
 // Day groups follow the local calendar, so the clock is fixed at noon on a local day.
 const MIDNIGHT = new Date(2026, 11, 18).getTime();
@@ -93,7 +95,7 @@ const installChats = (): Disposable => {
 
 const installSearchEnvironment = () =>
   installFakeEnvironment(CHATS, {
-    projects: [SPRING, FOUNDER, TEASER],
+    projects: [SPRING, FOUNDER, TEASER, BRAND],
     messages: [
       {
         threadId: ThreadId.make("chat-aika"),
@@ -114,6 +116,12 @@ const installSearchEnvironment = () =>
         mediaId: EditId.make("b-roll"),
         label: "b-roll street.mp4",
         kind: "video",
+      },
+      {
+        projectId: BRAND.id,
+        mediaId: EditId.make("brand-logo"),
+        label: "Brand logo.png",
+        kind: "image",
       },
     ],
   });
@@ -276,6 +284,20 @@ describe("search every chat", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(dialog()).not.toBeInTheDocument();
     await expect.poll(() => document.activeElement).toBe(projectsRow.element());
+    // After a result opened a chat, the next Search still gives focus back on Esc.
+    pressModK();
+    await userEvent.keyboard("brand");
+    await expect
+      .element(dialog().getByRole("option", { name: /Captions in brand font/ }))
+      .toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(dialog()).not.toBeInTheDocument();
+    (projectsRow.element() as HTMLElement).focus();
+    pressModK();
+    await expect.element(searchInput()).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await expect.poll(() => document.activeElement).toBe(projectsRow.element());
     // ⌘K again closes it as it opened it.
     pressModK();
     await expect.element(dialog()).toBeVisible();
@@ -333,7 +355,9 @@ describe("search every chat", () => {
     await dialog().getByRole("button", { name: "Projects", exact: true }).click();
     await expect
       .poll(rowTitles)
-      .toEqual(["Founder interview", "Product teaser", "Spring launch film"]);
+      .toEqual(["Brand kit", "Founder interview", "Product teaser", "Spring launch film"]);
+    // Projects lists projects: a one-project filter has nothing to narrow there.
+    expect(dialog().getByRole("button", { name: "All projects" }).query()).toBeNull();
     await userEvent.type(searchInput(), "found");
     await expect.poll(rowTitles).toEqual(["Founder interview"]);
     await userEvent.keyboard("{Enter}");
@@ -350,7 +374,9 @@ describe("search every chat", () => {
     await using _app = screen;
     await openFromSidebar();
     await dialog().getByRole("button", { name: "Media", exact: true }).click();
-    await expect.poll(rowTitles).toEqual(["Founder Interview.mp4", "b-roll street.mp4"]);
+    await expect
+      .poll(rowTitles)
+      .toEqual(["Founder Interview.mp4", "b-roll street.mp4", "Brand logo.png"]);
     await userEvent.type(searchInput(), "interview");
     const row = dialog().getByRole("option", { name: /Founder Interview\.mp4/ });
     await expect.element(row).toBeVisible();
@@ -365,6 +391,42 @@ describe("search every chat", () => {
     await expect
       .poll(() => JSON.stringify(useRightPanelStore.getState().byThreadKey).includes("editor"))
       .toBe(true);
+  });
+
+  it("should open the project page for a clip in a project with no chat, asking nothing of an Editor", async () => {
+    using _environment = installChats();
+    settings();
+    useEditorMediaRequestStore.setState({ request: null });
+    const { screen, router } = await mountApp(threadPath("chat-notes"));
+    await using _app = screen;
+    await openFromSidebar();
+    await dialog().getByRole("button", { name: "Media", exact: true }).click();
+    await userEvent.type(searchInput(), "logo");
+    await expect.poll(rowTitles).toEqual(["Brand logo.png"]);
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => router.state.location.pathname).not.toBe(threadPath("chat-notes"));
+    expect(JSON.stringify(router.state.location.search)).toContain("project-brand");
+    // No Editor shows it now, so none may take it later.
+    expect(useEditorMediaRequestStore.getState().request).toBeNull();
+  });
+
+  it("should say so when media search fails, not that nothing matched", async () => {
+    using _environment = installChats();
+    using _failing = installFakeEnvironment(CHATS, {
+      projects: [SPRING, FOUNDER, TEASER, BRAND],
+      media: "fails",
+    });
+    settings();
+    const { screen } = await mountApp(threadPath("chat-notes"));
+    await using _app = screen;
+    await openFromSidebar();
+    await dialog().getByRole("button", { name: "Media", exact: true }).click();
+    // A query no other test asks, so no earlier answer is reused.
+    await userEvent.type(searchInput(), "rushes");
+    await expect
+      .element(dialog().getByText("Couldn't search media.", { exact: false }))
+      .toBeVisible();
+    expect(dialog().getByText("No media match", { exact: false }).query()).toBeNull();
   });
 
   it("project filter should limit chats to one project and Search all projects clears it", async () => {

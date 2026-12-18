@@ -22,6 +22,10 @@ export interface EnvironmentMediaMatch extends MediaSearchMatch {
 interface MediaSearchState {
   readonly matches: ReadonlyArray<EnvironmentMediaMatch>;
   readonly isLoading: boolean;
+  /** An environment could not search (an error, or a server without media search). */
+  readonly failed: boolean;
+  /** An environment had more matches than it sent. */
+  readonly truncated: boolean;
 }
 
 type MediaSearchKey = readonly [
@@ -30,7 +34,12 @@ type MediaSearchKey = readonly [
   { readonly [environmentId: string]: ReadonlyArray<ProjectId> } | null,
 ];
 
-const NOTHING: MediaSearchState = { matches: [], isLoading: false };
+const NOTHING: MediaSearchState = {
+  matches: [],
+  isLoading: false,
+  failed: false,
+  truncated: false,
+};
 const NOTHING_ATOM = Atom.make(NOTHING).pipe(Atom.withLabel("web:media-search:none"));
 
 const mediaSearchAtom = Atom.family((key: string) =>
@@ -38,6 +47,8 @@ const mediaSearchAtom = Atom.family((key: string) =>
     const [environmentIds, query, scope] = JSON.parse(key) as MediaSearchKey;
     const matches: EnvironmentMediaMatch[] = [];
     let isLoading = false;
+    let failed = false;
+    let truncated = false;
     for (const environmentId of environmentIds) {
       const projectIds = scope?.[environmentId];
       const result = get(
@@ -47,12 +58,14 @@ const mediaSearchAtom = Atom.family((key: string) =>
         }),
       );
       isLoading ||= result.waiting || AsyncResult.isInitial(result);
+      failed ||= AsyncResult.isFailure(result);
       const value = AsyncResult.getOrElse(result, () => null);
       if (value !== null) {
         matches.push(...value.matches.map((match) => ({ ...match, environmentId })));
+        truncated ||= value.truncated;
       }
     }
-    return { matches, isLoading };
+    return { matches, isLoading, failed, truncated };
   }).pipe(Atom.withLabel(`web:media-search:${key}`)),
 );
 
