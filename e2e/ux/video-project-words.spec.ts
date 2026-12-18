@@ -31,6 +31,7 @@ const PROJECT = "Charger reel";
 const PROMPT = "Put my clip on the timeline and make it vertical";
 const REPLY = "This turn is a video replay.";
 const SECOND_PROMPT = "Trim the end";
+const ATTACHED_CLIP = "talking-head-01.mp4";
 const SECOND_REPLY = "This second turn is a video replay too.";
 
 const sidebar = (page: Page) => page.getByRole("navigation", { name: "Projects and chats" });
@@ -97,10 +98,10 @@ test.describe("video project words UX", () => {
     await page.keyboard.press("Escape");
     await expect(composer(page)).toBeVisible();
 
-    NodeFS.copyFileSync(
-      synthesizeClip(),
-      NodePath.join(projectFolder(server.home), "showcase.mp4"),
-    );
+    const clip = synthesizeClip();
+    NodeFS.copyFileSync(clip, NodePath.join(projectFolder(server.home), "showcase.mp4"));
+    const attached = NodePath.join(server.home, ATTACHED_CLIP);
+    NodeFS.copyFileSync(clip, attached);
 
     await page.locator('[data-chat-provider-model-picker="true"]').first().click();
     await page.getByRole("option", { name: /^Video showcase\b/ }).click();
@@ -110,6 +111,9 @@ test.describe("video project words UX", () => {
     );
     await composer(page).click();
     await page.keyboard.type(PROMPT);
+    await page.locator('input[type="file"]').first().setInputFiles(attached);
+    await expect(page.getByRole("button", { name: ATTACHED_CLIP }).first()).toBeVisible();
+    await composer(page).click();
     await page.keyboard.press("Enter");
     await expect(page.getByText(REPLY)).toBeVisible({ timeout: 180_000 });
     await composer(page).click();
@@ -138,8 +142,9 @@ test.describe("video project words UX", () => {
     await expect(versions).toBeVisible();
     await expect(versions.locator('[data-version="2"]')).toBeInViewport();
 
-    // AC-5: the chat is named from the prompt.
-    await expect(recentRows(page).first()).not.toContainText("showcase.mp4");
+    // AC-5: the chat is named from the prompt, not the clip attached to it.
+    await expect(recentRows(page).first()).toContainText("Put my clip on the timeline");
+    await expect(recentRows(page).first()).not.toContainText("talking-head");
     await setup.context.close();
 
     for (const size of SIZES) {
@@ -191,18 +196,26 @@ test.describe("video project words UX", () => {
 
         await settings.getByRole("button", { name: "Developer" }).click();
         await settings.getByRole("switch", { name: "Show developer settings" }).click();
-        await expect(
-          settings
-            .getByRole("tree", { name: "Developer settings" })
-            .getByRole("treeitem", { name: "Diffs" }),
-        ).toBeVisible();
+        const diffs = settings
+          .getByRole("tree", { name: "Developer settings" })
+          .getByRole("treeitem", { name: "Diffs" });
+        await expect(diffs).toBeVisible();
         await shot(view, "settings-developer-open");
+        // With the switch on, the Developer list stays open from page to page.
+        await diffs.click();
+        await expect(settings.getByRole("button", { name: "Developer" })).toHaveAttribute(
+          "aria-expanded",
+          "true",
+        );
 
         // AC-6: the switch is remembered across a reload, then put back for the next run.
         await view.reload();
         // The reload reopens Settings at its page, behind the app's splash screen.
         await expect(settings).toBeVisible({ timeout: 60_000 });
-        await settings.getByRole("button", { name: "Developer" }).click();
+        await expect(settings.getByRole("button", { name: "Developer" })).toHaveAttribute(
+          "aria-expanded",
+          "true",
+        );
         const showDeveloper = settings.getByRole("switch", { name: "Show developer settings" });
         await expect(showDeveloper).toBeChecked();
         await showDeveloper.click();

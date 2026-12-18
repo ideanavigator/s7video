@@ -102,9 +102,16 @@ export function videoWorkedForLabel(elapsedMs: number | null, stopped: boolean):
   return stopped ? `You stopped after ${duration}` : `Worked for ${duration}`;
 }
 
-/** Video tools that only read: they never make a version. */
-const READ_ONLY_VIDEO_TOOLS = new Set([
+/** A steered turn's later part: "Continued for 5 s", in the same whole seconds. */
+export function videoContinuedForLabel(elapsedMs: number | null): string {
+  if (elapsedMs === null) return "Continued";
+  return `Continued for ${formatVideoSeconds(Math.max(1, Math.round(elapsedMs / 1000)))}`;
+}
+
+/** Video tools that never make a version: they read, or mark a comment. */
+const NO_VERSION_VIDEO_TOOLS = new Set([
   "video_comment_picture",
+  "video_comment_resolve",
   "video_comments",
   "video_edit_read",
   "video_export",
@@ -147,7 +154,7 @@ function isVideoEditEntry(
   entry: Pick<WorkLogEntry, "structuredPayload" | "toolData" | "toolLifecycleStatus">,
 ): boolean {
   const name = videoToolNameOf(entry);
-  return name !== null && !failed(entry) && !READ_ONLY_VIDEO_TOOLS.has(baseToolName(name));
+  return name !== null && !failed(entry) && !NO_VERSION_VIDEO_TOOLS.has(baseToolName(name));
 }
 
 /** A tool group's line in a video project: edits counted, never files or commands. */

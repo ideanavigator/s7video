@@ -77,8 +77,10 @@ import {
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import {
   type VideoWorkLog,
+  lengthChangeLabel,
   videoFoldLabel,
   videoToolGroupSummary,
+  videoContinuedForLabel,
   videoWorkedForLabel,
 } from "../../editor/videoWorkLog";
 
@@ -566,6 +568,8 @@ type MessagesTimelineRowContent =
       createdAt: string;
       runId: RunId;
       label: string;
+      /** A video turn's "14 s shorter", the end of `label` that stays visible when it's cut. */
+      lengthChange?: string;
       expanded: boolean;
     }
   | {
@@ -726,6 +730,8 @@ interface TurnFold {
   label: string;
   /** The whole turn's time and whether it was stopped, for a video project's own words. */
   turn?: { readonly elapsedMs: number | null; readonly stopped: boolean };
+  /** A steered segment's own time, for a video project's whole seconds. */
+  continuedMs?: number | null;
 }
 
 interface SupersededAttemptFold {
@@ -1223,6 +1229,7 @@ function deriveTurnFolds(input: {
         hiddenEntryIds: segmentHiddenIds(entries),
         entryIds: new Set(entries.map((entry) => entry.id)),
         label: segmentMs !== null ? `Continued for ${formatDuration(segmentMs)}` : "Continued",
+        continuedMs: segmentMs,
       });
     }
   }
@@ -1230,13 +1237,20 @@ function deriveTurnFolds(input: {
 }
 
 /** A video project's fold row names what changed in the video; a code project's keeps its time. */
-function turnFoldLabel(fold: TurnFold, videoWorkLog: VideoWorkLog | null): string {
-  if (videoWorkLog === null || fold.turn === undefined) return fold.label;
+function turnFoldLabel(
+  fold: TurnFold,
+  videoWorkLog: VideoWorkLog | null,
+): { readonly label: string; readonly lengthChange?: string } {
+  if (videoWorkLog === null) return { label: fold.label };
+  if (fold.continuedMs !== undefined) return { label: videoContinuedForLabel(fold.continuedMs) };
+  if (fold.turn === undefined) return { label: fold.label };
   const versions = videoWorkLog.versionsByRunId.get(fold.runId);
-  return (
-    (versions === undefined ? null : videoFoldLabel(versions, videoWorkLog.fps)) ??
-    videoWorkedForLabel(fold.turn.elapsedMs, fold.turn.stopped)
-  );
+  const changed = versions === undefined ? null : videoFoldLabel(versions, videoWorkLog.fps);
+  if (changed === null) {
+    return { label: videoWorkedForLabel(fold.turn.elapsedMs, fold.turn.stopped) };
+  }
+  const length = lengthChangeLabel(versions!, videoWorkLog.fps);
+  return length === null ? { label: changed } : { label: changed, lengthChange: length };
 }
 
 function attachTrailingToolGroupsToAssistant(
@@ -1746,7 +1760,7 @@ export function deriveMessagesTimelineRows(input: {
         ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
         createdAt: turnFold.createdAt,
         runId: turnFold.runId,
-        label: turnFoldLabel(turnFold, input.videoWorkLog ?? null),
+        ...turnFoldLabel(turnFold, input.videoWorkLog ?? null),
         expanded: input.expandedRunIds?.has(turnFold.runId) ?? false,
       });
     }

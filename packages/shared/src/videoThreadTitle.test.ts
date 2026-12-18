@@ -30,6 +30,15 @@ describe("videoThreadTitleText", () => {
     ).toBe("follow up on Intro cut please");
   });
 
+  it("keeps ordinary words that share letters with a clip's name", () => {
+    expect(videoThreadTitleText("remove the mistakes from take.mp4", ["take.mp4"])).toBe(
+      "remove the mistakes from",
+    );
+    expect(videoThreadTitleText("add music under the intro", ["music.mp3"])).toBe(
+      "add music under the intro",
+    );
+  });
+
   it("is empty when the message is only the clip", () => {
     expect(videoThreadTitleText(`[${clip}](t3-context://v1/file/clip)`, [clip])).toBe("");
   });
@@ -41,7 +50,10 @@ describe("titleNamesAttachment", () => {
     expect(titleNamesAttachment("Put my video on the timeline", [clip])).toBe(false);
   });
 
-  it("ignores stems too short to be a name", () => {
+  it("ignores stems that read as ordinary words, and parts of words", () => {
     expect(titleNamesAttachment("A cut for the ad", ["a.mp4"])).toBe(false);
+    expect(titleNamesAttachment("Remove the mistakes", ["take.mp4"])).toBe(false);
+    expect(titleNamesAttachment("Music under the intro", ["music.mp3"])).toBe(false);
+    expect(titleNamesAttachment("Trim take.mp4", ["take.mp4"])).toBe(true);
   });
 });

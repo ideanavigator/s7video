@@ -88,3 +88,23 @@ it("shows the editor's pages and keeps Developer closed until its switch is on (
   await expect.element(developerTree.getByRole("treeitem", { name: "Keybindings" })).toBeVisible();
   expect(getClientSettings().showDeveloperSettings).toBe(true);
 });
+
+it("opens Developer on every page while its switch is on (S7V-103)", async () => {
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, showDeveloperSettings: true });
+  await using _screen = await render(
+    <SidebarProvider defaultOpen>
+      <SettingsSidebarNav pathname="/settings/appearance" />
+    </SidebarProvider>,
+    { router: "/settings/appearance" },
+  );
+  await expect
+    .element(page.getByRole("button", { name: "Developer" }))
+    .toHaveAttribute("aria-expanded", "true");
+  await expect
+    .element(
+      page
+        .getByRole("tree", { name: "Developer settings" })
+        .getByRole("treeitem", { name: "Diffs" }),
+    )
+    .toBeVisible();
+});

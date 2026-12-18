@@ -94,7 +94,11 @@ describe("video project chat log", () => {
       threadId,
       fps,
     );
-    expect(foldLabel(rows(turn, log))).toBe("Removed 14 s of silence in 27 cuts · 14 s shorter");
+    const fold = rows(turn, log).find((row) => row.kind === "turn-fold");
+    expect(fold).toMatchObject({
+      label: "Removed 14 s of silence in 27 cuts · 14 s shorter",
+      lengthChange: "14 s shorter",
+    });
   });
 
   it("joins two versions of one turn and leaves out an unchanged length", () => {
@@ -121,6 +125,27 @@ describe("video project chat log", () => {
   it("keeps 'Worked for' in whole seconds when the turn made no version", () => {
     const log = buildVideoWorkLog([], threadId, fps);
     expect(foldLabel(rows(turn, log))).toBe("Worked for 5 s");
+  });
+
+  it("says 'Continued for' in whole seconds after a steer", () => {
+    const steer = message("steer", 1, "user");
+    const steered = [
+      message("prompt", 0, "user"),
+      work("before", 0.5),
+      {
+        ...steer,
+        message: {
+          ...(steer as Extract<TimelineEntry, { kind: "message" }>).message,
+          inputIntent: "steer",
+        },
+      } as TimelineEntry,
+      work("after", 4.3),
+      message("final", 5, "assistant"),
+    ];
+    const labels = rows(steered, buildVideoWorkLog([], threadId, fps))
+      .filter((row) => row.kind === "turn-fold")
+      .map((row) => row.label);
+    expect(labels).toEqual(["Worked for 5 s", "Continued for 4 s"]);
   });
 
   it("leaves out another chat's versions", () => {

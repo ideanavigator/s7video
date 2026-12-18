@@ -226,7 +226,7 @@ function EditorSettingsNav({
   const onDeveloperPage = DEVELOPER_NAV_GROUPS.some((group) =>
     group.paths.some((to) => isActiveSection(activePath, to)),
   );
-  const [developerOpen, setDeveloperOpen] = useState(onDeveloperPage);
+  const [developerOpen, setDeveloperOpen] = useState(onDeveloperPage || developerOn);
   const labelClass = cn(!compactSearchOpen && "max-md:sr-only");
   return (
     <>

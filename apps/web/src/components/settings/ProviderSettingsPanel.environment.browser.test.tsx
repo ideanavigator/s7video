@@ -363,6 +363,29 @@ describe("EnvironmentProviderSettings routing", () => {
   });
 });
 
+describe("EnvironmentProviderSettings in the editor shell (S7V-103)", () => {
+  it("keeps sign-in and puts Runtime, Environment and Models under Developer", async () => {
+    await setup();
+    await setProviders([{ ...provider(), auth: { status: "unauthenticated" } }]);
+    const heading = (name: string) => page.getByRole("heading", { name, exact: true });
+    {
+      await using _screen = await render(panel({ targetInstanceId: codexId }));
+      await expect.element(heading("Environment")).toBeInTheDocument();
+      await expect.element(heading("Models")).toBeInTheDocument();
+    }
+    shell.editor = true;
+    try {
+      await using _screen = await render(panel({ targetInstanceId: codexId }));
+      await expect.element(page.getByText("Display name", { exact: true })).toBeVisible();
+      expect(heading("Runtime").query()).toBeNull();
+      expect(heading("Environment").query()).toBeNull();
+      expect(heading("Models").query()).toBeNull();
+    } finally {
+      shell.editor = false;
+    }
+  });
+});
+
 describe("EnvironmentProviderSettings health check interval", () => {
   it("commits interval drafts and allows retrying rejected edits", async () => {
     await setup();

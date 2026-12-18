@@ -6,7 +6,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useVersionRequestStore } from "../../editor/versionRequest";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useThreadShell } from "../../state/entities";
-import { InlineButton } from "../ui/button";
+import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 /** "→ v12" on a video tool's row: opens the Editor's Versions with that version in view (S7V-103). */
@@ -21,7 +21,9 @@ export function VersionMarkButton(props: {
     <Tooltip>
       <TooltipTrigger
         render={
-          <InlineButton
+          <Button
+            variant="ghost"
+            size="compact"
             aria-label={label}
             onClick={(event) => {
               event.stopPropagation();

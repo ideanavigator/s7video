@@ -10,8 +10,8 @@ const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\
 
 const stemOf = (name: string) => name.replace(/\.[a-z0-9]{1,8}$/iu, "");
 
-/** A name's stem counts only when it is long enough not to match ordinary words. */
-const MIN_STEM_CHARS = 4;
+/** A stem counts only when it reads as a file name, not an ordinary word like "take" or "music". */
+const looksLikeFileName = (stem: string) => /[\d_-]/u.test(stem);
 
 const namesToHide = (attachmentNames: ReadonlyArray<string>) =>
   [
@@ -19,12 +19,15 @@ const namesToHide = (attachmentNames: ReadonlyArray<string>) =>
       attachmentNames.flatMap((name) => {
         const trimmed = name.trim();
         const stem = stemOf(trimmed);
-        return [trimmed, ...(stem.length >= MIN_STEM_CHARS ? [stem] : [])].filter(
+        return [trimmed, ...(looksLikeFileName(stem) ? [stem] : [])].filter(
           (candidate) => candidate.length > 0,
         );
       }),
     ),
   ].sort((left, right) => right.length - left.length);
+
+const wholeWord = (name: string, flags: string) =>
+  new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegExp(name)}(?![\\p{L}\\p{N}_])`, flags);
 
 /** The prompt's own words, for a video project's chat title. */
 export function videoThreadTitleText(text: string, attachmentNames: ReadonlyArray<string>): string {
@@ -37,13 +40,12 @@ export function videoThreadTitleText(text: string, attachmentNames: ReadonlyArra
       : reference.label,
   );
   for (const name of names) {
-    prose = prose.replace(new RegExp(escapeRegExp(name), "giu"), "");
+    prose = prose.replace(wholeWord(name, "giu"), "");
   }
   return prose.trim().replace(/\s+/gu, " ");
 }
 
 /** Whether a generated title still names one of the attachments. */
 export function titleNamesAttachment(title: string, attachmentNames: ReadonlyArray<string>) {
-  const lower = title.toLowerCase();
-  return namesToHide(attachmentNames).some((name) => lower.includes(name.toLowerCase()));
+  return namesToHide(attachmentNames).some((name) => wholeWord(name, "iu").test(title));
 }

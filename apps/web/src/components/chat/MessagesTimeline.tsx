@@ -1646,6 +1646,10 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
   const { loading, error, toggle } = useDeferredWorkLoading(row, () =>
     ctx.onToggleTurnFold(row.runId),
   );
+  const lengthTail =
+    row.lengthChange !== undefined && row.label.endsWith(` · ${row.lengthChange}`)
+      ? ` · ${row.lengthChange}`
+      : null;
 
   return (
     <div className="group/timeline-row border-b border-border/60 pb-2 pe-0.5 pt-1">
@@ -1666,11 +1670,14 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
                 setTruncated(event.currentTarget.scrollWidth > event.currentTarget.clientWidth)
               }
             >
-              {row.label}
+              {lengthTail === null ? row.label : row.label.slice(0, -lengthTail.length)}
               {error ? ` · ${error}` : ""}
             </TooltipTrigger>
             {truncated ? <TooltipPopup side="top">{row.label}</TooltipPopup> : null}
           </Tooltip>
+          {lengthTail === null ? null : (
+            <span className="shrink-0 whitespace-pre">{lengthTail}</span>
+          )}
           <MorphIcon
             className="size-3.5 shrink-0"
             icon={row.expanded ? ChevronDown : ChevronRight}

@@ -646,7 +646,9 @@ These upstream files have small edits:
   `useAvailableSettingsSearchItems.ts` filters by the Developer switch; `NotificationSettings.tsx`
   takes optional wording; `AppearanceSettingsPanel.tsx` and `ProviderSettingsPanel.tsx` hide rows
   for programmers in the editor shell; `routes/_chat.settings.tsx` opens Editing by default;
-  `SettingsScopeSentence.tsx` lists the editor's pages as this device's.
+  `SettingsScopeSentence.tsx` lists the editor's pages as this device's and drops the scope line
+  on its quiet pages. `ProviderInstanceCard.tsx` hides Runtime, Environment, session management
+  and Models in the editor shell; `ArchivedThreadsPanel.tsx` says "chats" there.
 - `scripts/dev-replay-agent.ts` runs `tool_call` frames marked `t3DevReplayLiveCall` through the
   session's `t3-code` MCP server (`acp-mcp-call`), for the `video-showcase` scenario.
 

@@ -74,6 +74,7 @@ describe("versionForEntry", () => {
     const log = buildVideoWorkLog([version(12, 5)], threadId, null);
     expect(versionForEntry(log, toolRow(3, "video_remove_silences", "failed"))).toBeNull();
     expect(versionForEntry(log, toolRow(3, "video_edit_read"))).toBeNull();
+    expect(versionForEntry(log, toolRow(3, "video_comment_resolve"))).toBeNull();
   });
 
   it("gives no version outside a video project", () => {
