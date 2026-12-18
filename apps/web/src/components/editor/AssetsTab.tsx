@@ -310,13 +310,16 @@ export function useAssetsActions(projectRef: ScopedProjectRef) {
   const confirmImport = async (mode: MediaImportMode) => {
     const paths = request?.paths ?? [];
     setRequest(null);
-    const { failed } = await byPath.importAll(projectId, paths, mode);
-    for (const { sourcePath, message } of failed) {
-      toastManager.add({
-        type: "error",
-        title: `Couldn't add ${mediaFileName(sourcePath)}`,
-        description: message,
-      });
+    // One file at a time, each failure said as it happens; a failed file does not stop the rest.
+    for (const sourcePath of paths) {
+      const result = await byPath.importOne(projectId, sourcePath, mode);
+      if (result._tag === "failed") {
+        toastManager.add({
+          type: "error",
+          title: `Couldn't add ${mediaFileName(sourcePath)}`,
+          description: result.message,
+        });
+      }
     }
   };
 
