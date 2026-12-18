@@ -1781,6 +1781,8 @@ export default function EditorPanel(props: {
     // Escape while an input method is composing only ends the composition; the comment stays.
     if (event.key === "Escape" && commenting && !event.nativeEvent.isComposing) {
       event.preventDefault();
+      // The discard dialog opens during this press; its own Escape listener must not see it.
+      event.stopPropagation();
       void leaveComment();
       return;
     }

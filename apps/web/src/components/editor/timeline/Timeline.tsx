@@ -219,16 +219,9 @@ export function Timeline(props: {
             >
               <div className="sticky top-0 z-20 flex bg-background">
                 <div
-                  className="sticky left-0 z-30 flex shrink-0 items-center justify-end border-r border-b bg-background px-1"
+                  className="sticky left-0 z-30 shrink-0 border-r border-b bg-background"
                   style={{ width: LABELS_PX, height: TIMELINE_RULER_HEIGHT_PX }}
-                >
-                  <Tooltip>
-                    <TooltipTrigger render={<span data-timeline-key-hint="" className="flex" />}>
-                      <Kbd>T</Kbd>
-                    </TooltipTrigger>
-                    <TooltipPopup side="top">Jump to timeline (T)</TooltipPopup>
-                  </Tooltip>
-                </div>
+                />
                 <div className="relative shrink-0">
                   <TimelineRuler
                     fps={fps}
@@ -306,6 +299,21 @@ export function Timeline(props: {
                 style={{ left: LABELS_PX - 1, height: totalHeight }}
               />
             </div>
+          </div>
+          {/*
+          The T hint sits over the ruler's corner from outside the scroller: inside it, the sticky
+          track names paint over that corner once the tracks scroll (S7V-104).
+        */}
+          <div
+            className="absolute top-0 left-0 z-40 flex items-center justify-end border-r border-b bg-background px-1"
+            style={{ width: LABELS_PX, height: TIMELINE_RULER_HEIGHT_PX }}
+          >
+            <Tooltip>
+              <TooltipTrigger render={<span data-timeline-key-hint="" className="flex" />}>
+                <Kbd>T</Kbd>
+              </TooltipTrigger>
+              <TooltipPopup side="top">Jump to timeline (T)</TooltipPopup>
+            </Tooltip>
           </div>
           {/* The scroller's focus ring, drawn above its sticky ruler and track names (S7V-104). */}
           <div

@@ -7,6 +7,7 @@ import {
   type CommentId,
   CommentsError,
   type CommentShape,
+  type ConfirmDialogOptions,
   type CommentState,
   type CommentView,
   EnvironmentId,
@@ -24,6 +25,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
+import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import type { ProjectCommentsState } from "../../editor/commentStore";
 import {
   type ProjectEditState,
@@ -61,7 +63,9 @@ const commands = vi.hoisted(() => ({
   apply: vi.fn(async () => ({ _tag: "Success", value: { revision: 8 } })),
 }));
 const toasts = vi.hoisted(() => ({ add: vi.fn() }));
-const confirm = vi.hoisted(() => ({ request: vi.fn(async () => true) }));
+const confirm = vi.hoisted(() => ({
+  request: vi.fn(async (_message: string, _options?: ConfirmDialogOptions) => true),
+}));
 
 vi.mock(import("../ui/toast"), async (importOriginal) => {
   const actual = await importOriginal();
@@ -612,6 +616,43 @@ describe("Editor comments", () => {
     await expect.element(note()).toHaveValue("ni");
     await userEvent.keyboard("{Escape}");
     expect(document.querySelector("[data-testid=comment-bar]")).toBeNull();
+  });
+
+  // UX re-check: the press that opens the real discard dialog must not also close it.
+  it("keeps the real discard dialog open after Escape, and Discard leaves the comment", async () => {
+    await page.viewport(1440, 900);
+    reset();
+    const actual =
+      await vi.importActual<typeof import("../../confirmDialog")>("../../confirmDialog");
+    confirm.request.mockImplementation(
+      (message, options) => actual.requestConfirmDialog(message, options) ?? Promise.resolve(false),
+    );
+    try {
+      await using _screen = await render(
+        <>
+          {stage()}
+          <ConfirmDialogHost />
+        </>,
+        { router: false },
+      );
+      await expect.element(commentButton()).toBeVisible();
+      await pressC();
+      await expect.element(note()).toHaveFocus();
+      await userEvent.keyboard("cuts");
+      await userEvent.keyboard("{Escape}");
+      const dialog = page.getByRole("alertdialog");
+      await expect.element(dialog).toBeVisible();
+      await expect.element(dialog.getByText("Discard this comment?")).toBeVisible();
+      // Escape in the dialog keeps the comment.
+      await userEvent.keyboard("{Escape}");
+      await expect.element(dialog).not.toBeInTheDocument();
+      await expect.element(note()).toHaveValue("cuts");
+      await userEvent.keyboard("{Escape}");
+      await dialog.getByRole("button", { name: "Discard" }).click();
+      await expect.poll(() => document.querySelector("[data-testid=comment-bar]")).toBeNull();
+    } finally {
+      confirm.request.mockImplementation(async () => true);
+    }
   });
 
   it("keeps plain C and S in the Editor: the chat's type-to-focus leaves them alone", async () => {

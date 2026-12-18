@@ -659,7 +659,7 @@ The Editor's own files are s7video code. These upstream files have small edits:
 - `ui/panel-tab-close-button.tsx` takes a `size` (`roomy` is a 32 px target);
   `RightPanelTabs.tsx` uses it, with 32 px tabs, in the editor shell.
 - `chat/QueuedRunsControl.tsx`: Send now is an icon button named "Send now", like Edit beside it; the row's
-  icon buttons are 28 px, and Send now's tooltip is plain words.
+  icon buttons are 28 px, Send now's tooltip is plain words, and Edit says "chat box", not "composer".
 - `shared/thirdPartyLicenses.ts` labels the `assets` bundle "Sounds and images", so "Assets" is
   not a word in the app.
 
