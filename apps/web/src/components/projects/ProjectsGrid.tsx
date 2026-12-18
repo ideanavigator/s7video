@@ -18,7 +18,6 @@ import {
 import * as Schema from "effect/Schema";
 import { useId } from "react";
 
-import { openCommandPalette } from "../../commandPaletteBus";
 import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useProjectPin } from "../../hooks/useProjectGroupUpdate";
@@ -39,6 +38,7 @@ import { SidebarInset } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
+import { openSearch } from "../search/searchStore";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { openNewVideoProjectDialog } from "./newVideoProjectDialogStore";
 import { useOpenProjectEditor, useVideoProjectCards, type VideoProjectCard } from "./projectData";
@@ -94,7 +94,7 @@ export function ProjectsPage() {
                         size="icon"
                         variant="ghost-muted"
                         aria-label={searchShortcut ? `Search (${searchShortcut})` : "Search"}
-                        onClick={() => openCommandPalette()}
+                        onClick={openSearch}
                       />
                     }
                   >

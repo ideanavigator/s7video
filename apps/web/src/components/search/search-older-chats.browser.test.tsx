@@ -131,6 +131,8 @@ const rowTitles = () =>
 
 async function openSearch() {
   await expect.element(sidebar().getByText("Client notes on v12")).toBeVisible();
+  // The chat focuses its composer once it has loaded; wait for that, so it can't take focus later.
+  await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
   await sidebar()
     .getByRole("button", { name: /^Search/ })
     .click();
@@ -179,7 +181,9 @@ describe("search chats the shell leaves out", () => {
     await userEvent.type(searchInput(), "laughs");
     const row = dialog().getByRole("option", { name: /Wedding rough cut/ });
     await expect.element(row).toBeVisible();
-    expect(row.element().querySelector("mark")?.textContent?.toLowerCase()).toBe("laughs");
+    await expect
+      .poll(() => row.element().querySelector("mark")?.textContent?.toLowerCase())
+      .toBe("laughs");
     await userEvent.keyboard("{Enter}");
     await expect.poll(() => router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/chat-wedding`);
   });

@@ -11,6 +11,7 @@ import type { Page } from "playwright/test";
 import {
   composer,
   expect,
+  newVideoProject,
   openApp,
   screenshot,
   sendMockedTurn,
@@ -47,14 +48,9 @@ function chatRow(page: Page, title: string) {
     .filter({ hasText: title });
 }
 
-/** Creates a video project from the command palette's New video project dialog (S7V-149). */
-async function newVideoProject(page: Page): Promise<void> {
-  await page.keyboard.press("ControlOrMeta+k");
-  await page.getByRole("option", { name: "New video project" }).click();
-  const dialog = page.getByRole("dialog", { name: "New video project" });
-  await dialog.getByRole("textbox", { name: "Name" }).fill(VIDEO_PROJECT);
-  await dialog.getByRole("button", { name: "Create project" }).click();
-  await expect(dialog).toBeHidden();
+/** Creates a video project with the New video project dialog (S7V-149). */
+async function createVideoProject(page: Page): Promise<void> {
+  await newVideoProject(page, VIDEO_PROJECT);
   await expect(
     page
       .getByRole("navigation", { name: "Chat breadcrumb" })
@@ -73,7 +69,7 @@ test.describe("video project shell", () => {
     await expect(app.getByText("Ask anything.", { exact: false })).toBeVisible();
     await sendMockedTurn(app, "A code project turn");
 
-    await newVideoProject(app);
+    await createVideoProject(app);
     await expect(
       app.getByText("Tell me what to change, e.g. 'cut the pauses' or 'add captions'"),
     ).toBeVisible();

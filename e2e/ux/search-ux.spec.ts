@@ -6,10 +6,9 @@
 import type { Page } from "playwright/test";
 
 import {
-  composer,
   expect,
   openApp,
-  runPaletteCommand,
+  newVideoProject,
   screenshot,
   sendMockedTurn,
   test,
@@ -19,12 +18,7 @@ import {
   type WindowSize,
 } from "../support/test.ts";
 
-useFreshHome({
-  projects: [
-    { folder: "founder-interview", title: "Founder interview" },
-    { folder: "product-teaser", title: "Product teaser" },
-  ],
-});
+useFreshHome();
 
 const SIZES = Object.keys(WINDOW_SIZES) as WindowSize[];
 
@@ -33,9 +27,9 @@ const breadcrumb = (page: Page) => page.getByRole("navigation", { name: "Chat br
 const search = (page: Page) => page.getByTestId("search-dialog");
 const rows = (page: Page) => search(page).locator("[data-slot=command-item]");
 
-async function chatIn(page: Page, project: string, message: string): Promise<void> {
-  await runPaletteCommand(page, `New thread in ${project}`);
-  await expect(composer(page)).toBeVisible();
+/** A video project made with the New video project dialog, with a first message in its chat. */
+async function videoProjectChat(page: Page, project: string, message: string): Promise<void> {
+  await newVideoProject(page, project);
   await expect(
     breadcrumb(page).getByRole("link", { name: `Open project ${project}` }),
   ).toBeVisible();
@@ -56,10 +50,11 @@ test.describe("search UX", () => {
     network,
   }) => {
     test.setTimeout(300_000);
+    // The app opens a chat in the synthetic code project; the other two are video projects.
     const setup = await openApp(browser, { server, network, size: "large", theme: "light" });
-    await chatIn(setup.page, "Founder interview", "Make a lower-third with Aika's name");
-    await chatIn(setup.page, "Product teaser", "Swap the music for something calmer");
-    await chatIn(setup.page, "E2E project", "Remove the silences");
+    await sendMockedTurn(setup.page, "Remove the silences");
+    await videoProjectChat(setup.page, "Founder interview", "Make a lower-third with Aika's name");
+    await videoProjectChat(setup.page, "Product teaser", "Swap the music for something calmer");
     await setup.context.close();
 
     for (const size of SIZES) {
@@ -76,9 +71,9 @@ test.describe("search UX", () => {
         await expect(search(page).getByText("Today", { exact: true })).toBeVisible();
         await expect(rows(page)).toHaveCount(3);
         for (const [index, project] of [
-          "E2E project",
           "Product teaser",
           "Founder interview",
+          "E2E project",
         ].entries()) {
           await expect(rows(page).nth(index).locator("[data-search-project]")).toHaveAttribute(
             "data-search-project",

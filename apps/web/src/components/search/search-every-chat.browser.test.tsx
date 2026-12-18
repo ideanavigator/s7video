@@ -189,6 +189,8 @@ function pressModK() {
 async function openFromSidebar() {
   // Once the shell has loaded, Recents lists the newest chat.
   await expect.element(sidebar().getByText("Client notes on v12")).toBeVisible();
+  // The chat focuses its composer once it has loaded; wait for that, so it can't take focus later.
+  await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
   await sidebar()
     .getByRole("button", { name: /^Search/ })
     .click();
@@ -262,7 +264,10 @@ describe("search every chat", () => {
     await expect.element(row.getByText("Founder interview")).toBeVisible();
     // The word is highlighted in what was said.
     await expect.element(row.getByText("You:")).toBeVisible();
-    expect(row.element().querySelector("mark")?.textContent?.toLowerCase()).toBe("lower");
+    // Polled: the row may first show the match for a shorter prefix still being typed.
+    await expect
+      .poll(() => row.element().querySelector("mark")?.textContent?.toLowerCase())
+      .toBe("lower");
     await userEvent.keyboard("{Enter}");
     await expect.poll(() => router.state.location.pathname).toBe(threadPath("chat-aika"));
     await expect.element(dialog()).not.toBeInTheDocument();
@@ -273,6 +278,8 @@ describe("search every chat", () => {
     settings();
     const { screen } = await mountApp(threadPath("chat-notes"));
     await using _app = screen;
+    // The chat focuses its composer once it has loaded; wait for that, so it can't take focus later.
+    await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
     const projectsRow = sidebar().getByRole("link", { name: "Projects", exact: true });
     await expect.element(projectsRow).toBeVisible();
     (projectsRow.element() as HTMLElement).focus();
@@ -314,11 +321,15 @@ describe("search every chat", () => {
     // Its own backdrop, as T3 Code's palette has: Search is not nested in the palette's dialog.
     const backdrop = document.querySelector<HTMLElement>("[data-slot=command-dialog-backdrop]");
     expect(backdrop).not.toBeNull();
-    // Tab pressed fast, many times over, stays in Search.
-    await userEvent.keyboard("{Tab}".repeat(12));
-    expect(dialog().element().contains(document.activeElement)).toBe(true);
-    await userEvent.keyboard("{Shift>}{Tab}{Tab}{Tab}{Tab}{Tab}{/Shift}");
-    expect(dialog().element().contains(document.activeElement)).toBe(true);
+    // Tab, many times over and both ways, stays in Search. Base UI's focus guards send focus back
+    // in, so each press is checked once it has settled.
+    for (const key of [
+      ...Array.from({ length: 12 }, () => "{Tab}"),
+      ...Array.from({ length: 5 }, () => "{Shift>}{Tab}{/Shift}"),
+    ]) {
+      await userEvent.keyboard(key);
+      await expect.poll(() => dialog().element().contains(document.activeElement)).toBe(true);
+    }
     await userEvent.click(page.elementLocator(backdrop!), { position: { x: 12, y: 12 } });
     await expect.element(dialog()).not.toBeInTheDocument();
   });
@@ -396,9 +407,9 @@ describe("search every chat", () => {
     await userEvent.type(searchInput(), "found");
     await expect.poll(rowTitles).toEqual(["Founder interview"]);
     await userEvent.keyboard("{Enter}");
-    // Until S7V-149's page lands, a project page is the project in Settings.
+    // The project's page (S7V-149); a project that isn't a video project's goes on to Settings.
     await expect.poll(() => router.state.location.pathname).not.toBe(threadPath("chat-notes"));
-    expect(JSON.stringify(router.state.location.search)).toContain("project-founder");
+    expect(decodeURIComponent(router.state.location.href)).toContain("project-founder");
   });
 
   it("should find media by file name and open its project with the clip chosen", async () => {
@@ -440,7 +451,7 @@ describe("search every chat", () => {
     await expect.poll(rowTitles).toEqual(["Brand logo.png"]);
     await userEvent.keyboard("{Enter}");
     await expect.poll(() => router.state.location.pathname).not.toBe(threadPath("chat-notes"));
-    expect(JSON.stringify(router.state.location.search)).toContain("project-brand");
+    expect(decodeURIComponent(router.state.location.href)).toContain("project-brand");
     // No Editor shows it now, so none may take it later.
     expect(useEditorMediaRequestStore.getState().request).toBeNull();
   });
