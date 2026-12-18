@@ -180,19 +180,19 @@ function ProjectHeader(props: {
   const description = summary?.description ?? "";
   const moreId = useId();
   const descriptionId = useId();
-  // Back to the description once its editor closes, as Rename returns to the ⋯ button.
-  const stopDescribing = () => {
+  // Closing an edit with Enter or Escape returns focus where it started (the description, or ⋯
+  // for Rename); one that closed because focus moved to another control leaves it there.
+  const stopDescribing = (refocus: boolean) => {
     setDescribing(false);
-    requestAnimationFrame(() => document.getElementById(descriptionId)?.focus());
+    if (refocus) requestAnimationFrame(() => document.getElementById(descriptionId)?.focus());
   };
-  // Renaming started from ⋯, so the keyboard goes back there once the name field closes.
-  const stopRenaming = () => {
+  const stopRenaming = (refocus: boolean) => {
     setRenaming(false);
-    requestAnimationFrame(() => document.getElementById(moreId)?.focus());
+    if (refocus) requestAnimationFrame(() => document.getElementById(moreId)?.focus());
   };
 
-  const rename = async (title: string) => {
-    stopRenaming();
+  const rename = async (title: string, refocus: boolean) => {
+    stopRenaming(refocus);
     const trimmed = title.trim();
     if (trimmed.length === 0 || trimmed === group.displayName) return;
     await updateProjectGroup(
@@ -201,8 +201,8 @@ function ProjectHeader(props: {
       "Couldn't rename the project",
     );
   };
-  const describe = async (text: string) => {
-    stopDescribing();
+  const describe = async (text: string, refocus: boolean) => {
+    stopDescribing(refocus);
     const trimmed = text.trim();
     if (trimmed === description) return;
     const result = await setDescription({
@@ -276,8 +276,8 @@ function ProjectHeader(props: {
             label="Project name"
             initial={group.displayName}
             size="lg"
-            onDone={(value) => void rename(value)}
-            onCancel={stopRenaming}
+            onDone={(value, refocus) => void rename(value, refocus)}
+            onCancel={() => stopRenaming(true)}
           />
         ) : (
           <h1 className="min-w-0 flex-1 break-words font-semibold text-3xl tracking-tight">
@@ -342,8 +342,8 @@ function ProjectHeader(props: {
           label="Description"
           initial={description}
           maxLength={VIDEO_PROJECT_DESCRIPTION_MAX}
-          onDone={(value) => void describe(value)}
-          onCancel={stopDescribing}
+          onDone={(value, refocus) => void describe(value, refocus)}
+          onCancel={() => stopDescribing(true)}
         />
       ) : (
         // A description is at most 200 characters, so it wraps whole rather than being cut.
@@ -376,7 +376,8 @@ function InlineEdit(props: {
   readonly initial: string;
   readonly maxLength?: number;
   readonly size?: "lg";
-  readonly onDone: (value: string) => void;
+  /** `refocus`: the field closed without focus moving to another control (Enter, or a click away). */
+  readonly onDone: (value: string, refocus: boolean) => void;
   readonly onCancel: () => void;
 }) {
   const [value, setValue] = useState(props.initial);
@@ -399,8 +400,8 @@ function InlineEdit(props: {
           props.onCancel();
         }
       }}
-      onBlur={() => {
-        if (!cancelled.current) props.onDone(value);
+      onBlur={(event) => {
+        if (!cancelled.current) props.onDone(value, event.relatedTarget === null);
       }}
     />
   );

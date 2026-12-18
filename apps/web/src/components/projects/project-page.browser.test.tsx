@@ -369,6 +369,24 @@ describe("project page", () => {
       .toHaveFocus();
   });
 
+  it("should leave focus where it moved when the description closes on a click", async () => {
+    const { environment, calls } = install();
+    using _environment = environment;
+    settings();
+    const { screen } = await openProject(FOUNDER.title);
+    await using _app = screen;
+    await main().getByRole("button", { name: "Add a description" }).click();
+    await main().getByRole("textbox", { name: "Description" }).fill("Interview with our founder");
+    const box = main().getByRole("textbox", { name: "Start a new chat in this project" });
+    await box.click();
+    await userEvent.keyboard("Cut the pauses");
+    await expect.element(box).toHaveValue("Cut the pauses");
+    await expect.element(box).toHaveFocus();
+    await expect
+      .poll(() => calls.descriptions)
+      .toEqual([{ projectId: FOUNDER.id, description: "Interview with our founder" }]);
+  });
+
   it("should archive from the More menu once confirmed", async () => {
     const { environment, calls } = install();
     using _environment = environment;
@@ -403,9 +421,10 @@ describe("project page", () => {
     await expect.element(page.getByText("Archived Spring launch film")).toBeVisible();
     await expect.poll(() => router.state.location.pathname).toBe("/projects");
     await expect.element(main().getByRole("link", { name: "Founder interview" })).toBeVisible();
-    expect(document.querySelector("[data-project-card] a[aria-label='Spring launch film']")).toBe(
-      null,
-    );
+    // The card goes once the summaries are read again without the archived project.
+    await expect
+      .poll(() => document.querySelector("[data-project-card] a[aria-label='Spring launch film']"))
+      .toBe(null);
     await page.getByRole("button", { name: "Undo" }).click();
     await expect.element(main().getByRole("link", { name: "Spring launch film" })).toBeVisible();
   });
