@@ -41,6 +41,10 @@ const encodeKeyInput = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown)
 const FRAME_MAX_SIDE = 960;
 /** Pictures kept per project; the oldest go first. One is 200 to 600 KB. */
 const FRAME_CACHE_FILES = 200;
+/** A project card's poster (S7V-149): half the size, and only the latest few are kept. */
+const POSTER_MAX_SIDE = 480;
+const POSTER_CACHE_FILES = 4;
+const POSTERS_DIR = "posters";
 /**
  * The app's version is in the key too, so an update that changes a caption look, the export graph
  * or the bundled FFmpeg leaves no older picture answering. Raise this for such a change between
@@ -72,6 +76,7 @@ const frameKeyParts = (
   document: EditDocument,
   timelineFrame: number,
   transcripts: FrameTranscripts,
+  maxSide: number,
 ) => {
   const videoTracks = document.tracks.filter((track) => track.kind === "video");
   const items = videoTracks[0]?.items ?? [];
@@ -83,7 +88,7 @@ const frameKeyParts = (
   return {
     version: RENDER_VERSION,
     appVersion,
-    maxSide: FRAME_MAX_SIDE,
+    maxSide,
     fps: document.fps,
     canvas: document.canvas,
     timelineFrame,
@@ -114,6 +119,21 @@ const frameKeyParts = (
   };
 };
 
+/**
+ * The frame a project's poster shows (S7V-149): about one second in, past fade-ins and black first
+ * frames, or the last frame of a shorter edit. Null when nothing is on the first video track.
+ */
+export const posterFrameOf = (document: EditDocument): number | null => {
+  const items = document.tracks.find((track) => track.kind === "video")?.items ?? [];
+  const end = Math.max(0, ...items.map((item) => item.start + item.duration));
+  if (end === 0) return null;
+  const oneSecond = Math.ceil(document.fps.num / document.fps.den);
+  const frame = Math.min(end - 1, oneSecond);
+  return items.some((item) => item.start <= frame && frame < item.start + item.duration)
+    ? frame
+    : (items.toSorted((a, b) => a.start - b.start)[0]?.start ?? null);
+};
+
 /** A PNG's size from its header, or null when the bytes are not a PNG. */
 const pngSize = (bytes: Uint8Array) => {
   if (bytes.length < 24 || PNG_SIGNATURE.some((byte, index) => bytes[index] !== byte)) return null;
@@ -131,6 +151,13 @@ export class EditFrameService extends Context.Service<
       projectId: ProjectId,
       timelineFrame: number,
     ) => Effect.Effect<EditFrameStill, EditUnavailableError | EngineError>;
+    /**
+     * The project's poster (S7V-149): its poster frame, 480 px on the long side, drawn once per
+     * change under it and kept in `.s7cache/posters/`. None when the edit shows no picture.
+     */
+    readonly poster: (
+      projectId: ProjectId,
+    ) => Effect.Effect<Option.Option<string>, EditUnavailableError | EngineError>;
   }
 >()("t3/export/EditFrameService") {}
 
@@ -178,10 +205,10 @@ const make = Effect.fn("EditFrameService.make")(function* (appVersion: string) {
       }),
     ).pipe(Effect.orElseSucceed(() => null));
 
-  /** Keeps the newest `FRAME_CACHE_FILES` pictures; a file it cannot stat or remove is left. */
-  const prune = Effect.fnUntraced(function* (folder: string) {
+  /** Keeps the newest `keep` pictures; a file it cannot stat or remove is left. */
+  const prune = Effect.fnUntraced(function* (folder: string, keep: number) {
     const names = (yield* fileSystem.readDirectory(folder)).filter((name) => FRAME_NAME.test(name));
-    if (names.length <= FRAME_CACHE_FILES) return;
+    if (names.length <= keep) return;
     const dated = yield* Effect.forEach(names, (name) =>
       fileSystem.stat(path.join(folder, name)).pipe(
         Effect.map((info) => ({
@@ -194,75 +221,109 @@ const make = Effect.fn("EditFrameService.make")(function* (appVersion: string) {
     const oldestFirst = dated
       .filter((entry) => entry !== null)
       .toSorted((a, b) => a.written - b.written || a.name.localeCompare(b.name));
-    yield* Effect.forEach(oldestFirst.slice(0, -FRAME_CACHE_FILES), (entry) =>
+    yield* Effect.forEach(oldestFirst.slice(0, -keep), (entry) =>
       fileSystem.remove(path.join(folder, entry.name)).pipe(Effect.ignore),
     );
+  });
+
+  /**
+   * Draws frame `timelineFrame` of `document` into `folder` (cached by everything under it), and
+   * returns the picture's path and bytes, or null when the engine left no PNG of ours.
+   */
+  const draw = Effect.fnUntraced(function* (
+    projectId: ProjectId,
+    root: string,
+    document: EditDocument,
+    timelineFrame: number,
+    options: { readonly folder: string; readonly maxSide: number; readonly keep: number },
+  ) {
+    // The export's rule: transcripts caption the edit only while no caption track has items.
+    const fallbackMedia = new Set(transcriptMediaFor(document, true));
+    const loaded =
+      fallbackMedia.size === 0
+        ? []
+        : [
+            ...(yield* loadCaptionTranscripts(root, document).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            )).transcripts,
+          ];
+    const transcripts = fallbackTranscripts(
+      loaded.filter(([media]) => fallbackMedia.has(media)),
+    ).map(([media, transcript]) => ({
+      media,
+      fps: transcript.fps,
+      words: transcript.words.map(({ text, startFrame, endFrame }) => ({
+        text,
+        startFrame,
+        endFrame,
+      })),
+    }));
+    const keyText = yield* encodeKeyInput(
+      frameKeyParts(appVersion, document, timelineFrame, transcripts, options.maxSide),
+    ).pipe(Effect.orDie);
+    const key = yield* crypto
+      .digest("SHA-256", new TextEncoder().encode(keyText))
+      .pipe(Effect.map(Hex.encode), Effect.orDie);
+    const folder = path.join(root, CACHE_DIR, options.folder);
+    const file = path.join(folder, `${key.slice(0, 32)}.png`);
+
+    const cached = yield* readFrame(file);
+    if (cached !== null) return { file, picture: cached };
+    const drawn = yield* rendering.withPermit(
+      Effect.gen(function* () {
+        // A second request for the frame waited for the first one's picture.
+        const waited = yield* readFrame(file);
+        if (waited !== null) return waited;
+        yield* engine.call(
+          "edit.frame",
+          {
+            edit: document,
+            projectDir: root,
+            timelineFrame,
+            outputPath: file,
+            maxSide: options.maxSide,
+            ...(transcripts.length > 0 ? { transcripts } : {}),
+          },
+          EditFrameResult,
+        );
+        yield* prune(folder, options.keep).pipe(Effect.ignore);
+        return yield* readFrame(file);
+      }),
+    );
+    if (drawn === null) return yield* unreadable(projectId);
+    return { file, picture: drawn };
   });
 
   const render: EditFrameService["Service"]["render"] = Effect.fn("EditFrameService.render")(
     function* (projectId, timelineFrame) {
       const { document } = yield* edits.read(projectId);
       const root = yield* rootOf(projectId);
-      // The export's rule: transcripts caption the edit only while no caption track has items.
-      const fallbackMedia = new Set(transcriptMediaFor(document, true));
-      const loaded =
-        fallbackMedia.size === 0
-          ? []
-          : [
-              ...(yield* loadCaptionTranscripts(root, document).pipe(
-                Effect.provideService(FileSystem.FileSystem, fileSystem),
-                Effect.provideService(Path.Path, path),
-              )).transcripts,
-            ];
-      const transcripts = fallbackTranscripts(
-        loaded.filter(([media]) => fallbackMedia.has(media)),
-      ).map(([media, transcript]) => ({
-        media,
-        fps: transcript.fps,
-        words: transcript.words.map(({ text, startFrame, endFrame }) => ({
-          text,
-          startFrame,
-          endFrame,
-        })),
-      }));
-      const keyText = yield* encodeKeyInput(
-        frameKeyParts(appVersion, document, timelineFrame, transcripts),
-      ).pipe(Effect.orDie);
-      const key = yield* crypto
-        .digest("SHA-256", new TextEncoder().encode(keyText))
-        .pipe(Effect.map(Hex.encode), Effect.orDie);
-      const folder = path.join(root, CACHE_DIR, "frames");
-      const file = path.join(folder, `${key.slice(0, 32)}.png`);
-
-      const cached = yield* readFrame(file);
-      if (cached !== null) return { ...cached, timelineFrame };
-      const drawn = yield* rendering.withPermit(
-        Effect.gen(function* () {
-          // A second request for the frame waited for the first one's picture.
-          const waited = yield* readFrame(file);
-          if (waited !== null) return waited;
-          yield* engine.call(
-            "edit.frame",
-            {
-              edit: document,
-              projectDir: root,
-              timelineFrame,
-              outputPath: file,
-              maxSide: FRAME_MAX_SIDE,
-              ...(transcripts.length > 0 ? { transcripts } : {}),
-            },
-            EditFrameResult,
-          );
-          yield* prune(folder).pipe(Effect.ignore);
-          return yield* readFrame(file);
-        }),
-      );
-      if (drawn === null) return yield* unreadable(projectId);
-      return { ...drawn, timelineFrame };
+      const { picture } = yield* draw(projectId, root, document, timelineFrame, {
+        folder: "frames",
+        maxSide: FRAME_MAX_SIDE,
+        keep: FRAME_CACHE_FILES,
+      });
+      return { ...picture, timelineFrame };
     },
   );
 
-  return EditFrameService.of({ render });
+  const poster: EditFrameService["Service"]["poster"] = Effect.fn("EditFrameService.poster")(
+    function* (projectId) {
+      const { document } = yield* edits.read(projectId);
+      const frame = posterFrameOf(document);
+      if (frame === null) return Option.none();
+      const root = yield* rootOf(projectId);
+      const { file } = yield* draw(projectId, root, document, frame, {
+        folder: POSTERS_DIR,
+        maxSide: POSTER_MAX_SIDE,
+        keep: POSTER_CACHE_FILES,
+      });
+      return Option.some(file);
+    },
+  );
+
+  return EditFrameService.of({ render, poster });
 });
 
 /** The service for one app version: a picture drawn by another version is never served. */

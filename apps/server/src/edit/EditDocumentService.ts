@@ -195,6 +195,11 @@ export class EditDocumentService extends Context.Service<
       projectId: ProjectId,
       libraryIds: ReadonlyArray<string>,
     ) => Effect.Effect<void, EditUnavailableError>;
+    /** S7V-149: sets the project's one-line description in `project.json`, like `setLibraryIds`. */
+    readonly setDescription: (
+      projectId: ProjectId,
+      description: string,
+    ) => Effect.Effect<void, EditUnavailableError>;
   }
 >()("t3/edit/EditDocumentService") {}
 
@@ -367,16 +372,22 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.ignore);
   });
 
-  /** The next `project.json` at `revision`, keeping the library link the file has now. */
-  const projectFileAt = (root: string, revision: number) =>
+  /** The `project.json` extras (library link, description) the file has now. */
+  const currentExtras = (root: string) =>
     fileSystem.readFileString(path.join(root, EditProjectLayout.PROJECT_FILE)).pipe(
       Effect.map((text) =>
-        EditProjectLayout.projectFileContents(
-          revision,
-          Option.getOrUndefined(decodeProjectFile(text))?.libraryIds,
-        ),
+        Option.match(decodeProjectFile(text), {
+          onNone: (): EditProjectLayout.ProjectFileExtras => ({}),
+          onSome: EditProjectLayout.projectFileExtras,
+        }),
       ),
-      Effect.orElseSucceed(() => EditProjectLayout.projectFileContents(revision)),
+      Effect.orElseSucceed((): EditProjectLayout.ProjectFileExtras => ({})),
+    );
+
+  /** The next `project.json` at `revision`, keeping the library link and description it has now. */
+  const projectFileAt = (root: string, revision: number) =>
+    currentExtras(root).pipe(
+      Effect.map((extras) => EditProjectLayout.projectFileContents(revision, extras)),
     );
 
   const historyError = (projectId: ProjectId) => (error: EditHistoryService.EditHistoryError) =>
@@ -992,28 +1003,49 @@ const make = Effect.gen(function* () {
     (effect) => Effect.ignore(effect),
   );
 
-  const setLibraryIds: EditDocumentService["Service"]["setLibraryIds"] = Effect.fn(
-    "EditDocumentService.setLibraryIds",
-  )(function* (projectId, libraryIds) {
+  /** Rewrites `project.json` with `change` applied to its extras, under the project lock. */
+  const updateExtras = Effect.fn("EditDocumentService.updateExtras")(function* (
+    projectId: ProjectId,
+    change: (extras: EditProjectLayout.ProjectFileExtras) => EditProjectLayout.ProjectFileExtras,
+    failure: string,
+  ) {
     const root = yield* resolveRoot(projectId);
     yield* lockFor(root).withPermit(
       Effect.gen(function* () {
         const { revision } = yield* readFiles(projectId, root);
+        const extras = change(yield* currentExtras(root));
         yield* writeAtomic(
           path.join(root, EditProjectLayout.PROJECT_FILE),
-          EditProjectLayout.projectFileContents(revision, libraryIds),
-        ).pipe(
-          Effect.mapError(() =>
-            unavailable(projectId, "write-failed", "Could not save the project's library."),
-          ),
-        );
+          EditProjectLayout.projectFileContents(revision, extras),
+        ).pipe(Effect.mapError(() => unavailable(projectId, "write-failed", failure)));
       }),
+    );
+  });
+
+  const setLibraryIds: EditDocumentService["Service"]["setLibraryIds"] = Effect.fn(
+    "EditDocumentService.setLibraryIds",
+  )(function* (projectId, libraryIds) {
+    yield* updateExtras(
+      projectId,
+      (extras) => ({ ...extras, libraryIds }),
+      "Could not save the project's library.",
+    );
+  });
+
+  const setDescription: EditDocumentService["Service"]["setDescription"] = Effect.fn(
+    "EditDocumentService.setDescription",
+  )(function* (projectId, description) {
+    yield* updateExtras(
+      projectId,
+      (extras) => ({ ...extras, description }),
+      "Could not save the project's description.",
     );
   });
 
   return EditDocumentService.of({
     read,
     setLibraryIds,
+    setDescription,
     cleanHistory,
     dismissCleanup,
     markExported,

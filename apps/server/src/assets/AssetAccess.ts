@@ -72,6 +72,7 @@ import { openMediaFile, readMediaFileHeader, type OpenMediaFile } from "./MediaF
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as MediaLibraryService from "../media/MediaLibraryService.ts";
 import { openCaptionStill } from "../export/captionStillFile.ts";
+import { isProjectPosterName, openProjectPoster } from "../export/projectPosterFile.ts";
 
 export const ASSET_ROUTE_PREFIX = "/api/assets";
 
@@ -185,6 +186,13 @@ const AssetClaimsSchema = Schema.Union([
     threadId: ThreadId,
     itemId: TurnItemId,
     index: Schema.Number,
+    expiresAt: Schema.Number,
+  }),
+  // A project's posters (S7V-149): one token for its `.s7cache/posters/` files.
+  Schema.Struct({
+    version: Schema.Literal(1),
+    kind: Schema.Literal("project-poster"),
+    projectId: ProjectId,
     expiresAt: Schema.Number,
   }),
   // A project's caption stills of one look (S7V-079): one token for the whole set.
@@ -991,6 +999,27 @@ export const issueCaptionStillsUrl = Effect.fn("AssetAccess.issueCaptionStillsUr
   return `${ASSET_ROUTE_PREFIX}/${encodedPayload}.${signPayload(encodedPayload, signingSecret)}/`;
 });
 
+/**
+ * The URL of a project's poster (S7V-149), `name` being its file in `.s7cache/posters/`. Minted by
+ * `project.poster`, which needs the same read scope as a `project-media` URL.
+ */
+export const issueProjectPosterUrl = Effect.fn("AssetAccess.issueProjectPosterUrl")(function* (
+  projectId: ProjectId,
+  name: string,
+) {
+  if (!isProjectPosterName(name)) return null;
+  const secretStore = yield* ServerSecretStore.ServerSecretStore;
+  const signingSecret = yield* secretStore.getOrCreateRandom(SIGNING_SECRET_NAME, 32);
+  const claims: AssetClaims = {
+    version: 1,
+    kind: "project-poster",
+    projectId,
+    expiresAt: (yield* Clock.currentTimeMillis) + ASSET_TOKEN_TTL_MS,
+  };
+  const encodedPayload = base64UrlEncode(encodeAssetClaims(claims));
+  return `${ASSET_ROUTE_PREFIX}/${encodedPayload}.${signPayload(encodedPayload, signingSecret)}/${name}`;
+});
+
 export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   token: string,
   relativePath: string,
@@ -1094,6 +1123,12 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
 
   const decodedPath = decodeRelativePath(relativePath);
   if (decodedPath === null) return null;
+  if (claims.kind === "project-poster") {
+    const poster = yield* openProjectPoster(claims.projectId, decodedPath);
+    return poster
+      ? ({ kind: "file", ...poster, mimeType: "image/png" } satisfies ResolvedAsset)
+      : null;
+  }
   if (claims.kind === "caption-stills") {
     const still = yield* openCaptionStill(claims.projectId, claims.folder, decodedPath);
     return still

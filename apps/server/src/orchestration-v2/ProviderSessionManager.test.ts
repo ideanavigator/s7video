@@ -3883,7 +3883,7 @@ it.effect(
       yield* fileSystem.writeFileString(`${linked}/edit.json`, "{}");
       yield* fileSystem.writeFileString(
         `${linked}/project.json`,
-        projectFileContents(0, ["acme-studio-1a2b3c"]),
+        projectFileContents(0, { libraryIds: ["acme-studio-1a2b3c"] }),
       );
       const none = yield* fileSystem.makeTempDirectoryScoped({ prefix: "s7v-library-none-" });
       yield* fileSystem.writeFileString(`${none}/edit.json`, "{}");
@@ -3916,7 +3916,7 @@ it.effect(
       yield* fileSystem.writeFileString(`${dangling}/edit.json`, "{}");
       yield* fileSystem.writeFileString(
         `${dangling}/project.json`,
-        projectFileContents(0, ["gone-111111"]),
+        projectFileContents(0, { libraryIds: ["gone-111111"] }),
       );
       const withGone = yield* scenarioIn({ ...scenario, workspaceRoot: dangling });
       assert.isTrue(withGone?.capabilities?.has("video"));

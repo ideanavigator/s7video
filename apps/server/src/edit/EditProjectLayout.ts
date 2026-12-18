@@ -74,21 +74,37 @@ export const EditProjectFile = Schema.Struct({
   revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   /** The linked library (S7V-150, ADR-009): a list of at most one id, so several can come later. */
   libraryIds: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** The project's one-line description (S7V-149), shown on its page. */
+  description: Schema.optionalKey(Schema.String),
 });
 export type EditProjectFile = typeof EditProjectFile.Type;
 
-/** `libraryIds` is carried over by every write, so a new revision never drops the link (S7V-150). */
-export const projectFileContents = (revision: number, libraryIds?: ReadonlyArray<string>) =>
+/** What `project.json` holds besides the revision: set on purpose, never by an edit or undo. */
+export type ProjectFileExtras = Pick<EditProjectFile, "libraryIds" | "description">;
+
+/** The extras are carried over by every write, so a new revision never drops them (S7V-150, S7V-149). */
+export const projectFileContents = (revision: number, extras: ProjectFileExtras = {}) =>
   `${JSON.stringify(
     {
       format: "edit-project",
       version: EDIT_DOCUMENT_VERSION,
       revision,
-      ...(libraryIds === undefined || libraryIds.length === 0 ? {} : { libraryIds }),
+      ...(extras.libraryIds === undefined || extras.libraryIds.length === 0
+        ? {}
+        : { libraryIds: extras.libraryIds }),
+      ...(extras.description === undefined || extras.description.length === 0
+        ? {}
+        : { description: extras.description }),
     } satisfies EditProjectFile,
     null,
     2,
   )}\n`;
+
+/** The extras of a `project.json` text; none when it is missing or damaged. */
+export const projectFileExtras = (file: EditProjectFile): ProjectFileExtras => ({
+  ...(file.libraryIds === undefined ? {} : { libraryIds: file.libraryIds }),
+  ...(file.description === undefined ? {} : { description: file.description }),
+});
 
 export const editFileContents = (document: unknown) => `${JSON.stringify(document, null, 2)}\n`;
 
@@ -172,21 +188,41 @@ export const isVideoProjectFolder =
 
 const decodeProjectFile = Schema.decodeUnknownOption(Schema.fromJsonString(EditProjectFile));
 
+/** A video project's `project.json` (S7V-149), or none for any other folder or a damaged file. */
+export const readVideoProjectFile =
+  (fileSystem: FileSystem.FileSystem) =>
+  (cwd: string): Effect.Effect<Option.Option<EditProjectFile>> =>
+    fileSystem.readFileString(`${cwd}/${PROJECT_FILE}`).pipe(
+      Effect.map(decodeProjectFile),
+      Effect.orElseSucceed(() => Option.none<EditProjectFile>()),
+    );
+
 /**
  * Runs `restore` (a turn checkpoint restore, which brings back an older `project.json`) and then
- * puts the library link back as it was (S7V-150): a link is set on purpose, never by going back
- * to an earlier turn. Other folders and failures are left alone.
+ * puts the library link and description back as they were (S7V-150, S7V-149): both are set on
+ * purpose, never by going back to an earlier turn. Other folders and failures are left alone.
  */
 export const keepingLibraryLink =
   (fileSystem: FileSystem.FileSystem) =>
   <A, E, R>(cwd: string, restore: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
     Effect.gen(function* () {
       if (!(yield* isVideoProjectFolder(fileSystem)(cwd))) return yield* restore;
-      const before = yield* linkedLibraryIds(fileSystem)(cwd);
-      const result = yield* restore;
-      const after = yield* linkedLibraryIds(fileSystem)(cwd);
-      if (after.join("\n") === before.join("\n")) return result;
       const file = `${cwd}/${PROJECT_FILE}`;
+      const readExtras = fileSystem.readFileString(file).pipe(
+        Effect.map((text) =>
+          Option.match(decodeProjectFile(text), {
+            onNone: (): ProjectFileExtras => ({}),
+            onSome: projectFileExtras,
+          }),
+        ),
+        Effect.orElseSucceed((): ProjectFileExtras => ({})),
+      );
+      const before = yield* readExtras;
+      const result = yield* restore;
+      const after = yield* readExtras;
+      const same = (extras: ProjectFileExtras) =>
+        JSON.stringify([extras.libraryIds ?? [], extras.description ?? ""]);
+      if (same(after) === same(before)) return result;
       yield* fileSystem.readFileString(file).pipe(
         Effect.flatMap((text) =>
           Option.match(decodeProjectFile(text), {
