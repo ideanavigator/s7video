@@ -101,6 +101,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.mediaImportPlan]: AuthOrchestrationOperateScope,
   [WS_METHODS.mediaImport]: AuthOrchestrationOperateScope,
   [WS_METHODS.mediaRelink]: AuthOrchestrationOperateScope,
+  [WS_METHODS.mediaRetryAttachment]: AuthOrchestrationOperateScope,
   // S7V-150: these write a library's folder or a project's project.json (its library link).
   // addFiles and relink also read any file on this machine (clientRpcRequiredScopes).
   [WS_METHODS.libraryCreate]: AuthOrchestrationOperateScope,

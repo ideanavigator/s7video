@@ -390,6 +390,7 @@ import {
   MediaLibraryInput,
   MediaLibrarySnapshot,
   MediaRelinkInput,
+  MediaRetryAttachmentInput,
 } from "./media.ts";
 import {
   Library,
@@ -736,6 +737,7 @@ export const WS_METHODS = {
   mediaList: "media.list",
   mediaSubscribe: "media.subscribe",
   mediaRelink: "media.relink",
+  mediaRetryAttachment: "media.retryAttachment",
   // Libraries (S7V-150, ADR-009)
   libraryList: "library.list",
   libraryGet: "library.get",
@@ -2339,6 +2341,12 @@ const WsMediaRelinkRpc = Rpc.make(WS_METHODS.mediaRelink, {
   success: MediaImportResult,
   error: MediaRpcError,
 });
+// Imports a sent attachment again (S7V-105); its progress streams on media.subscribe.
+const WsMediaRetryAttachmentRpc = Rpc.make(WS_METHODS.mediaRetryAttachment, {
+  payload: MediaRetryAttachmentInput,
+  success: MediaImportResult,
+  error: MediaRpcError,
+});
 
 // Libraries (S7V-150). A link changed here applies in the project's next new chat.
 const LibraryRpcError = Schema.Union([LibraryError, EnvironmentAuthorizationError]);
@@ -2684,6 +2692,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsMediaListRpc,
   WsMediaSubscribeRpc,
   WsMediaRelinkRpc,
+  WsMediaRetryAttachmentRpc,
   WsLibraryListRpc,
   WsLibraryGetRpc,
   WsLibraryCreateRpc,

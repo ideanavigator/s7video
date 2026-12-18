@@ -2816,6 +2816,7 @@ export const layerWsRpc = (
         [WS_METHODS.videoProjectCreate]: (input) => videoProjects.create(input),
         [WS_METHODS.videoProjectSetDescription]: (input) =>
           videoProjects.setDescription(input.projectId, input.description),
+        [WS_METHODS.mediaRetryAttachment]: (input) => mediaLibrary.retryAttachment(input),
         [WS_METHODS.libraryList]: () => libraries.list,
         [WS_METHODS.libraryGet]: (input) => libraries.get(input.id),
         [WS_METHODS.libraryCreate]: (input) => libraries.create(input),

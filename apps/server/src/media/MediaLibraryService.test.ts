@@ -107,6 +107,8 @@ interface FakeEngine {
   readonly probed: Array<string>;
   /** When set, probing `path` settles `seen`. */
   probeWatch?: { readonly path: string; readonly seen: Deferred.Deferred<void> };
+  /** When set, probing `path` waits for `release` after `probeWatch`. */
+  probeHold?: { readonly path: string; readonly release: Deferred.Deferred<void> };
   /** Media-data jobs asked for; each writes its index files unless `mediaDataOutcome` says no. */
   readonly mediaData: Array<{ peaks?: MediaPeaksInput; filmstrip?: MediaFilmstripInput }>;
   mediaDataOutcome?: Deferred.Deferred<"succeed" | "cancelled" | "failed">;
@@ -124,6 +126,7 @@ const layerFakeEngine = (fake: FakeEngine) =>
         fake.probed.push(path);
         if (fake.probeWatch?.path === path)
           yield* Deferred.succeed(fake.probeWatch.seen, undefined);
+        if (fake.probeHold?.path === path) yield* Deferred.await(fake.probeHold.release);
         if (NodeFS.statSync(path).size === 0) {
           return yield* new EngineError({
             reason: "rpc_error",
@@ -1424,6 +1427,116 @@ describe("MediaLibraryService", () => {
         assert.isNull(yield* resolveAsset(token!, name!));
         assert.isTrue(Exit.isFailure(yield* Effect.exit(issueAssetUrl({ resource }))));
       }),
+    ),
+  );
+});
+
+describe("MediaLibraryService sent attachments (S7V-105)", () => {
+  it.effect("an attachment shows at once, and the assistant's import of it reuses the entry", () =>
+    withLibrary(({ projectId, root, desktop, fake, library }) =>
+      Effect.gen(function* () {
+        const clip = writeClip(desktop, "thread-a-clip.mp4");
+        const seen = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        fake.probeWatch = { path: clip, seen };
+        fake.probeHold = { path: clip, release };
+        const sent = yield* library
+          .importAttachment({
+            projectId,
+            attachmentId: "thread-a-clip",
+            name: "Interview.mp4",
+            sourcePath: clip,
+          })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(seen);
+        // The row is there while the file is still being read, before any model turn.
+        const during = yield* library.list(projectId);
+        assert.deepEqual(during.attachments, [
+          { attachmentId: "thread-a-clip", status: "importing", progress: 0 },
+        ]);
+        assert.deepEqual(
+          during.importing.map(({ key, label }) => ({ key, label })),
+          [{ key: "attachment-thread-a-clip", label: "Interview.mp4" }],
+        );
+        // The assistant imports the same attachment while it is still on its way in.
+        const agent = yield* library
+          .import({ projectId, sourcePath: clip, mode: "copy", origin: "agent" })
+          .pipe(Effect.forkChild);
+        yield* Deferred.succeed(release, undefined);
+        const first = yield* Fiber.join(sent);
+        const second = yield* Fiber.join(agent);
+        assert.equal(second.mediaId, first.mediaId);
+        // And again after it landed.
+        const third = yield* library.import({ projectId, sourcePath: clip, mode: "copy" });
+        assert.equal(third.mediaId, first.mediaId);
+        assert.equal(editJson(root).media.length, 1);
+        assert.equal(editJson(root).media[0]?.label, "Interview.mp4");
+        const after = yield* library.list(projectId);
+        assert.deepEqual(after.attachments, [
+          { attachmentId: "thread-a-clip", status: "done", mediaId: first.mediaId },
+        ]);
+        assert.deepEqual(after.importing, []);
+      }),
+    ),
+  );
+
+  it.effect("an unreadable attachment fails in plain words, and Try again imports it", () =>
+    withLibrary(({ projectId, root, desktop, library }) =>
+      Effect.gen(function* () {
+        const empty = NodePath.join(desktop, "thread-b-clip.mp4");
+        NodeFS.writeFileSync(empty, "");
+        const source = {
+          projectId,
+          attachmentId: "thread-b-clip",
+          name: "Broken.mp4",
+          sourcePath: empty,
+        };
+        const failed = yield* library.importAttachment(source).pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(failed));
+        const listed = yield* library.list(projectId);
+        assert.deepEqual(listed.attachments, [
+          {
+            attachmentId: "thread-b-clip",
+            status: "failed",
+            explanation: "s7video could not read this file as video or audio.",
+          },
+        ]);
+        assert.deepEqual(listed.importing, []);
+        writeClip(desktop, "thread-b-clip.mp4");
+        const retried = yield* library.retryAttachment({
+          projectId,
+          attachmentId: "thread-b-clip",
+        });
+        assert.equal(editJson(root).media.length, 1);
+        assert.deepEqual((yield* library.list(projectId)).attachments, [
+          { attachmentId: "thread-b-clip", status: "done", mediaId: retried.mediaId },
+        ]);
+        const unknown = yield* library
+          .retryAttachment({ projectId, attachmentId: "thread-b-other" })
+          .pipe(Effect.flip);
+        assert.equal(unknown.reason, "not-found");
+      }),
+    ),
+  );
+
+  it.effect("an attachment with no room to copy fails and is never referenced", () =>
+    withLibrary(
+      ({ projectId, root, desktop, library }) =>
+        Effect.gen(function* () {
+          const clip = writeClip(desktop, "thread-c-clip.mp4");
+          const error = yield* library
+            .importAttachment({
+              projectId,
+              attachmentId: "thread-c-clip",
+              name: "Big.mp4",
+              sourcePath: clip,
+            })
+            .pipe(Effect.flip);
+          assert.equal(error.reason, "copy-failed");
+          assert.equal(editJson(root).media.length, 0);
+          assert.equal((yield* library.list(projectId)).attachments?.[0]?.status, "failed");
+        }),
+      { copyFreeMarginBytes: Number.MAX_SAFE_INTEGER },
     ),
   );
 });
