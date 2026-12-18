@@ -471,6 +471,28 @@ describe("EditorPanel", () => {
       await userEvent.keyboard("{Enter}");
       expect(commands.historyDismiss).toHaveBeenCalledTimes(1);
     });
+
+    // S7V-108: the question goes at once now, and must not take the Editor's keys with it.
+    it("hands focus on when the notice holding it goes away", async () => {
+      withCleanup({ versions: 51, bytes: 1024 * 1024 });
+      const ready = state.edit as Extract<ProjectEditState, { _tag: "ready" }>;
+      const notice = "That change was not kept; the edit is back to its last saved version.";
+      state.edit = { _tag: "ready", snapshot: { ...ready.snapshot, notice } };
+      await using screen = await renderPanel(TALL_PX);
+      // The refusal is dismissed by keyboard: focus moves to the old-versions question.
+      (await screen.getByRole("button", { name: "Dismiss" }).findElement()).focus();
+      await userEvent.keyboard("{Enter}");
+      const question = banner(screen).element().closest("[data-notice]");
+      await expect.poll(() => document.activeElement).toBe(question);
+      // The question goes too (the server's snapshot after "Not now"): focus stays in the Editor.
+      (await screen.getByRole("button", { name: "Not now" }).findElement()).focus();
+      withCleanup();
+      await screen.rerender(panel());
+      await expect
+        .poll(() => document.activeElement?.closest("[data-editor-keys]") ?? null)
+        .not.toBeNull();
+      expect(document.activeElement?.closest("[data-notice]")).toBeNull();
+    });
   });
 
   it("plays the edit with Export in the header", async () => {
