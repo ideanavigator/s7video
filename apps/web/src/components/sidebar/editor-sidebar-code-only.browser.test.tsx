@@ -15,6 +15,7 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
+import { installCommandPaletteCommands } from "~/shortcuts/commandPaletteCommands";
 import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
@@ -46,7 +47,7 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 }));
 
 describe("code-only build", () => {
-  it("should keep T3 Code's sidebar and chat header", async () => {
+  it("should keep T3 Code's sidebar, chat header and palette search", async () => {
     using _environment = installFakeEnvironment([
       { ...threadWithHistory("thread-render", 1), title: "Fix the render queue" },
     ]);
@@ -72,5 +73,15 @@ describe("code-only build", () => {
       .element(page.getByRole("button", { name: /^New thread in / }).first())
       .toBeInTheDocument();
     expect(breadcrumb.element().textContent).not.toContain("Projects");
+
+    // S7V-152: the palette key still opens T3 Code's palette and its search, not Search.
+    using commands = new DisposableStack();
+    commands.defer(installCommandPaletteCommands(router));
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "k", code: "KeyK", metaKey: mac, ctrlKey: !mac }),
+    );
+    await expect.element(page.getByTestId("command-palette")).toBeVisible();
+    expect(document.querySelector("[data-testid=search-dialog]")).toBeNull();
   });
 });

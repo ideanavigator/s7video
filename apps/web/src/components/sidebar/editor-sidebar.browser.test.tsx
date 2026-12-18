@@ -335,7 +335,7 @@ describe("editor sidebar", () => {
     await sidebar().getByRole("treeitem", { name: "Spring launch film, project" }).click();
     await expect.poll(() => router.state.location.pathname).toMatch(/^\/projects\/.+/);
     await backToChat();
-    // New video project opens its dialog (S7V-149); Search opens the palette.
+    // New video project opens its dialog (S7V-149); Search opens Search (S7V-152).
     await sidebar().getByRole("button", { name: "New video project" }).first().click();
     await expect.element(page.getByRole("dialog", { name: "New video project" })).toBeVisible();
     await userEvent.keyboard("{Escape}");
@@ -343,7 +343,7 @@ describe("editor sidebar", () => {
     await sidebar()
       .getByRole("button", { name: /^Search/ })
       .click();
-    await expect.element(page.getByRole("dialog")).toBeVisible();
+    await expect.element(page.getByTestId("search-dialog")).toBeVisible();
   });
 
   it("should reach every row by keyboard with a name", async () => {

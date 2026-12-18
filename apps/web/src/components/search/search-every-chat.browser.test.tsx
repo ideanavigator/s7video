@@ -1,0 +1,408 @@
+// SPDX-FileCopyrightText: 2026 s7video contributors
+// SPDX-License-Identifier: MIT
+// S7V-152: Search in the whole app, against the in-process environment with three projects, their
+// chats, a message to find and a clip. See test/fakeEnvironment.ts for what the fake answers.
+import { createMemoryHistory } from "@tanstack/react-router";
+import { EditId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import type * as Context from "effect/Context";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
+
+import { AppRoot } from "~/AppRoot";
+// The chat route loads ChatView lazily; importing it keeps its first transform out of the test.
+import "~/components/ChatView";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { useRightPanelStore } from "~/rightPanelStore";
+import { getRouter } from "~/router";
+import { installCommandPaletteCommands } from "~/shortcuts/commandPaletteCommands";
+import { useEditorMediaRequestStore } from "../editor/editorMediaRequest";
+import {
+  ENVIRONMENT_ID,
+  fakeProject,
+  installFakeEnvironment,
+  threadWithHistory,
+  type FakeDriver,
+  type FakeThread,
+} from "../../../test/fakeEnvironment";
+import { render } from "../../../test/render";
+
+vi.mock(
+  "../../../../../packages/client-runtime/src/connection/driver.ts",
+  async (importOriginal) => {
+    const [actual, { fakeDriver }, Layer] = await Promise.all([
+      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+      import("../../../test/fakeEnvironment"),
+      import("effect/Layer"),
+    ]);
+    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+  },
+);
+
+vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
+  ...(await original()),
+  trackRpcRequestSent: () => {},
+}));
+
+const SPRING = fakeProject("project-spring", "Spring launch film", { colour: 1 });
+const FOUNDER = fakeProject("project-founder", "Founder interview", { colour: 2 });
+const TEASER = fakeProject("project-teaser", "Product teaser", { colour: 3 });
+
+// Day groups follow the local calendar, so the clock is fixed at noon on a local day.
+const MIDNIGHT = new Date(2026, 11, 18).getTime();
+const HOUR = 60 * 60 * 1000;
+const NOON = MIDNIGHT + 12 * HOUR;
+const at = (ms: number) => new Date(ms).toISOString();
+const TODAY = (minutes: number) => at(NOON - HOUR - minutes * 60_000);
+const YESTERDAY = at(MIDNIGHT - 12 * HOUR);
+const THIS_WEEK = at(MIDNIGHT - 3 * 24 * HOUR - 12 * HOUR);
+const OLDER = (minutes: number) => at(MIDNIGHT - 30 * 24 * HOUR - minutes * 60_000);
+
+function chat(id: string, title: string, projectId: ProjectId, latest: string): FakeThread {
+  return { ...threadWithHistory(id, 1), title, projectId, latestUserMessageAt: latest };
+}
+
+const FILLER = 500;
+const CHATS = [
+  chat("chat-notes", "Client notes on v12", SPRING.id, TODAY(0)),
+  chat("chat-music", "Swap the music", TEASER.id, TODAY(1)),
+  chat("chat-aika", "Titles for Aika", FOUNDER.id, YESTERDAY),
+  chat("chat-captions", "Captions in brand font", FOUNDER.id, at(Date.parse(YESTERDAY) - 60_000)),
+  chat("chat-reels", "9:16 cut for Reels", TEASER.id, THIS_WEEK),
+  ...Array.from({ length: FILLER }, (_, index) =>
+    chat(
+      `chat-old-${String(index).padStart(3, "0")}`,
+      `Old chat ${String(index).padStart(3, "0")}`,
+      [SPRING.id, FOUNDER.id, TEASER.id][index % 3]!,
+      OLDER(index),
+    ),
+  ),
+];
+
+// The in-process environment keeps its first fixture for the whole file, so every test shares one.
+// The clock is fixed too (only Date; timers stay real), so the day groups hold.
+const installChats = (): Disposable => {
+  const stack = new DisposableStack();
+  vi.setSystemTime(NOON);
+  stack.defer(() => vi.useRealTimers());
+  stack.use(installSearchEnvironment());
+  return stack;
+};
+
+const installSearchEnvironment = () =>
+  installFakeEnvironment(CHATS, {
+    projects: [SPRING, FOUNDER, TEASER],
+    messages: [
+      {
+        threadId: ThreadId.make("chat-aika"),
+        projectId: FOUNDER.id,
+        source: "user",
+        text: "Make a lower-third with Aika's name and title",
+      },
+    ],
+    media: [
+      {
+        projectId: FOUNDER.id,
+        mediaId: EditId.make("founder-interview"),
+        label: "Founder Interview.mp4",
+        kind: "video",
+      },
+      {
+        projectId: SPRING.id,
+        mediaId: EditId.make("b-roll"),
+        label: "b-roll street.mp4",
+        kind: "video",
+      },
+    ],
+  });
+
+function settings(overrides: Partial<typeof DEFAULT_CLIENT_SETTINGS> = {}) {
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    ...overrides,
+  });
+}
+
+async function mountApp(path: string) {
+  await page.viewport(1440, 900);
+  const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
+  await router.load();
+  const container = document.createElement("div");
+  container.style.cssText = "height: 900px; width: 1440px;";
+  const screen = await render(<AppRoot router={router} />, { container, router: false });
+  // The app installs the palette keys at start-up (appInit), which a rendered AppRoot skips.
+  const uninstall = installCommandPaletteCommands(router);
+  return {
+    screen: {
+      [Symbol.asyncDispose]: async () => {
+        uninstall();
+        await screen[Symbol.asyncDispose]();
+      },
+    },
+    router,
+  };
+}
+
+const threadPath = (threadId: string) => `/${ENVIRONMENT_ID}/${threadId}`;
+const sidebar = () => page.getByRole("navigation", { name: "Projects and chats" });
+const dialog = () => page.getByTestId("search-dialog");
+const searchInput = () => dialog().getByRole("combobox");
+const rowTitles = () =>
+  [
+    ...document.querySelectorAll<HTMLElement>(
+      "[data-testid=search-dialog] [data-slot=command-item]",
+    ),
+  ].map((row) => row.querySelector("[dir], .truncate")?.textContent ?? row.textContent ?? "");
+const groupLabels = () =>
+  [
+    ...document.querySelectorAll<HTMLElement>(
+      "[data-testid=search-dialog] [data-slot=command-group-label]",
+    ),
+  ].map((label) => label.textContent);
+
+/** Mod+K, the palette key, sent to the window as a person would press it. */
+function pressModK() {
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  window.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "k",
+      code: "KeyK",
+      metaKey: mac,
+      ctrlKey: !mac,
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+}
+
+async function openFromSidebar() {
+  // Once the shell has loaded, Recents lists the newest chat.
+  await expect.element(sidebar().getByText("Client notes on v12")).toBeVisible();
+  await sidebar()
+    .getByRole("button", { name: /^Search/ })
+    .click();
+  await expect.element(dialog()).toBeVisible();
+}
+
+describe("search every chat", () => {
+  it("search dialog should tag each chat with its project", async () => {
+    using _environment = installChats();
+    settings();
+    const { screen } = await mountApp(threadPath("chat-notes"));
+    await using _app = screen;
+    await openFromSidebar();
+
+    await expect.poll(groupLabels).toEqual(["Today", "Yesterday", "This week", "Older"]);
+    const firstFive = rowTitles().slice(0, 5);
+    expect(firstFive).toEqual([
+      "Client notes on v12",
+      "Swap the music",
+      "Titles for Aika",
+      "Captions in brand font",
+      "9:16 cut for Reels",
+    ]);
+    // Each row names its project and shows its colour.
+    const tag = (title: string) =>
+      [...document.querySelectorAll<HTMLElement>("[data-slot=command-item]")]
+        .find((row) => row.textContent?.includes(title))!
+        .querySelector<HTMLElement>("[data-search-project]")!;
+    expect(tag("Swap the music").dataset.searchProject).toBe("Product teaser");
+    expect(tag("Titles for Aika").dataset.searchProject).toBe("Founder interview");
+    expect(
+      tag("Titles for Aika").querySelector<HTMLElement>("[data-project-swatch]")!.style
+        .backgroundColor,
+    ).toBe("var(--project-2)");
+    // The filters and the project menu are there, in plain words.
+    for (const name of ["Chats", "Projects", "Media"]) {
+      await expect.element(dialog().getByRole("button", { name, exact: true })).toBeVisible();
+    }
+    await expect.element(dialog().getByRole("button", { name: "All projects" })).toBeVisible();
+  });
+
+  it("should page 500 chats by 50", async () => {
+    using _environment = installChats();
+    settings();
+    const { screen } = await mountApp(threadPath("chat-notes"));
+    await using _app = screen;
+    await openFromSidebar();
+
+    const chatRows = () => rowTitles().filter((title) => !/older chats/.test(title)).length;
+    await expect.poll(chatRows).toBe(50);
+    // Scrolling to the end of the list shows the next 50.
+    const more = dialog().getByText("Show older chats");
+    await expect.element(more).toBeInTheDocument();
+    more.element().scrollIntoView({ block: "end" });
+    await expect.poll(chatRows).toBe(100);
+    // Choosing the row does too (a click that does not scroll it into view first).
+    (dialog().getByText("Show older chats").element() as HTMLElement).click();
+    await expect.poll(chatRows).toBe(150);
+  });
+
+  it("should find a chat in another project by a word said in it and open it", async () => {
+    using _environment = installChats();
+    settings();
+    const { screen, router } = await mountApp(threadPath("chat-notes"));
+    await using _app = screen;
+    await openFromSidebar();
+
+    await userEvent.type(searchInput(), "lower");
+    const row = dialog().getByRole("option", { name: /Titles for Aika/ });
+    await expect.element(row).toBeVisible();
+    await expect.element(row.getByText("Founder interview")).toBeVisible();
+    // The word is highlighted in what was said.
+    await expect.element(row.getByText("You:")).toBeVisible();
+    expect(row.element().querySelector("mark")?.textContent?.toLowerCase()).toBe("lower");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => router.state.location.pathname).toBe(threadPath("chat-aika"));
+    await expect.element(dialog()).not.toBeInTheDocument();
+  });
+
+  it("should open from ⌘K and return focus on Esc", async () => {
+    using _environment = installChats();
+    settings();
+    const { screen } = await mountApp(threadPath("chat-notes"));
+    await using _app = screen;
+    const projectsRow = sidebar().getByRole("link", { name: "Projects", exact: true });
+    await expect.element(projectsRow).toBeVisible();
+    (projectsRow.element() as HTMLElement).focus();
+
+    pressModK();
+    await expect.element(dialog()).toBeVisible();
+    await expect.element(searchInput()).toHaveFocus();
+    // Keyboard alone: type, move and open.
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await expect.poll(() => document.activeElement).toBe(projectsRow.element());
+    // ⌘K again closes it as it opened it.
+    pressModK();
+    await expect.element(dialog()).toBeVisible();
+    pressModK();
+    await expect.element(dialog()).not.toBeInTheDocument();
+  });
+
+  it("should move and open with the keyboard alone", async () => {
+    using _environment = installChats();
+    settings();
+    const { screen, router } = await mountApp(threadPath("chat-notes"));
+    await using _app = screen;
+    pressModK();
+    await expect.element(searchInput()).toHaveFocus();
+    await userEvent.keyboard("brand");
+    await expect
+      .element(dialog().getByRole("option", { name: /Captions in brand font/ }))
+      .toBeVisible();
+    await userEvent.keyboard("{ArrowDown}{ArrowUp}{Enter}");
+    await expect.poll(() => router.state.location.pathname).toBe(threadPath("chat-captions"));
+  });
+
+  it("should hide coding commands in search mode", async () => {
+    using _environment = installChats();
+    settings();
+    const { screen } = await mountApp(threadPath("chat-notes"));
+    await using _app = screen;
+    pressModK();
+    await expect.element(dialog()).toBeVisible();
+    expect(document.querySelector("[data-testid=command-palette]")).toBeNull();
+    for (const query of ["new", "git", "settings", ">", "/"]) {
+      await userEvent.clear(searchInput());
+      if (query.length > 0) await userEvent.type(searchInput(), query);
+      const text = dialog().element().textContent ?? "";
+      for (const word of [
+        "New thread",
+        "Add project",
+        "Git URL",
+        "Clone",
+        "Open settings",
+        "Toggle terminal",
+        "Branch",
+      ]) {
+        expect(text).not.toContain(word);
+      }
+    }
+  });
+
+  it("should list projects and open a project page", async () => {
+    using _environment = installChats();
+    settings();
+    const { screen, router } = await mountApp(threadPath("chat-notes"));
+    await using _app = screen;
+    await openFromSidebar();
+    await dialog().getByRole("button", { name: "Projects", exact: true }).click();
+    await expect
+      .poll(rowTitles)
+      .toEqual(["Founder interview", "Product teaser", "Spring launch film"]);
+    await userEvent.type(searchInput(), "found");
+    await expect.poll(rowTitles).toEqual(["Founder interview"]);
+    await userEvent.keyboard("{Enter}");
+    // Until S7V-149's page lands, a project page is the project in Settings.
+    await expect.poll(() => router.state.location.pathname).not.toBe(threadPath("chat-notes"));
+    expect(JSON.stringify(router.state.location.search)).toContain("project-founder");
+  });
+
+  it("should find media by file name and open its project with the clip chosen", async () => {
+    using _environment = installChats();
+    settings();
+    useEditorMediaRequestStore.setState({ request: null });
+    const { screen, router } = await mountApp(threadPath("chat-notes"));
+    await using _app = screen;
+    await openFromSidebar();
+    await dialog().getByRole("button", { name: "Media", exact: true }).click();
+    await expect.poll(rowTitles).toEqual(["Founder Interview.mp4", "b-roll street.mp4"]);
+    await userEvent.type(searchInput(), "interview");
+    const row = dialog().getByRole("option", { name: /Founder Interview\.mp4/ });
+    await expect.element(row).toBeVisible();
+    await expect.element(row.getByText("Founder interview")).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    // The project's newest chat, with the Editor open and the clip asked for in Media.
+    await expect.poll(() => router.state.location.pathname).toBe(threadPath("chat-aika"));
+    expect(useEditorMediaRequestStore.getState().request).toMatchObject({
+      projectKey: `${ENVIRONMENT_ID}:${FOUNDER.id}`,
+      mediaId: "founder-interview",
+    });
+    await expect
+      .poll(() => JSON.stringify(useRightPanelStore.getState().byThreadKey).includes("editor"))
+      .toBe(true);
+  });
+
+  it("project filter should limit chats to one project and Search all projects clears it", async () => {
+    using _environment = installChats();
+    settings();
+    const { screen } = await mountApp(threadPath("chat-notes"));
+    await using _app = screen;
+    await openFromSidebar();
+    await dialog().getByRole("button", { name: "All projects" }).click();
+    await page.getByRole("menuitemradio", { name: "Founder interview" }).click();
+    await expect
+      .element(dialog().getByRole("button", { name: "Only Founder interview" }))
+      .toBeVisible();
+    await expect
+      .poll(() => rowTitles().slice(0, 2))
+      .toEqual(["Titles for Aika", "Captions in brand font"]);
+    const tags = [...document.querySelectorAll<HTMLElement>("[data-search-project]")].map(
+      (tag) => tag.dataset.searchProject,
+    );
+    expect(new Set(tags)).toEqual(new Set(["Founder interview"]));
+
+    await userEvent.type(searchInput(), "music");
+    await expect
+      .element(dialog().getByTestId("search-empty"))
+      .toHaveTextContent("No chats match “music”.");
+    await dialog().getByRole("button", { name: "Search all projects" }).click();
+    await expect.element(dialog().getByRole("option", { name: /Swap the music/ })).toBeVisible();
+    await expect.element(dialog().getByRole("button", { name: "All projects" })).toBeVisible();
+  });
+
+  it("should leave ⌘K to T3 Code's palette with the Developer setting on", async () => {
+    using _environment = installChats();
+    settings({ showDeveloperSettings: true });
+    const { screen } = await mountApp(threadPath("chat-notes"));
+    await using _app = screen;
+    await expect.element(page.getByRole("navigation", { name: "Threads" })).toBeVisible();
+    pressModK();
+    await expect.element(page.getByTestId("command-palette")).toBeVisible();
+    expect(document.querySelector("[data-testid=search-dialog]")).toBeNull();
+  });
+});

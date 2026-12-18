@@ -189,7 +189,7 @@ function mediaIcon(kind: MediaSearchMatch["kind"]) {
   return <FilmIcon className={ITEM_ICON_CLASS} />;
 }
 
-/** Calls `onVisible` while its row is in view, so reaching the end of the list loads more. */
+/** Calls `onVisible` when its row scrolls into view, so reaching the end of the list loads more. */
 function LoadMoreSentinel(props: { readonly onVisible: () => void }) {
   const ref = useRef<HTMLSpanElement>(null);
   const onVisible = useStableCallback(props.onVisible);
@@ -197,8 +197,12 @@ function LoadMoreSentinel(props: { readonly onVisible: () => void }) {
   useEffect(() => {
     const element = ref.current;
     if (element === null || typeof IntersectionObserver === "undefined") return;
+    // The first answer only says where the row starts; scrolling it into view is what loads more.
+    let first = true;
     const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) onVisible();
+      const visible = entries.some((entry) => entry.isIntersecting);
+      if (visible && !first) onVisible();
+      first = false;
     });
     observer.observe(element);
     return () => observer.disconnect();
@@ -392,6 +396,10 @@ function SearchContent(props: { readonly onNavigate: () => void; readonly onRese
     run: async () => onMore(),
   });
 
+  // Scrolling to the row and choosing it can both ask; they ask for the same page.
+  const nextCount = visibleCount + SEARCH_PAGE_SIZE;
+  const showNextPage = () => setVisibleCount((count) => Math.max(count, nextCount));
+
   const resultGroups = (() => {
     if (filter === "chats" && browsing) {
       const shown = listedChats.slice(0, visibleCount);
@@ -409,13 +417,10 @@ function SearchContent(props: { readonly onNavigate: () => void; readonly onRese
           value: "more",
           label: "",
           items: [
-            moreItem(olderShelf.loading ? "Loading older chats…" : "Show older chats", () =>
-              setVisibleCount((count) =>
-                count >= listedChats.length && !olderShelf.loading
-                  ? count + SEARCH_PAGE_SIZE
-                  : count,
-              ),
-            ),
+            moreItem(olderShelf.loading ? "Loading older chats…" : "Show older chats", () => {
+              // One page at a time: the next waits until the chats asked for have loaded.
+              if (!olderShelf.loading) showNextPage();
+            }),
           ],
         });
       }
@@ -444,9 +449,7 @@ function SearchContent(props: { readonly onNavigate: () => void; readonly onRese
         chatItem(result.chat, result.titleRanges, result.message),
       );
       if (results.length > visibleCount) {
-        items.push(
-          moreItem("Show more chats", () => setVisibleCount((count) => count + SEARCH_PAGE_SIZE)),
-        );
+        items.push(moreItem("Show more chats", showNextPage));
       }
       return items.length === 0 ? [] : [{ value: "chats", label: "Chats", items }];
     }
