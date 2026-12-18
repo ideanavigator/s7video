@@ -289,6 +289,38 @@ describe("AssetAccess", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("library-item token serves only the file its library located (S7V-151)", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const folder = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "t3-library-item-" }),
+      );
+      const song = path.join(folder, "theme.mp3");
+      yield* fs.writeFileString(song, "not really audio");
+      const resource = {
+        _tag: "library-item" as const,
+        libraryId: "acme-studio-a1b2c3",
+        itemId: "theme",
+      };
+      const issued = yield* issueAssetUrl({ resource, libraryItemPath: song });
+      const suffix = issued.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+      const token = suffix.slice(0, suffix.indexOf("/"));
+      expect(yield* resolveAsset(token, "theme.mp3")).toMatchObject({
+        kind: "file",
+        path: song,
+        mimeType: "audio/mpeg",
+      });
+      // Without a located file there is no URL.
+      const refused = yield* issueAssetUrl({ resource }).pipe(Effect.flip);
+      expect(refused._tag).toBe("AssetWorkspaceAssetNotFoundError");
+      // A file swapped in at the same path is refused by the pinned inode.
+      yield* fs.remove(song);
+      yield* fs.writeFileString(song, "a replacement");
+      expect(yield* resolveAsset(token, "theme.mp3")).toBeNull();
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("project-media tokens carry the media-data part they were issued for", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

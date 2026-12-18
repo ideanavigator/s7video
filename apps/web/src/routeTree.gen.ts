@@ -11,12 +11,13 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as WelcomeRouteImport } from './routes/welcome'
 import { Route as PairRouteImport } from './routes/pair'
-import { Route as LibrariesRouteImport } from './routes/libraries'
 import { Route as ConnectAgentRouteImport } from './routes/connect-agent'
 import { Route as ChatRouteImport } from './routes/_chat'
 import { Route as ProjectsIndexRouteImport } from './routes/projects.index'
+import { Route as LibrariesIndexRouteImport } from './routes/libraries.index'
 import { Route as ChatIndexRouteImport } from './routes/_chat.index'
 import { Route as ProjectsProjectKeyRouteImport } from './routes/projects.$projectKey'
+import { Route as LibrariesLibraryIdRouteImport } from './routes/libraries.$libraryId'
 import { Route as ChatUsageRouteImport } from './routes/_chat.usage'
 import { Route as ChatSettingsRouteImport } from './routes/_chat.settings'
 import { Route as ChatPullRequestsRouteImport } from './routes/_chat.pull-requests'
@@ -61,11 +62,6 @@ const PairRoute = PairRouteImport.update({
   path: '/pair',
   getParentRoute: () => rootRouteImport,
 } as any)
-const LibrariesRoute = LibrariesRouteImport.update({
-  id: '/libraries',
-  path: '/libraries',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const ConnectAgentRoute = ConnectAgentRouteImport.update({
   id: '/connect-agent',
   path: '/connect-agent',
@@ -80,6 +76,11 @@ const ProjectsIndexRoute = ProjectsIndexRouteImport.update({
   path: '/projects/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const LibrariesIndexRoute = LibrariesIndexRouteImport.update({
+  id: '/libraries/',
+  path: '/libraries/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ChatIndexRoute = ChatIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -88,6 +89,11 @@ const ChatIndexRoute = ChatIndexRouteImport.update({
 const ProjectsProjectKeyRoute = ProjectsProjectKeyRouteImport.update({
   id: '/projects/$projectKey',
   path: '/projects/$projectKey',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LibrariesLibraryIdRoute = LibrariesLibraryIdRouteImport.update({
+  id: '/libraries/$libraryId',
+  path: '/libraries/$libraryId',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ChatUsageRoute = ChatUsageRouteImport.update({
@@ -264,14 +270,15 @@ const ChatEnvironmentIdThreadIdRoute =
 export interface FileRoutesByFullPath {
   '/': typeof ChatIndexRoute
   '/connect-agent': typeof ConnectAgentRoute
-  '/libraries': typeof LibrariesRoute
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
   '/new': typeof ChatNewRoute
   '/pull-requests': typeof ChatPullRequestsRoute
   '/settings': typeof ChatSettingsRouteWithChildren
   '/usage': typeof ChatUsageRoute
+  '/libraries/$libraryId': typeof LibrariesLibraryIdRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
+  '/libraries/': typeof LibrariesIndexRoute
   '/projects/': typeof ProjectsIndexRoute
   '/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
   '/draft/$draftId': typeof ChatDraftDraftIdRoute
@@ -305,15 +312,16 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/connect-agent': typeof ConnectAgentRoute
-  '/libraries': typeof LibrariesRoute
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
   '/new': typeof ChatNewRoute
   '/pull-requests': typeof ChatPullRequestsRoute
   '/settings': typeof ChatSettingsRouteWithChildren
   '/usage': typeof ChatUsageRoute
+  '/libraries/$libraryId': typeof LibrariesLibraryIdRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
   '/': typeof ChatIndexRoute
+  '/libraries': typeof LibrariesIndexRoute
   '/projects': typeof ProjectsIndexRoute
   '/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
   '/draft/$draftId': typeof ChatDraftDraftIdRoute
@@ -349,15 +357,16 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_chat': typeof ChatRouteWithChildren
   '/connect-agent': typeof ConnectAgentRoute
-  '/libraries': typeof LibrariesRoute
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
   '/_chat/new': typeof ChatNewRoute
   '/_chat/pull-requests': typeof ChatPullRequestsRoute
   '/_chat/settings': typeof ChatSettingsRouteWithChildren
   '/_chat/usage': typeof ChatUsageRoute
+  '/libraries/$libraryId': typeof LibrariesLibraryIdRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
   '/_chat/': typeof ChatIndexRoute
+  '/libraries/': typeof LibrariesIndexRoute
   '/projects/': typeof ProjectsIndexRoute
   '/_chat/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
   '/_chat/draft/$draftId': typeof ChatDraftDraftIdRoute
@@ -394,14 +403,15 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/connect-agent'
-    | '/libraries'
     | '/pair'
     | '/welcome'
     | '/new'
     | '/pull-requests'
     | '/settings'
     | '/usage'
+    | '/libraries/$libraryId'
     | '/projects/$projectKey'
+    | '/libraries/'
     | '/projects/'
     | '/$environmentId/$threadId'
     | '/draft/$draftId'
@@ -435,15 +445,16 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/connect-agent'
-    | '/libraries'
     | '/pair'
     | '/welcome'
     | '/new'
     | '/pull-requests'
     | '/settings'
     | '/usage'
+    | '/libraries/$libraryId'
     | '/projects/$projectKey'
     | '/'
+    | '/libraries'
     | '/projects'
     | '/$environmentId/$threadId'
     | '/draft/$draftId'
@@ -478,15 +489,16 @@ export interface FileRouteTypes {
     | '__root__'
     | '/_chat'
     | '/connect-agent'
-    | '/libraries'
     | '/pair'
     | '/welcome'
     | '/_chat/new'
     | '/_chat/pull-requests'
     | '/_chat/settings'
     | '/_chat/usage'
+    | '/libraries/$libraryId'
     | '/projects/$projectKey'
     | '/_chat/'
+    | '/libraries/'
     | '/projects/'
     | '/_chat/$environmentId/$threadId'
     | '/_chat/draft/$draftId'
@@ -522,10 +534,11 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   ChatRoute: typeof ChatRouteWithChildren
   ConnectAgentRoute: typeof ConnectAgentRoute
-  LibrariesRoute: typeof LibrariesRoute
   PairRoute: typeof PairRoute
   WelcomeRoute: typeof WelcomeRoute
+  LibrariesLibraryIdRoute: typeof LibrariesLibraryIdRoute
   ProjectsProjectKeyRoute: typeof ProjectsProjectKeyRoute
+  LibrariesIndexRoute: typeof LibrariesIndexRoute
   ProjectsIndexRoute: typeof ProjectsIndexRoute
 }
 
@@ -543,13 +556,6 @@ declare module '@tanstack/react-router' {
       path: '/pair'
       fullPath: '/pair'
       preLoaderRoute: typeof PairRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/libraries': {
-      id: '/libraries'
-      path: '/libraries'
-      fullPath: '/libraries'
-      preLoaderRoute: typeof LibrariesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/connect-agent': {
@@ -573,6 +579,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProjectsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/libraries/': {
+      id: '/libraries/'
+      path: '/libraries'
+      fullPath: '/libraries/'
+      preLoaderRoute: typeof LibrariesIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_chat/': {
       id: '/_chat/'
       path: '/'
@@ -585,6 +598,13 @@ declare module '@tanstack/react-router' {
       path: '/projects/$projectKey'
       fullPath: '/projects/$projectKey'
       preLoaderRoute: typeof ProjectsProjectKeyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/libraries/$libraryId': {
+      id: '/libraries/$libraryId'
+      path: '/libraries/$libraryId'
+      fullPath: '/libraries/$libraryId'
+      preLoaderRoute: typeof LibrariesLibraryIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_chat/usage': {
@@ -910,10 +930,11 @@ const ChatRouteWithChildren = ChatRoute._addFileChildren(ChatRouteChildren)
 const rootRouteChildren: RootRouteChildren = {
   ChatRoute: ChatRouteWithChildren,
   ConnectAgentRoute: ConnectAgentRoute,
-  LibrariesRoute: LibrariesRoute,
   PairRoute: PairRoute,
   WelcomeRoute: WelcomeRoute,
+  LibrariesLibraryIdRoute: LibrariesLibraryIdRoute,
   ProjectsProjectKeyRoute: ProjectsProjectKeyRoute,
+  LibrariesIndexRoute: LibrariesIndexRoute,
   ProjectsIndexRoute: ProjectsIndexRoute,
 }
 export const routeTree = rootRouteImport

@@ -967,6 +967,8 @@ export interface DesktopBridge {
   pickThemeFiles: () => Promise<readonly PickedThemeFile[] | null>;
   /** Absolute paths of the video and audio files picked; empty when cancelled. */
   pickMediaFiles: (options: { multiple: boolean }) => Promise<readonly string[]>;
+  /** Files or folders of any kind for a library (S7V-151); empty when cancelled. */
+  pickLibraryFiles: (options: { multiple: boolean }) => Promise<readonly string[]>;
   setTheme: (theme: DesktopTheme) => Promise<void>;
   showContextMenu: <T extends string>(
     items: readonly ContextMenuItem<T>[],

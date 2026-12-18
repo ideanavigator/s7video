@@ -223,6 +223,53 @@ describe("LibraryService", () => {
     ),
   );
 
+  it.effect("sets the colour, renames an item and locates files for Show in Finder (S7V-151)", () =>
+    withLibraries(({ base }) =>
+      Effect.gen(function* () {
+        const libraries = yield* LibraryService.LibraryService;
+        const acme = yield* libraries.create({ name: "Acme Studio", colour: "#aa3300" });
+        yield* addAll(acme.id, [mixedFolder(base, "Acme")]);
+        const recoloured = yield* libraries.setColour({ id: acme.id, colour: "#60a5fa" });
+        expect(recoloured.colour).toBe("#60A5FA");
+        expect((yield* libraries.list)[0]?.colour).toBe("#60A5FA");
+
+        const music = recoloured.items.find((item) => item.kind === "music")!;
+        const renamed = yield* libraries.renameItem({
+          id: acme.id,
+          itemId: music.id,
+          name: "Acme theme",
+        });
+        const after = renamed.items.find((item) => item.id === music.id)!;
+        expect(after).toMatchObject({ name: "Acme theme", file: music.file, state: "ok" });
+
+        const folder = NodePath.join(base, "libraries", acme.id);
+        expect(yield* libraries.locate({ id: acme.id })).toEqual({ path: folder });
+        expect(yield* libraries.locate({ id: acme.id, itemId: music.id })).toEqual({
+          path: NodePath.join(folder, music.file),
+        });
+        expect(
+          (yield* errorOf(libraries.renameItem({ id: acme.id, itemId: "nope", name: "x" }))).reason,
+        ).toBe("unknown-item");
+
+        // A missing file has no location, so no URL or Show in Finder can reach elsewhere.
+        NodeFS.rmSync(NodePath.join(folder, music.file));
+        expect((yield* errorOf(libraries.locate({ id: acme.id, itemId: music.id }))).reason).toBe(
+          "unreadable",
+        );
+        // A link out of the library is not located either.
+        const logo = recoloured.items.find((item) => item.kind === "logo")!;
+        NodeFS.rmSync(NodePath.join(folder, logo.file));
+        NodeFS.symlinkSync(
+          NodePath.join(base, "Acme drop", "notes.txt"),
+          NodePath.join(folder, logo.file),
+        );
+        expect((yield* errorOf(libraries.locate({ id: acme.id, itemId: logo.id }))).reason).toBe(
+          "unreadable",
+        );
+      }),
+    ),
+  );
+
   it.effect("addFiles should sort by kind and read font families", () =>
     withLibraries(({ base }) =>
       Effect.gen(function* () {

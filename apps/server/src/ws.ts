@@ -83,6 +83,7 @@ import {
   type ServerProvider,
   type FilesystemBrowseFailure,
   FilesystemBrowseError,
+  AssetWorkspaceAssetNotFoundError,
   AssetWorkspaceContextNotFoundError,
   AssetWorkspaceContextResolutionError,
   SOURCE_CONTROL_MEDIA_ASSET,
@@ -2820,6 +2821,9 @@ export const layerWsRpc = (
         [WS_METHODS.libraryLinkProject]: (input) => libraries.linkProject(input),
         [WS_METHODS.libraryLinkedProjects]: (input) => libraries.linkedProjects(input.id),
         [WS_METHODS.libraryProjectLink]: (input) => libraries.projectLink(input.projectId),
+        [WS_METHODS.librarySetColour]: (input) => libraries.setColour(input),
+        [WS_METHODS.libraryRenameItem]: (input) => libraries.renameItem(input),
+        [WS_METHODS.libraryLocate]: (input) => libraries.locate(input),
         [WS_METHODS.projectsCreateFromThread]: (input) =>
           scratchThreadPromotion
             .promote(input)
@@ -2980,6 +2984,17 @@ export const layerWsRpc = (
                 resource: input.resource,
                 workspaceRoot: input.resource.cwd,
               });
+            }
+            if (input.resource._tag === "library-item") {
+              const resource = input.resource;
+              const located = yield* libraries
+                .locate({ id: resource.libraryId, itemId: resource.itemId })
+                .pipe(
+                  Effect.mapError(
+                    () => new AssetWorkspaceAssetNotFoundError({ resource: resource }),
+                  ),
+                );
+              return yield* issueAssetUrl({ resource, libraryItemPath: located.path });
             }
             if (input.resource._tag === "project-favicon") {
               const project = yield* projectStore

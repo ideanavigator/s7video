@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 s7video contributors
 // SPDX-License-Identifier: MIT
-// The sidebar's Libraries row (S7V-148) leads here. Until S7V-151 builds the Libraries page, it
-// goes to the projects list, where each project's files are.
+// The sidebar's Libraries row (S7V-148) leads here: the Libraries page with the first library chosen.
 import { createFileRoute, redirect } from "@tanstack/react-router";
 
-export const Route = createFileRoute("/libraries")({
+import { LibrariesPage } from "../components/libraries/LibrariesPage";
+
+export const Route = createFileRoute("/libraries/")({
   beforeLoad: async ({ context }) => {
     if (
       context.authGateState.status !== "authenticated" &&
@@ -12,6 +13,6 @@ export const Route = createFileRoute("/libraries")({
     ) {
       throw redirect({ to: "/pair", replace: true });
     }
-    throw redirect({ to: "/projects", replace: true });
   },
+  component: () => <LibrariesPage libraryId={null} />,
 });

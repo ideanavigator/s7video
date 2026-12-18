@@ -448,6 +448,9 @@ it("lets readers see libraries and links but only operators change them (S7V-150
     WS_METHODS.libraryRemoveItem,
     WS_METHODS.librarySetBrandColours,
     WS_METHODS.libraryLinkProject,
+    WS_METHODS.librarySetColour,
+    WS_METHODS.libraryRenameItem,
+    WS_METHODS.libraryLocate,
   ]) {
     expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
     expect(clientRpcRequiredScopes(method, undefined)).toEqual([AuthOrchestrationOperateScope]);

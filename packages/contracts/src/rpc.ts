@@ -405,8 +405,12 @@ import {
   LibraryProjectInput,
   LibraryProjectLink,
   LibraryRelinkInput,
+  LibraryLocateInput,
+  LibraryLocation,
   LibraryRenameInput,
+  LibraryRenameItemInput,
   LibrarySetBrandColoursInput,
+  LibrarySetColourInput,
   LibrarySummary,
 } from "./library.ts";
 import {
@@ -736,6 +740,9 @@ export const WS_METHODS = {
   libraryLinkProject: "library.linkProject",
   libraryLinkedProjects: "library.linkedProjects",
   libraryProjectLink: "library.projectLink",
+  librarySetColour: "library.setColour",
+  libraryRenameItem: "library.renameItem",
+  libraryLocate: "library.locate",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2381,6 +2388,21 @@ const WsLibraryProjectLinkRpc = Rpc.make(WS_METHODS.libraryProjectLink, {
   success: LibraryProjectLink,
   error: LibraryRpcError,
 });
+const WsLibrarySetColourRpc = Rpc.make(WS_METHODS.librarySetColour, {
+  payload: LibrarySetColourInput,
+  success: Library,
+  error: LibraryRpcError,
+});
+const WsLibraryRenameItemRpc = Rpc.make(WS_METHODS.libraryRenameItem, {
+  payload: LibraryRenameItemInput,
+  success: Library,
+  error: LibraryRpcError,
+});
+const WsLibraryLocateRpc = Rpc.make(WS_METHODS.libraryLocate, {
+  payload: LibraryLocateInput,
+  success: LibraryLocation,
+  error: LibraryRpcError,
+});
 
 export const WsRpcGroup = RpcGroup.make(
   WsServerProbeRpc,
@@ -2638,4 +2660,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsLibraryLinkProjectRpc,
   WsLibraryLinkedProjectsRpc,
   WsLibraryProjectLinkRpc,
+  WsLibrarySetColourRpc,
+  WsLibraryRenameItemRpc,
+  WsLibraryLocateRpc,
 ).middleware(RpcScopeAuthorization);

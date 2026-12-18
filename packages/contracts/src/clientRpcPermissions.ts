@@ -111,6 +111,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.librarySetBrandColours]: AuthOrchestrationOperateScope,
   [WS_METHODS.libraryRelink]: AuthOrchestrationOperateScope,
   [WS_METHODS.libraryLinkProject]: AuthOrchestrationOperateScope,
+  // S7V-151: write library.json; locate gives a path on this machine, for Show in Finder.
+  [WS_METHODS.librarySetColour]: AuthOrchestrationOperateScope,
+  [WS_METHODS.libraryRenameItem]: AuthOrchestrationOperateScope,
+  [WS_METHODS.libraryLocate]: AuthOrchestrationOperateScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

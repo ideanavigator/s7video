@@ -565,6 +565,8 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   readonly projectFaviconPath?: string;
   /** Where a cloned project's checkout stands, while the clone tracker still knows it. */
   readonly projectCheckout?: "pending" | "cloned";
+  /** A `library-item`'s file, as the library service located it inside its library (S7V-151). */
+  readonly libraryItemPath?: string;
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -897,6 +899,24 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       };
       fileName = path.basename(filePath);
       fileRevision = opened.fileRevision;
+      break;
+    }
+    case "library-item": {
+      if (input.libraryItemPath === undefined) {
+        return yield* new AssetWorkspaceAssetNotFoundError({ resource: input.resource });
+      }
+      // Pinned like media-file: the token serves only the file the library located.
+      const finalized = yield* finalizeAbsoluteMediaFileAsset({
+        requestedPath: input.libraryItemPath,
+        expectedCanonicalPath: input.libraryItemPath,
+        workspaceRoot: undefined,
+        resource: input.resource,
+        expiresAt,
+      });
+      claims = finalized.claims;
+      fileName = finalized.fileName;
+      imageDimensions = finalized.imageDimensions;
+      fileRevision = finalized.fileRevision;
       break;
     }
     case SOURCE_CONTROL_MEDIA_ASSET: {
