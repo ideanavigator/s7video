@@ -145,7 +145,7 @@ function LibraryDialogBody(props: {
   };
   return (
     <DialogPopup>
-      <form onSubmit={(event) => void submit(event)}>
+      <form className="flex min-h-0 flex-col" onSubmit={(event) => void submit(event)}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           {mode.kind === "new" && (
@@ -231,7 +231,7 @@ function RenameItemBody(props: {
   };
   return (
     <DialogPopup>
-      <form onSubmit={(event) => void submit(event)}>
+      <form className="flex min-h-0 flex-col" onSubmit={(event) => void submit(event)}>
         <DialogHeader>
           <DialogTitle>Rename {props.name}</DialogTitle>
           <DialogDescription>The file on your Mac keeps its name.</DialogDescription>

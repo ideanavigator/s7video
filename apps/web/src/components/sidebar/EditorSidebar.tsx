@@ -195,7 +195,10 @@ function EditorNav() {
       <SidebarMenuItem>
         <SidebarMenuButton
           variant="nav"
-          isActive={pathname === EDITOR_SIDEBAR_PATHS.libraries}
+          isActive={
+            pathname === EDITOR_SIDEBAR_PATHS.libraries ||
+            pathname.startsWith(`${EDITOR_SIDEBAR_PATHS.libraries}/`)
+          }
           render={<Link to={EDITOR_SIDEBAR_PATHS.libraries} onClick={closeOnMobile} />}
         >
           <LibraryIcon />

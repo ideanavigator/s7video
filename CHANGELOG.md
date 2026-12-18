@@ -129,6 +129,10 @@ from; the per-ticket entries and how this file is compiled are in
 - The sidebar shows New video project, Search, Projects, Libraries, pinned projects and chats, and
   your latest chats from every project, each in its project's own colour; every chat's header shows
   its project. (S7V-148)
+- The Libraries page lists every library with its colour and the projects that use it, and shows
+  its brand (logos, colours, fonts), After Effects templates and music. Drop files or a folder to
+  add them, play music, copy a hex, rename, recolour or delete a library, and find a missing file.
+  (S7V-151)
 
 ### Changed
 

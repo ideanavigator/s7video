@@ -329,7 +329,7 @@ function ChosenLibrary(props: {
                   className="max-w-64"
                   onClick={() => props.actions.openProject(project.id)}
                 >
-                  <ProjectSwatch project={project} />
+                  <ProjectSwatch project={project} shape="folder" />
                   <span className="truncate">{project.name}</span>
                 </Button>
               </li>
