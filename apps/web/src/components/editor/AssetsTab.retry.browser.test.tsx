@@ -66,7 +66,7 @@ const failure = (reason: "busy" | "unreadable", explanation: string) => ({
 const addFile = async (name: string) => {
   const transfer = new DataTransfer();
   transfer.items.add(new File(["x"], name, { type: "audio/wav" }));
-  const empty = page.getByText("No clips yet").query();
+  const empty = page.getByText("No clips yet.").query();
   const target = empty ?? page.getByRole("list", { name: "Project media" }).element();
   await act(() => {
     target.dispatchEvent(
