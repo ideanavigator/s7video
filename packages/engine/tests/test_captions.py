@@ -449,7 +449,7 @@ def test_every_look_has_the_same_even_strip_on_every_canvas(width: int, height: 
 @pytest.mark.usefixtures("tools")
 def test_preview_reads_a_frame_whose_folder_name_has_a_percent_sign(tmp_path: Path) -> None:
     """S7V-107: the project folder is the user's to name; "50%design" is a file, not a numbered sequence."""
-    folder = tmp_path / "50%design" / "%03d"
+    folder = tmp_path / "50%design"
     folder.mkdir(parents=True)
     frame = _frame_png(tmp_path / "frame.png", "testsrc2", "1920x1080").rename(folder / "frame.png")
     params = {"preset": "s7-neutral", "width": 1080, "height": 1920, "cacheDir": str(tmp_path / "cache"), "background": str(frame)}
