@@ -38,6 +38,7 @@ import {
   type HistoryLog,
   Sha256Hex,
 } from "./EditSnapshotStore.ts";
+import { editTextDurationFrames } from "./editLength.ts";
 import { LegacyEditHistory, type LegacyHistory } from "./LegacyEditHistory.ts";
 
 export { EditHistoryError } from "./EditSnapshotStore.ts";
@@ -154,10 +155,13 @@ const withVersion = (
   revision: number,
   at: number,
   meta: VersionMeta,
+  editJson: string,
 ): Pick<HistoryLog, "nextVersion" | "versions"> => {
   const versions = log.versions ?? [];
   const newest = versions.at(-1);
   const change = clipChange(meta.change);
+  const frames = editTextDurationFrames(editJson);
+  const length = frames === undefined ? {} : { frames };
   const sameReply =
     newest !== undefined &&
     meta.reply !== undefined &&
@@ -175,6 +179,7 @@ const withVersion = (
       revision,
       at,
       changes,
+      ...length,
       ...(newest.restoredFrom === undefined && meta.restoredFrom !== undefined
         ? { restoredFrom: meta.restoredFrom }
         : {}),
@@ -191,6 +196,8 @@ const withVersion = (
     ...(meta.reply === undefined ? {} : { threadId: meta.reply.threadId, runId: meta.reply.runId }),
     changes: [change],
     ...(meta.restoredFrom === undefined ? {} : { restoredFrom: meta.restoredFrom }),
+    ...length,
+    ...(newest?.frames === undefined ? {} : { framesBefore: newest.frames }),
   };
   return { nextVersion: n + 1, versions: [...versions, added] };
 };
@@ -544,7 +551,9 @@ const make = Effect.gen(function* () {
       entries,
       knownEdit: yield* hashOf(editJson),
       legacy: state.legacy ?? "unchecked",
-      ...(meta === undefined ? versionKeys(state) : withVersion(state, files, revision, at, meta)),
+      ...(meta === undefined
+        ? versionKeys(state)
+        : withVersion(state, files, revision, at, meta, editJson)),
       ...(state.cleanup === undefined ? {} : { cleanup: state.cleanup }),
     };
     yield* store.writeLog(cwd, next);
@@ -621,7 +630,7 @@ const make = Effect.gen(function* () {
         knownEdit: yield* hashOf(written),
         ...(version === undefined
           ? {}
-          : withVersion(state, files, revision, yield* Clock.currentTimeMillis, version)),
+          : withVersion(state, files, revision, yield* Clock.currentTimeMillis, version, written)),
       });
       return Option.some(revision);
     },

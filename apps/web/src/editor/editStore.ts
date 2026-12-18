@@ -239,6 +239,35 @@ export function useProjectVersions(ref: ScopedProjectRef): ProjectVersionsState 
   return VERSIONS_LOADING;
 }
 
+/**
+ * A video project's versions and frame rate for its chat log (S7V-103); null for a code project, a
+ * draft or while loading, so a code project never asks for versions.
+ */
+const videoChatVersionsAtom = Atom.family((key: string) =>
+  Atom.make(
+    (
+      get,
+    ): {
+      readonly versions: ReadonlyArray<EditVersion>;
+      readonly fps: EditSnapshot["document"]["fps"];
+    } | null => {
+      const ref = parseScopedProjectKey(key);
+      const edit = get(projectEditAtom(key));
+      if (ref === null || edit._tag !== "ready") return null;
+      const result = get(
+        versionsQuery({ environmentId: ref.environmentId, input: { projectId: ref.projectId } }),
+      );
+      return AsyncResult.isSuccess(result)
+        ? { versions: result.value.versions, fps: edit.snapshot.document.fps }
+        : null;
+    },
+  ).pipe(Atom.withLabel(`web-video-chat-versions:${key}`)),
+);
+
+export function useVideoChatVersions(ref: ScopedProjectRef | null) {
+  return useAtomValue(videoChatVersionsAtom(ref === null ? "" : scopedProjectKey(ref)));
+}
+
 export function refreshProjectVersions(ref: ScopedProjectRef): void {
   const bump = versionsBumpAtom(scopedProjectKey(ref));
   appAtomRegistry.set(bump, appAtomRegistry.get(bump) + 1);

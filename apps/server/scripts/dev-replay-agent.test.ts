@@ -1,6 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
 
@@ -101,6 +103,86 @@ describe("dev replay agent", () => {
     );
     expect(updates).toContain("agent_message_chunk");
     expect(updates).not.toContain("available_commands_update");
+  });
+
+  it("runs video-showcase's tool calls through the app's MCP tools, feeding results to later calls (S7V-103)", async () => {
+    const workspace = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "dev-replay-video-"));
+    NodeFS.writeFileSync(NodePath.join(workspace, "b-take.mp4"), "");
+    NodeFS.writeFileSync(NodePath.join(workspace, "a-take.webm"), "");
+    // Stands in for the app's `acp-mcp-call` CLI: answers each tool, and refuses the canvas.
+    const fakeCli = `
+      const [, command, tool, input] = process.argv;
+      const answers = {
+        video_import: { media: "clip-1" },
+        video_probe: { media: "clip-1", durationFrames: 240 },
+      };
+      const result = tool === "video_canvas"
+        ? { isError: true, content: [{ type: "text", text: "No canvas today." }] }
+        : { structuredContent: answers[tool] ?? { tool, command, input: JSON.parse(input), endpoint: process.env.T3_ACP_MCP_ENDPOINT, itemIds: ["item-7"] } };
+      process.stdout.write(JSON.stringify(result));
+    `;
+    const mcpServers = [
+      {
+        name: "t3-code",
+        command: process.execPath,
+        args: ["-e", fakeCli, "acp-mcp-bridge"],
+        env: [{ name: "T3_ACP_MCP_ENDPOINT", value: "http://127.0.0.1:1/mcp" }],
+      },
+    ];
+    try {
+      const { received } = await talkToAgent([
+        () => ({ method: "session/new", params: { cwd: workspace, mcpServers } }),
+        (sessionId) => ({
+          method: "session/set_model",
+          params: { sessionId, modelId: "video-showcase" },
+        }),
+        (sessionId) => ({ method: "session/prompt", params: { sessionId } }),
+        // The second turn trims the clip the first one placed.
+        (sessionId) => ({ method: "session/prompt", params: { sessionId } }),
+      ]);
+      const updates = received.flatMap((message) =>
+        message.params?.update === undefined
+          ? []
+          : [message.params.update as Record<string, unknown> & { toolCallId?: string }],
+      );
+      const started = (id: string) =>
+        updates.find((u) => u.sessionUpdate === "tool_call" && u.toolCallId?.endsWith(`-${id}`));
+      const ended = (id: string) =>
+        updates.find(
+          (u) => u.sessionUpdate === "tool_call_update" && u.toolCallId?.endsWith(`-${id}`),
+        );
+
+      expect(started("import")).toMatchObject({
+        status: "in_progress",
+        rawInput: {
+          server: "t3-code",
+          tool: "video_import",
+          arguments: { path: NodePath.join(workspace, "a-take.webm") },
+        },
+        _meta: { is_mcp_tool_call: true },
+      });
+      expect(started("import")?._meta).not.toHaveProperty("t3DevReplayLiveCall");
+      expect(ended("assemble")).toMatchObject({
+        status: "completed",
+        rawOutput: {
+          tool: "video_assemble",
+          command: "acp-mcp-call",
+          input: { items: [{ mediaId: "clip-1", in: 0, duration: 240 }] },
+          endpoint: "http://127.0.0.1:1/mcp",
+        },
+      });
+      expect(ended("trim")).toMatchObject({
+        status: "completed",
+        rawOutput: { input: { ops: [{ op: "trim", itemId: "item-7", edge: "end" }] } },
+      });
+      expect(ended("canvas")).toMatchObject({
+        status: "failed",
+        content: [{ type: "content", content: { type: "text", text: "No canvas today." } }],
+      });
+      expect(received.at(-1)?.result?.stopReason).toBe("end_turn");
+    } finally {
+      NodeFS.rmSync(workspace, { recursive: true, force: true });
+    }
   });
 
   it("keeps permission requests and the recorded stop reason in order", () => {

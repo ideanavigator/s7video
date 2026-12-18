@@ -14,6 +14,7 @@ import * as Schema from "effect/Schema";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { commandLabel, isSettingsKeybindingCommand } from "./KeybindingsSettings.logic";
+import { EDITOR_SETTINGS_LABELS } from "./editorSettings";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
 export type SettingsPath =
@@ -39,7 +40,11 @@ export type SettingsPath =
   | "/settings/labs"
   | "/settings/privacy"
   | "/settings/about"
-  | "/settings/archived";
+  | "/settings/archived"
+  // s7video's editor build (S7V-103)
+  | "/settings/editing"
+  | "/settings/speech-model"
+  | "/settings/folders";
 
 export type SettingsSearchScope =
   | "environment"
@@ -70,6 +75,8 @@ export interface SettingsSearchItem {
   readonly usageDataOnly?: boolean;
   readonly secondary?: boolean;
   readonly requiresThreadAutoSettlement?: boolean;
+  /** A page of the editor build's Settings (S7V-103); a code-only build has none. */
+  readonly editorOnly?: boolean;
 }
 
 export interface SettingsSearchAvailability {
@@ -83,7 +90,7 @@ export interface SettingsSearchAvailability {
   readonly hasUsageDataSharing?: boolean;
 }
 
-export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
+const T3_SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/diagnostics": "Diagnostics",
   "/settings/projects": "Projects",
   "/settings/general": "General",
@@ -107,7 +114,16 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/privacy": "Privacy",
   "/settings/about": "About",
   "/settings/archived": "Archive",
+  "/settings/editing": "Editing",
+  "/settings/speech-model": "Speech model",
+  "/settings/folders": "Storage",
 };
+
+/** The editor build names some pages in its own words (S7V-103). */
+export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = BRAND.features
+  .editorShell
+  ? { ...T3_SETTINGS_SECTION_LABELS, ...EDITOR_SETTINGS_LABELS }
+  : T3_SETTINGS_SECTION_LABELS;
 
 /** Sidebar order. A group without a heading is set apart by space alone. */
 export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
@@ -217,6 +233,48 @@ const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
   .join(" ");
 
 export const SETTINGS_SEARCH_ITEMS = [
+  {
+    id: "editing-notifications",
+    title: "Notifications",
+    to: "/settings/editing",
+    searchTerms: ["alert sound assistant finished done needs answer"],
+    editorOnly: true,
+  },
+  {
+    id: "editing-send-shortcut",
+    title: "Send messages with",
+    to: "/settings/editing",
+    searchTerms: ["enter return new line chat box keyboard"],
+    editorOnly: true,
+  },
+  {
+    id: "editing-delete-confirmation",
+    title: "Ask before deleting a chat",
+    to: "/settings/editing",
+    searchTerms: ["confirm remove chat"],
+    editorOnly: true,
+  },
+  {
+    id: "editing-time-format",
+    title: "Time format",
+    to: "/settings/editing",
+    searchTerms: ["clock 12 hour 24 hour"],
+    editorOnly: true,
+  },
+  {
+    id: "speech-model",
+    title: "Speech model",
+    to: "/settings/speech-model",
+    searchTerms: ["transcribe transcript captions words download"],
+    editorOnly: true,
+  },
+  {
+    id: "storage-projects-folder",
+    title: "Where your projects are saved",
+    to: "/settings/folders",
+    searchTerms: ["storage folder finder location disk projects libraries"],
+    editorOnly: true,
+  },
   {
     id: "storage-worktree-keep-when",
     targetId: "storage-worktrees",
@@ -1033,7 +1091,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "archive",
-    title: "Archived threads",
+    title: BRAND.features.editorShell ? "Archived chats" : "Archived threads",
     to: "/settings/archived",
     searchTerms: ["restore reopen deleted history projects"],
   },
@@ -1067,6 +1125,9 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/privacy": null,
   "/settings/about": null,
   "/settings/archived": "project-defaults",
+  "/settings/editing": null,
+  "/settings/speech-model": null,
+  "/settings/folders": null,
 };
 
 const RENAMED_SETTINGS_PATHS: Readonly<Record<string, SettingsPath>> = {
@@ -1189,7 +1250,8 @@ export function filterAvailableSettingsSearchItems(
       (!item.localEnvironmentOnly || !availability.localEnvironmentDisabled) &&
       (!item.requiresThreadAutoSettlement || availability.hasThreadAutoSettlement) &&
       (!item.peerLinksOnly || availability.hasPeerLinkHost === true) &&
-      (!item.usageDataOnly || availability.hasUsageDataSharing === true),
+      (!item.usageDataOnly || availability.hasUsageDataSharing === true) &&
+      (!item.editorOnly || BRAND.features.editorShell),
   );
 }
 

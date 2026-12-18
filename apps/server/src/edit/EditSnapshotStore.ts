@@ -72,6 +72,9 @@ export const EditVersionRecord = Schema.Struct({
   restoredFrom: Schema.optionalKey(Schema.Int),
   /** An export of this version finished; cleanup keeps it (S7V-050). */
   exported: Schema.optionalKey(Schema.Boolean),
+  /** The edit's length in frames when saved, and before its first change (S7V-103). */
+  frames: Schema.optionalKey(Schema.Int),
+  framesBefore: Schema.optionalKey(Schema.Int),
 });
 export type EditVersionRecord = typeof EditVersionRecord.Type;
 

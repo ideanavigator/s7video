@@ -117,6 +117,30 @@ describe("edit versions", () => {
     ),
   );
 
+  it.effect("each version keeps the edit's length before and after it (S7V-103)", () =>
+    withProject(({ projectId, edits }) =>
+      Effect.gen(function* () {
+        yield* change(edits, projectId, [...setup, keep([[0, 300]])], {
+          origin: "agent",
+          reply: chatA,
+        });
+        const chatA2 = replyOf("thread-a", "run-a2");
+        yield* change(edits, projectId, [keep([[0, 90]])], { origin: "agent", reply: chatA2 });
+        yield* change(edits, projectId, [keep([[0, 120]])], { origin: "agent", reply: chatA2 });
+        yield* edits.undo(projectId);
+        const versions = yield* edits.versions(projectId);
+        assert.deepEqual(
+          versions.map(({ n, frames, framesBefore }) => ({ n, frames, framesBefore })),
+          [
+            { n: 3, frames: 90, framesBefore: 120 },
+            { n: 2, frames: 120, framesBefore: 300 },
+            { n: 1, frames: 300, framesBefore: undefined },
+          ],
+        );
+      }),
+    ),
+  );
+
   it.effect("a reply that changes nothing makes no version and uses no number", () =>
     withProject(({ projectId, edits }) =>
       Effect.gen(function* () {

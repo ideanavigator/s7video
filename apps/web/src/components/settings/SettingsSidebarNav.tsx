@@ -3,6 +3,10 @@ import {
   ArchiveIcon,
   FlaskConicalIcon,
   BotIcon,
+  AudioLinesIcon,
+  ChevronRightIcon,
+  FilmIcon,
+  HardDriveIcon,
   createLucideIcon,
   CalendarClockIcon,
   FileDiffIcon,
@@ -27,9 +31,13 @@ import {
 } from "lucide-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 
+import { BRAND } from "@t3tools/shared/brand";
+
+import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
+import { Switch } from "../ui/switch";
 import {
   SidebarContent,
   SidebarGroup,
@@ -38,6 +46,12 @@ import {
   SidebarMenuItem,
   SidebarInput,
 } from "../ui/sidebar";
+import {
+  developerSettingsGroups,
+  EDITOR_SETTINGS_PATHS,
+  EDITOR_SETTINGS_QUIET_PATHS,
+  type SettingsNavGroup,
+} from "./editorSettings";
 import { scrollToSettingsTarget } from "./settingsLayout";
 import {
   searchSettings,
@@ -67,6 +81,9 @@ const SnapShotIcon = createLucideIcon("snap-shot", [
 const SETTINGS_SECTION_ICONS: Readonly<
   Record<SettingsPath, ComponentType<{ className?: string }>>
 > = {
+  "/settings/editing": FilmIcon,
+  "/settings/speech-model": AudioLinesIcon,
+  "/settings/folders": HardDriveIcon,
   "/settings/general": Settings2Icon,
   "/settings/diagnostics": WrenchIcon,
   "/settings/appearance": PaletteIcon,
@@ -108,6 +125,162 @@ function SettingsSectionIcon({ to }: { to: SettingsPath }) {
   return <Icon className="size-4 shrink-0 text-(--sidebar-icon-color)" />;
 }
 
+function isActiveSection(activePath: string, to: SettingsPath) {
+  return activePath === to || activePath.startsWith(`${to}/`);
+}
+
+interface SettingsNavTreeProps {
+  readonly groups: ReadonlyArray<SettingsNavGroup>;
+  readonly label: string;
+  readonly activePath: string;
+  readonly compactSearchOpen: boolean;
+  readonly onSectionClick: (to: SettingsPath) => void;
+  readonly variant?: "default" | "nav";
+  readonly id?: string;
+}
+
+function SettingsNavTree({
+  groups,
+  label,
+  activePath,
+  compactSearchOpen,
+  onSectionClick,
+  variant = "default",
+  id,
+}: SettingsNavTreeProps) {
+  const navPaths = groups.flatMap((group) => group.paths);
+  const sectionNavigation = useSettingsSectionNavigation(
+    navPaths.find((to) => isActiveSection(activePath, to)) ?? navPaths[0] ?? "",
+  );
+  return (
+    <div
+      {...sectionNavigation.containerProps}
+      id={id}
+      role="tree"
+      aria-label={label}
+      className="flex flex-col gap-4"
+    >
+      {groups.map((group, index) => (
+        <div
+          key={group.heading ?? index}
+          role="group"
+          aria-label={group.heading ?? undefined}
+          className="flex flex-col gap-1 max-md:border-t max-md:border-sidebar-border max-md:pt-4 max-md:first:border-t-0 max-md:first:pt-0"
+        >
+          {group.heading ? (
+            // The group carries this label; a heading is not a valid tree child.
+            <h3
+              aria-hidden="true"
+              className={cn(
+                "px-2 text-xs font-medium text-sidebar-muted-foreground/80",
+                !compactSearchOpen && "max-md:hidden",
+              )}
+            >
+              {group.heading}
+            </h3>
+          ) : null}
+          <SidebarMenu role="presentation">
+            {group.paths.map((to) => {
+              const Icon = SETTINGS_SECTION_ICONS[to];
+              const isActive = isActiveSection(activePath, to);
+              return (
+                <SidebarMenuItem key={to} role="presentation">
+                  <SidebarMenuButton
+                    data-settings-section={to}
+                    role="treeitem"
+                    variant={variant}
+                    tabIndex={sectionNavigation.tabIndexFor(to)}
+                    aria-selected={isActive}
+                    aria-current={isActive ? "page" : undefined}
+                    isActive={isActive}
+                    onClick={() => onSectionClick(to)}
+                  >
+                    <Icon />
+                    <span className={cn("truncate", !compactSearchOpen && "max-md:sr-only")}>
+                      {SETTINGS_SECTION_LABELS[to]}
+                    </span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              );
+            })}
+          </SidebarMenu>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const EDITOR_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
+  { heading: null, paths: EDITOR_SETTINGS_PATHS },
+  { heading: null, paths: EDITOR_SETTINGS_QUIET_PATHS },
+];
+const DEVELOPER_NAV_GROUPS = developerSettingsGroups(SETTINGS_NAV_GROUPS);
+
+/** The editor build's nav (S7V-103): the editor's pages, then a closed Developer section. */
+function EditorSettingsNav({
+  activePath,
+  compactSearchOpen,
+  onSectionClick,
+}: Omit<SettingsNavTreeProps, "groups" | "label">) {
+  const developerOn = useClientSettings((settings) => settings.showDeveloperSettings);
+  const onDeveloperPage = DEVELOPER_NAV_GROUPS.some((group) =>
+    group.paths.some((to) => isActiveSection(activePath, to)),
+  );
+  const [developerOpen, setDeveloperOpen] = useState(onDeveloperPage || developerOn);
+  const labelClass = cn(!compactSearchOpen && "max-md:sr-only");
+  return (
+    <>
+      <SettingsNavTree
+        groups={EDITOR_NAV_GROUPS}
+        label="Settings sections"
+        activePath={activePath}
+        compactSearchOpen={compactSearchOpen}
+        onSectionClick={onSectionClick}
+        variant="nav"
+      />
+      <div className="flex flex-col gap-1 max-md:border-t max-md:border-sidebar-border max-md:pt-4">
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              aria-expanded={developerOpen}
+              aria-controls={developerOpen ? "settings-developer" : undefined}
+              onClick={() => setDeveloperOpen(!developerOpen)}
+            >
+              <ChevronRightIcon
+                className={cn("transition-transform", developerOpen && "rotate-90")}
+              />
+              <span className={labelClass}>Developer</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+        {developerOpen ? (
+          <div id="settings-developer" className="flex flex-col gap-4">
+            <label className="flex items-center gap-2 px-2 py-1.5 text-xs text-sidebar-muted-foreground">
+              <Switch
+                size="sm"
+                checked={developerOn}
+                onCheckedChange={(showDeveloperSettings) =>
+                  updateClientSettings({ showDeveloperSettings })
+                }
+              />
+              <span className={labelClass}>Show developer settings</span>
+            </label>
+            {developerOn ? (
+              <SettingsNavTree
+                groups={DEVELOPER_NAV_GROUPS}
+                label="Developer settings"
+                activePath={activePath}
+                compactSearchOpen={compactSearchOpen}
+                onSectionClick={onSectionClick}
+              />
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    </>
+  );
+}
+
 export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const navArea = workspaceAreaProps("settings-nav", 0, "Settings sections");
   const navigate = useNavigate();
@@ -115,12 +288,6 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const currentSearch = useLocation({ select: (location) => location.search });
   const scopeSearch = validateSettingsScopeSearch(currentSearch);
   const activePath = SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname;
-  const navPaths = SETTINGS_NAV_GROUPS.flatMap((group) => group.paths);
-  const sectionNavigation = useSettingsSectionNavigation(
-    navPaths.find((to) => activePath === to || activePath.startsWith(`${to}/`)) ??
-      navPaths[0] ??
-      "",
-  );
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   // Below md the nav is an icon rail; searching expands it over the page.
@@ -358,60 +525,21 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                     </SidebarMenuItem>
                   </SidebarMenu>
                 )}
-                <div
-                  {...sectionNavigation.containerProps}
-                  role="tree"
-                  aria-label="Settings sections"
-                  className="flex flex-col gap-4"
-                >
-                  {SETTINGS_NAV_GROUPS.map((group, index) => (
-                    <div
-                      key={group.heading ?? index}
-                      role="group"
-                      aria-label={group.heading ?? undefined}
-                      className="flex flex-col gap-1 max-md:border-t max-md:border-sidebar-border max-md:pt-4 max-md:first:border-t-0 max-md:first:pt-0"
-                    >
-                      {group.heading ? (
-                        // The group carries this label; a heading is not a valid tree child.
-                        <h3
-                          aria-hidden="true"
-                          className={cn(
-                            "px-2 text-xs font-medium text-sidebar-muted-foreground/80",
-                            !compactSearchOpen && "max-md:hidden",
-                          )}
-                        >
-                          {group.heading}
-                        </h3>
-                      ) : null}
-                      <SidebarMenu role="presentation">
-                        {group.paths.map((to) => {
-                          const Icon = SETTINGS_SECTION_ICONS[to];
-                          const isActive = activePath === to || activePath.startsWith(`${to}/`);
-                          return (
-                            <SidebarMenuItem key={to} role="presentation">
-                              <SidebarMenuButton
-                                data-settings-section={to}
-                                role="treeitem"
-                                tabIndex={sectionNavigation.tabIndexFor(to)}
-                                aria-selected={isActive}
-                                aria-current={isActive ? "page" : undefined}
-                                isActive={isActive}
-                                onClick={() => handleSectionClick(to)}
-                              >
-                                <Icon />
-                                <span
-                                  className={cn("truncate", !compactSearchOpen && "max-md:sr-only")}
-                                >
-                                  {SETTINGS_SECTION_LABELS[to]}
-                                </span>
-                              </SidebarMenuButton>
-                            </SidebarMenuItem>
-                          );
-                        })}
-                      </SidebarMenu>
-                    </div>
-                  ))}
-                </div>
+                {BRAND.features.editorShell ? (
+                  <EditorSettingsNav
+                    activePath={activePath}
+                    compactSearchOpen={compactSearchOpen}
+                    onSectionClick={handleSectionClick}
+                  />
+                ) : (
+                  <SettingsNavTree
+                    groups={SETTINGS_NAV_GROUPS}
+                    label="Settings sections"
+                    activePath={activePath}
+                    compactSearchOpen={compactSearchOpen}
+                    onSectionClick={handleSectionClick}
+                  />
+                )}
               </div>
             )}
           </div>

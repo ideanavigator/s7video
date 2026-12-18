@@ -242,6 +242,12 @@ export const EditVersion = Schema.Struct({
   tag: Schema.optionalKey(Schema.String),
   /** Set when "Make current" made this version from an older one. */
   restoredFrom: Schema.optionalKey(Schema.Int),
+  /**
+   * The edit's length in frames at the document fps when this version was saved, and just before
+   * its first change (S7V-103). Absent on versions saved before these keys existed.
+   */
+  frames: Schema.optionalKey(Schema.Int),
+  framesBefore: Schema.optionalKey(Schema.Int),
   /** The newest version: what the player shows and the next change builds on. */
   current: Schema.Boolean,
 });

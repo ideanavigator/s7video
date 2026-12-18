@@ -197,6 +197,19 @@ describe("persistClientSettingsPatch", () => {
   });
 });
 
+it("keeps the Developer switch across a restart (S7V-103)", async () => {
+  await ensureClientSettingsHydrated();
+  await persistClientSettingsPatch({ showDeveloperSettings: true });
+  const saved = persistenceMocks.setClientSettings.mock.lastCall?.[0] ?? null;
+
+  __resetClientSettingsPersistenceForTests();
+  persistenceMocks.getClientSettings.mockResolvedValue(saved);
+  expect(getClientSettings().showDeveloperSettings).toBe(false);
+  await ensureClientSettingsHydrated();
+
+  expect(getClientSettings().showDeveloperSettings).toBe(true);
+});
+
 describe("persistClientSettingsUpdate", () => {
   it("publishes the update only after persistence succeeds", async () => {
     let finishPersistence!: () => void;

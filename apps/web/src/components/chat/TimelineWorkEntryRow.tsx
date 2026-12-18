@@ -49,6 +49,8 @@ import { FetchedToolOutput, V2ItemInspector } from "./V2ItemInspector";
 import { SubagentNotificationLink } from "./V2LifecycleRow";
 import { OpenInEditorButton } from "../editor/OpenInEditorButton";
 import { isVideoToolName } from "../../editor/videoTools";
+import { versionForEntry } from "../../editor/videoWorkLog";
+import { VersionMarkButton } from "../editor/VersionMarkButton";
 import {
   TimelineRowCtx,
   TimelineRowActivityCtx,
@@ -297,6 +299,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       : null;
   const viewedImagePath = workEntryViewedImagePath(workEntry);
   const payload = workEntry.structuredPayload;
+  const videoVersion = versionForEntry(ctx.videoWorkLog ?? null, workEntry);
   const skill =
     payload?.type === "dynamic_tool"
       ? claudeSkillInvocation(payload.toolName, payload.input)
@@ -474,7 +477,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             </button>
           ) : null}
           {threadRef && payload?.type === "dynamic_tool" && isVideoToolName(payload.toolName) ? (
-            <OpenInEditorButton threadRef={threadRef} />
+            videoVersion === null ? (
+              <OpenInEditorButton threadRef={threadRef} />
+            ) : (
+              <VersionMarkButton threadRef={threadRef} n={videoVersion} />
+            )
           ) : null}
           {notifiedSubagentThreadId ? (
             <InlineButton

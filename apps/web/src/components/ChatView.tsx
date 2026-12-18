@@ -3382,6 +3382,7 @@ export default function ChatView(props: ChatViewProps) {
                 onRespondToApproval={onRespondToApprovalStable}
                 canOperateThread={canOperateThread}
                 threadDetailRef={routeThreadDetailRef}
+                videoProjectRef={activeProjectRef}
                 entriesInput={timelineEntriesInput}
                 draftEntries={isServerThread ? null : draftTimelineEntries}
                 activeThreadKey={activeThreadKey}

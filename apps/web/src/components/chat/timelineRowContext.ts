@@ -29,6 +29,7 @@ import { type MessagesTimelineRow, type WorkGroupScrollAnchor } from "./Messages
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import type { TurnItemDetailSource } from "../../state/queries";
 import { type HandoffTimelineRun } from "./V2LifecycleRow";
+import type { VideoWorkLog } from "../../editor/videoWorkLog";
 
 /**
  * Where an expanded row reads an item's detail and a command's output. The owner's rows read them
@@ -43,6 +44,8 @@ export interface TurnItemSource {
 }
 
 export interface TimelineRowSharedState {
+  /** Set in a video project: video tool rows link the version they made (S7V-103). */
+  videoWorkLog?: VideoWorkLog | null;
   pendingApprovals: ReadonlyMap<RuntimeRequestId, PendingApproval>;
   respondingRequestIds: ReadonlyArray<RuntimeRequestId>;
   canOperateThread: boolean;

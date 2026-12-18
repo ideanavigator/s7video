@@ -6,8 +6,10 @@
  * Each scenario is a "model"; each prompt plays the next recorded turn.
  * Unlike acp-replay-agent.ts, it does not assert the client's frames.
  */
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 
 interface LogicalFrame {
@@ -64,6 +66,12 @@ export const SCENARIOS = [
     name: "Multi turn",
     file: `${FIXTURES}/multi_turn/registry_transcript.ndjson`,
   },
+  // S7V-103: runs the real video tools on the project's clip, so the turn makes real versions.
+  {
+    id: "video-showcase",
+    name: "Video showcase",
+    file: "./dev-replay/video_showcase_transcript.ndjson",
+  },
 ] as const;
 
 // Session setup and vendor state stay out: they would replace the replay agent's own models.
@@ -92,6 +100,25 @@ function isReplayedFrame(frame: LogicalFrame): boolean {
   if (frame.kind !== "notification" || frame.method !== "session/update") return false;
   const update = (frame.params as { update?: { sessionUpdate?: unknown } } | undefined)?.update;
   return typeof update?.sessionUpdate === "string" && REPLAYED_UPDATES.has(update.sessionUpdate);
+}
+
+/**
+ * Marks a recorded `tool_call` the agent runs for real, through the app's MCP tools. Such frames
+ * are in codex-acp's MCP form: `rawInput` holds `server`, `tool` and `arguments`.
+ */
+const LIVE_CALL = "t3DevReplayLiveCall";
+
+function liveCallOf(
+  frame: LogicalFrame,
+): { readonly id: string; readonly tool: string } | undefined {
+  if (frame.kind !== "notification" || frame.method !== "session/update") return undefined;
+  const update = (frame.params as { update?: Record<string, unknown> } | undefined)?.update;
+  const meta = update?._meta as Record<string, unknown> | undefined;
+  const input = update?.rawInput as { tool?: unknown } | undefined;
+  if (update?.sessionUpdate !== "tool_call" || meta?.[LIVE_CALL] !== true) return undefined;
+  return typeof input?.tool === "string" && typeof update.toolCallId === "string"
+    ? { id: update.toolCallId, tool: input.tool }
+    : undefined;
 }
 
 /** Splits a recorded transcript into the turns that follow each `session/prompt`. */
@@ -171,6 +198,111 @@ function permissionRejectedToolCallId(request: LogicalFrame, answer: unknown): s
   return rejected ? params.toolCall?.toolCallId : undefined;
 }
 
+/** How a session reaches the app's MCP tools: the `t3-code` stdio server from `session/new`. */
+export interface ReplayMcpServer {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+  readonly env: Readonly<Record<string, string>>;
+}
+
+export function replayMcpServer(mcpServers: unknown): ReplayMcpServer | undefined {
+  if (!Array.isArray(mcpServers)) return undefined;
+  const server = mcpServers.find(
+    (entry: { name?: unknown; command?: unknown }) =>
+      entry?.name === "t3-code" && typeof entry.command === "string",
+  ) as
+    | {
+        command: string;
+        args?: ReadonlyArray<string>;
+        env?: ReadonlyArray<{ name: string; value: string }>;
+      }
+    | undefined;
+  if (server === undefined || server.args?.at(-1) !== "acp-mcp-bridge") return undefined;
+  return {
+    command: server.command,
+    args: server.args.slice(0, -1),
+    env: Object.fromEntries((server.env ?? []).map((entry) => [entry.name, entry.value])),
+  };
+}
+
+const VIDEO_FILE = /\.(?:mp4|mov|m4v|webm)$/i;
+
+/** The first video file in the project folder, by name: the clip a showcase turn edits. */
+function workspaceClip(workspace: string): string | undefined {
+  try {
+    const name = NodeFS.readdirSync(workspace)
+      .filter((entry) => VIDEO_FILE.test(entry))
+      .toSorted()[0];
+    return name === undefined ? undefined : NodePath.join(workspace, name);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Fills a live call's input: `<workspace-clip>`, and `<result:ID.path.to.field>` from an earlier
+ * call's result in the same session (ID as recorded).
+ */
+export function callInput(
+  value: unknown,
+  live: {
+    readonly clip: string | undefined;
+    readonly results: ReadonlyMap<string, Record<string, unknown>>;
+  },
+): unknown {
+  if (typeof value === "string") {
+    if (value === "<workspace-clip>") return live.clip ?? value;
+    const reference = /^<result:([^.>]+)\.([^>]+)>$/.exec(value);
+    if (reference === null) return value;
+    let found: unknown = live.results.get(reference[1]!);
+    for (const key of reference[2]!.split(".")) {
+      found =
+        typeof found === "object" && found !== null
+          ? (found as Record<string, unknown>)[key]
+          : undefined;
+    }
+    return found ?? value;
+  }
+  if (Array.isArray(value)) return value.map((entry) => callInput(entry, live));
+  if (typeof value !== "object" || value === null) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [key, callInput(entry, live)]),
+  );
+}
+
+interface ToolResult {
+  readonly isError?: boolean;
+  readonly structuredContent?: Record<string, unknown>;
+  readonly content?: ReadonlyArray<{ readonly type?: string; readonly text?: string }>;
+}
+
+/** Calls one of the app's MCP tools through its own CLI, as an agent without MCP support would. */
+function callTool(
+  server: ReplayMcpServer,
+  tool: string,
+  input: unknown,
+  signal: AbortSignal,
+): Promise<ToolResult> {
+  return new Promise((resolve) => {
+    NodeChildProcess.execFile(
+      server.command,
+      [...server.args, "acp-mcp-call", tool, JSON.stringify(input)],
+      { env: { ...process.env, ...server.env }, signal, maxBuffer: 16 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        if (error !== null) {
+          resolve({ isError: true, content: [{ type: "text", text: stderr || error.message }] });
+          return;
+        }
+        try {
+          resolve(JSON.parse(stdout) as ToolResult);
+        } catch {
+          resolve({ isError: true, content: [{ type: "text", text: stdout }] });
+        }
+      },
+    );
+  });
+}
+
 function runAgent(): void {
   const turnsByScenario = new Map<string, ReadonlyArray<ReplayTurn>>();
   const loadTurns = (scenarioId: string) => {
@@ -186,7 +318,15 @@ function runAgent(): void {
 
   const sessions = new Map<
     string,
-    { cwd: string; model: string; promptCount: number; cancel: (() => void) | undefined }
+    {
+      cwd: string;
+      model: string;
+      promptCount: number;
+      cancel: (() => void) | undefined;
+      mcp: ReplayMcpServer | undefined;
+      /** Live calls' results by recorded id, so a later turn can name an earlier one's. */
+      results: Map<string, Record<string, unknown>>;
+    }
   >();
   const pendingAgentRequests = new Map<string, (result: unknown) => void>();
   let nextAgentRequestId = 1;
@@ -218,8 +358,59 @@ function runAgent(): void {
     const session = sessions.get(sessionId)!;
     // Random, so a session loaded after a restart cannot reuse earlier tool rows.
     const live = { sessionId, workspace: session.cwd, turnKey: NodeCrypto.randomUUID() };
+    const calls = { clip: workspaceClip(session.cwd), results: session.results };
     for (const recorded of turn.frames) {
       const frame = materialize(recorded.frame, live) as LogicalFrame;
+      const call = liveCallOf(recorded.frame);
+      if (call !== undefined) {
+        await sleep(recorded.afterMs ?? FRAME_DELAY_MS, signal);
+        if (signal.aborted) return;
+        const update = (frame.params as { update: Record<string, unknown> }).update;
+        const rawInput = update.rawInput as Record<string, unknown>;
+        const input = callInput(rawInput.arguments ?? {}, calls);
+        const { [LIVE_CALL]: _live, ...meta } = update._meta as Record<string, unknown>;
+        send({
+          method: "session/update",
+          params: {
+            sessionId,
+            update: {
+              ...update,
+              rawInput: { ...rawInput, arguments: input },
+              status: "in_progress",
+              _meta: meta,
+            },
+          },
+        });
+        const result =
+          session.mcp === undefined
+            ? { isError: true, content: [{ type: "text", text: "No video tools in this chat." }] }
+            : await callTool(session.mcp, call.tool, input, signal);
+        if (signal.aborted) return;
+        if (result.isError === true) {
+          process.stderr.write(
+            `dev replay agent: ${call.tool} failed: ${JSON.stringify(result.content ?? result)}\n`,
+          );
+        }
+        if (result.structuredContent !== undefined)
+          calls.results.set(call.id, result.structuredContent);
+        const text = result.content?.find((part) => part.type === "text")?.text;
+        send({
+          method: "session/update",
+          params: {
+            sessionId,
+            update: {
+              sessionUpdate: "tool_call_update",
+              toolCallId: update.toolCallId,
+              status: result.isError === true ? "failed" : "completed",
+              rawOutput: result.structuredContent ?? result,
+              ...(text === undefined
+                ? {}
+                : { content: [{ type: "content", content: { type: "text", text } }] }),
+            },
+          },
+        });
+        continue;
+      }
       if (frame.kind === "request") {
         await sleep(recorded.afterMs ?? FRAME_DELAY_MS, signal);
         if (signal.aborted) return;
@@ -291,7 +482,14 @@ function runAgent(): void {
         const sessionId =
           message.method === "session/load" ? String(params.sessionId) : NodeCrypto.randomUUID();
         const cwd = typeof params.cwd === "string" ? params.cwd : process.cwd();
-        sessions.set(sessionId, { cwd, model: SCENARIOS[0].id, promptCount: 0, cancel: undefined });
+        sessions.set(sessionId, {
+          cwd,
+          model: SCENARIOS[0].id,
+          promptCount: 0,
+          cancel: undefined,
+          mcp: replayMcpServer(params.mcpServers),
+          results: new Map(),
+        });
         return {
           ...(message.method === "session/new" ? { sessionId } : {}),
           models: {

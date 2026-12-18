@@ -199,6 +199,10 @@ from; the per-ticket entries and how this file is compiled are in
 - Video projects look like a video editor: no branch, commit, "Open in" or terminal buttons around
   the chat, Editor and the new Notes first in the panel menu, and the coding tools one click away
   under "More tools". Code projects are unchanged. (S7V-102)
+- In a video project, each turn is titled by what it changed in your video, with the length change;
+  its activity counts changes, not files and commands; each edit links to the version it made; chats
+  are named from your words, never a clip's file name. Settings shows Editing, Assistant, Speech
+  model, Appearance and Storage, with programmer settings in a closed Developer section. (S7V-103)
 
 ### Removed
 

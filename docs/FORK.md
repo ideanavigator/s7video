@@ -625,6 +625,33 @@ upstream files have small edits:
 - `apps/web/test/fakeEnvironment.ts` takes extra RPC handlers, a server config change and a way to
   emit shell events, for the projects browser tests.
 
+## Editing words in video projects and the editor's Settings (S7V-103)
+
+The video work log (`apps/web/src/editor/videoWorkLog.ts`, `useVideoWorkLog.ts`,
+`versionRequest.ts`, `components/editor/VersionMarkButton.tsx`), the editor's Settings
+(`components/settings/editorSettings.ts`, `EditorSettingsPanels.tsx`, the `editing`,
+`speech-model` and `folders` routes) and `@t3tools/shared/videoThreadTitle` are new code. In a code
+project, or with the brand's `features.editorShell` off, T3 Code's words and Settings are unchanged.
+These upstream files have small edits:
+
+- `chat/MessagesTimeline.logic.ts` titles a turn and words its work groups from the video work log
+  when one is passed; `MessagesTimeline.tsx`, `timelineRowContext.ts`, `ThreadTimeline.tsx` and
+  `ChatView.tsx` pass it down. `TimelineAssistantRows.tsx` drops the changed-files line with it.
+- `MessagesTimeline.tsx` keeps a turn's title on one line, whole in a tooltip when cut.
+- `chat/useComposerSend.ts` seeds a video project's title without attachment names and skips the
+  GitHub star prompt there. `orchestration-v2/ThreadTitleRegenerationService.ts` does the same for
+  generated titles, and now needs `FileSystem`.
+- `settings/SettingsSidebarNav.tsx` renders its tree from a group list and adds the editor nav;
+  `settingsSearch.ts` adds the editor's paths, labels and `editorOnly` search rows;
+  `useAvailableSettingsSearchItems.ts` filters by the Developer switch; `NotificationSettings.tsx`
+  takes optional wording; `AppearanceSettingsPanel.tsx` and `ProviderSettingsPanel.tsx` hide rows
+  for programmers in the editor shell; `routes/_chat.settings.tsx` opens Editing by default;
+  `SettingsScopeSentence.tsx` lists the editor's pages as this device's and drops the scope line
+  on its quiet pages. `ProviderInstanceCard.tsx` hides Runtime, Environment, session management
+  and Models in the editor shell; `ArchivedThreadsPanel.tsx` says "chats" there.
+- `scripts/dev-replay-agent.ts` runs `tool_call` frames marked `t3DevReplayLiveCall` through the
+  session's `t3-code` MCP server (`acp-mcp-call`), for the `video-showcase` scenario.
+
 ## Editor panel (S7V-029, S7V-030)
 
 The Editor is one more right-panel kind, `editor`, keyed by project. The panel itself is new code

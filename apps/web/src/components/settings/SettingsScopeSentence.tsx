@@ -1,3 +1,5 @@
+import { useEditorShell } from "../../editorShell";
+import { EDITOR_SETTINGS_QUIET_PATHS } from "./editorSettings";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { useLocation } from "@tanstack/react-router";
 import { CheckIcon, ChevronDownIcon, LayersIcon } from "lucide-react";
@@ -52,6 +54,11 @@ export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
   // Network access and authorized clients belong to the environment serving this app.
   "/settings/access",
   "/settings/about",
+  // The editor's pages (S7V-103): Editing reuses General's and Chat's rows; the speech model and
+  // the projects folder belong to this computer.
+  "/settings/editing",
+  "/settings/speech-model",
+  "/settings/folders",
 ]);
 
 interface SettingsScopeMenuProps {
@@ -66,7 +73,10 @@ export function SettingsScopeSentence() {
   const scope = useOptionalSettingsScope();
   const pathname = useLocation({ select: (location) => location.pathname });
   const { environments } = useEnvironments();
+  const editorShell = useEditorShell();
   if (scope === null || SETTINGS_DEVICE_ONLY_PATHS.has(pathname)) return null;
+  // S7V-103: the editor's quiet pages keep the default scope and don't name environments.
+  if (editorShell && EDITOR_SETTINGS_QUIET_PATHS.some((path) => path === pathname)) return null;
   const props: SettingsScopeMenuProps = {
     value: scope.search,
     singleEnvironment: scope.singleEnvironment,

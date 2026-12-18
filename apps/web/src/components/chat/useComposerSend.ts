@@ -26,6 +26,7 @@ import {
   RuntimeMode,
 } from "@t3tools/contracts";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
+import { videoThreadTitleText } from "@t3tools/shared/videoThreadTitle";
 import { wasBootstrapThreadDeleted } from "@t3tools/client-runtime/errors";
 import {
   declinePendingApprovals,
@@ -1304,11 +1305,21 @@ export function useComposerSend(input: ComposerSendInput) {
     clearComposerDraftContent(composerDraftTarget);
     composerRef.current?.resetCursorState();
 
-    const title = deriveThreadTitleSeed({
-      text: messageTextForSend,
-      attachments: composerAttachmentsSnapshot,
-      fallbackLabels: sendTitleFallbackLabels(sendSnapshot),
-    });
+    // S7V-103: a video project's chat is named from the prompt's words, never a clip's name.
+    const title = videoProject
+      ? deriveThreadTitleSeed({
+          text: videoThreadTitleText(
+            messageTextForSend,
+            composerAttachmentsSnapshot.map((attachment) => attachment.name),
+          ),
+          attachments: [],
+          fallbackLabels: [...sendTitleFallbackLabels(sendSnapshot), "New chat"],
+        })
+      : deriveThreadTitleSeed({
+          text: messageTextForSend,
+          attachments: composerAttachmentsSnapshot,
+          fallbackLabels: sendTitleFallbackLabels(sendSnapshot),
+        });
     const threadCreateModelSelection = createModelSelection(
       ctxSelectedModelSelection.instanceId,
       ctxSelectedModel || activeProjectDefaultModelSelection?.model || DEFAULT_MODEL,
@@ -1494,7 +1505,8 @@ export function useComposerSend(input: ComposerSendInput) {
         ) {
           handleNewThreadInActiveProject();
         }
-        void recordPromptSent(environmentId);
+        // S7V-103: no "star us on GitHub" over the player in a video project.
+        if (!videoProject) void recordPromptSent(environmentId);
       }
     }
 
