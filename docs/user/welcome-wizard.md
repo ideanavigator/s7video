@@ -22,9 +22,11 @@ Choose who edits with you. Use the AI plan you already pay for:
 
 - **Continue with ChatGPT** opens your browser to sign in to ChatGPT. Come back to s7video when
   you're done; set-up picks up where you left it.
-- **Continue with Claude** opens a small window with the sign-in command ready. Read it, press
-  **Enter**, and finish signing in in your browser. If Claude isn't on this Mac yet, the same window
-  offers to install it first.
+- **Continue with Claude** opens your browser to sign in to Claude. If Claude isn't on this Mac
+  yet, s7video installs it first, which takes about a minute. If your browser shows a code instead
+  of returning you to s7video, paste the code into the card and select **Finish sign-in**. If
+  sign-in doesn't finish, the card says so; select **Try again**. **Show details** shows what the
+  sign-in printed, for troubleshooting.
 
 An assistant that's ready shows **Ready**. **Advanced** lists command-line agents you've already set
 up on this Mac, such as the Codex and Claude Code command-line tools. Most people never need it.

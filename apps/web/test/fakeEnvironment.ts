@@ -412,6 +412,7 @@ let extraHandlers: FakeRpcHandlers = {};
 let onDispatch: ((command: OrchestrationV2Command) => void) | undefined;
 let configChange: ((config: ServerConfig) => ServerConfig) | undefined;
 const currentServerConfig = () => configChange?.(serverConfig) ?? serverConfig;
+const serverConfigSubscribers = new Set<Queue.Queue<unknown>>();
 
 /** Answers for RPCs the fixtures above leave pending, keyed by method (S7V-149). */
 export type FakeRpcHandlers = Readonly<Record<string, (input: never) => unknown>>;
@@ -427,6 +428,16 @@ const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>
       }
       return Stream.fromQueue(queue);
     }),
+  );
+
+/** The config snapshot, then whatever `emitProviderStatuses` sends while subscribed. */
+const subscribeServerConfig = () =>
+  subscribe<unknown>(
+    [{ version: 1 as const, type: "snapshot" as const, config: configNow() }],
+    (queue) => {
+      serverConfigSubscribers.add(queue);
+      return () => serverConfigSubscribers.delete(queue);
+    },
   );
 
 const handlers: Record<string, (input: never) => unknown> = {
@@ -564,8 +575,7 @@ const handlers: Record<string, (input: never) => unknown> = {
         if (vcsStatusSubscriber === queue) vcsStatusSubscriber = null;
       };
     }),
-  [WS_METHODS.subscribeServerConfig]: () =>
-    subscribe([{ version: 1 as const, type: "snapshot" as const, config: configNow() }]),
+  [WS_METHODS.subscribeServerConfig]: () => subscribeServerConfig(),
 };
 
 // Unanswered calls stay pending, like a server that has not replied yet.
@@ -582,8 +592,7 @@ const client = new Proxy(handlers, {
 const session: EnvironmentConnectionLease["session"] = {
   client: client as unknown as WsRpcProtocolClient,
   initialConfig: Effect.sync(configNow),
-  subscribeServerConfig: () =>
-    subscribe([{ version: 1 as const, type: "snapshot" as const, config: configNow() }]),
+  subscribeServerConfig: () => subscribeServerConfig(),
   ready: Effect.void,
   probe: Effect.void,
   inboundFrames: Effect.succeed(0),
@@ -728,6 +737,16 @@ export { userItem };
 export async function emitVcsStatus(event: VcsStatusStreamEvent): Promise<void> {
   if (vcsStatusSubscriber === null) throw new Error("No VCS status subscription");
   await Effect.runPromise(Queue.offer(vcsStatusSubscriber, event));
+}
+
+/** Sends new provider statuses, as the server does after a sign-in or a refresh (S7V-147). */
+export async function emitProviderStatuses(providers: ServerConfig["providers"]): Promise<void> {
+  if (serverConfigSubscribers.size === 0) throw new Error("No server config subscription");
+  for (const queue of serverConfigSubscribers) {
+    await Effect.runPromise(
+      Queue.offer(queue, { version: 1, type: "providerStatuses", payload: { providers } }),
+    );
+  }
 }
 
 /** Sends a shell update, as the server does when a project or chat changes (S7V-149). */

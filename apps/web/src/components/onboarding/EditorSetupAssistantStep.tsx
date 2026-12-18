@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 s7video contributors
 // SPDX-License-Identifier: MIT
 /**
- * Set-up's Assistant step (S7V-147): ChatGPT or Claude, each through the sign-in the app already
- * has. ChatGPT uses the managed Codex sign-in (`CodexSetupSection`). Claude has no managed
- * sign-in, so its card runs the Claude app's own sign-in, which opens the browser, in the small
- * set-up terminal T3 Code's wizard uses. Command-line agents stay under Advanced.
+ * Set-up's Assistant step (S7V-147): ChatGPT or Claude, each signed in through the browser.
+ * ChatGPT uses the managed Codex sign-in (`CodexSetupSection`); Claude's card runs the Claude
+ * app's own sign-in out of sight (`EditorSetupClaudeCard`). Command-line agents stay under
+ * Advanced, with T3 Code's set-up terminal.
  */
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -17,7 +17,7 @@ import {
   type ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { ArrowRightIcon, CheckIcon, ChevronRightIcon } from "lucide-react";
+import { ArrowRightIcon, ChevronRightIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import {
@@ -29,14 +29,12 @@ import {
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { CodexSetupSection } from "../settings/CodexSetupSection";
 import { readCodexSetupMode } from "../settings/CodexSetupSection.logic";
-import { getProviderSummary } from "../settings/providerStatus";
 import { buildProviderInstanceUpdatePatch } from "../settings/SettingsPanels.logic";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
-import { Spinner } from "../ui/spinner";
+import { ClaudeCard } from "./EditorSetupClaudeCard";
 import { SetupStepHeading } from "./EditorSetupParts";
 import {
   AgentCard,
@@ -64,9 +62,8 @@ export function AssistantStep(props: {
   });
   const update = useAtomCommand(serverEnvironment.updateSettings, "Assistant settings");
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
+  // Advanced only: T3 Code's set-up terminal for a command-line agent.
   const [terminal, setTerminal] = useState<AgentTerminalSession | null>(null);
-  // Claude's sign-in ran and its window closed; if Claude still isn't ready, it didn't finish.
-  const [claudeTried, setClaudeTried] = useState(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks this Mac's server for a fresh read of ChatGPT and Claude when the step opens
   useEffect(() => {
@@ -115,7 +112,7 @@ export function AssistantStep(props: {
     });
   };
 
-  /** The sign-in (or install) command, ready in the small set-up terminal. */
+  /** Advanced: the sign-in (or install) command, ready in T3 Code's set-up terminal. */
   const openSignIn = (driver: OnboardingAgentDriver, provider: ServerProvider | undefined) => {
     if (serverConfig === null || !readEnvironmentScope(environmentId, AuthTerminalOperateScope)) {
       return;
@@ -162,14 +159,13 @@ export function AssistantStep(props: {
         {claudeAllowed ? (
           <div role="listitem">
             <ClaudeCard
+              environmentId={environmentId}
               provider={claude}
-              signingIn={terminal?.driver === "claudeAgent"}
-              tried={claudeTried}
+              serverConfig={serverConfig}
               canSignIn={serverConfig !== null && canOperateTerminal}
-              onSignIn={() => {
-                setClaudeTried(false);
-                openSignIn("claudeAgent", claude);
-              }}
+              onEnable={() =>
+                enable(CLAUDE, claude?.instanceId ?? defaultInstanceIdForDriver(CLAUDE))
+              }
             />
           </div>
         ) : null}
@@ -220,7 +216,6 @@ export function AssistantStep(props: {
           key={`${terminal.providerInstanceId}:${terminal.driver}`}
           session={terminal}
           onClose={() => {
-            if (terminal.driver === "claudeAgent") setClaudeTried(true);
             setTerminal(null);
             void refreshProviders({ environmentId, input: {} });
           }}
@@ -243,55 +238,5 @@ export function AssistantStep(props: {
         )}
       </div>
     </>
-  );
-}
-
-/** Claude, in the ChatGPT card's shape: sign in once in the browser, then Ready. */
-function ClaudeCard(props: {
-  readonly provider: ServerProvider | undefined;
-  readonly signingIn: boolean;
-  readonly tried: boolean;
-  readonly canSignIn: boolean;
-  readonly onSignIn: () => void;
-}) {
-  const state = getOnboardingProviderState(props.provider);
-  const description =
-    state === "ready"
-      ? "Signed in."
-      : state === "checking"
-        ? "Checking..."
-        : props.signingIn
-          ? "Finish signing in in your browser."
-          : props.tried
-            ? "Sign-in didn't finish. Try again."
-            : state === "attention"
-              ? getProviderSummary(props.provider).headline
-              : "Sign in once in your browser.";
-  return (
-    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-background px-4 py-4">
-      <ProviderInstanceIcon driverKind={CLAUDE} displayName="Claude" iconClassName="size-5" />
-      <div className="min-w-0 flex-1">
-        <h3 className="text-sm font-medium">Claude</h3>
-        <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground" role="status">
-          {description}
-        </p>
-      </div>
-      {state === "ready" ? (
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-success-foreground">
-          <CheckIcon aria-hidden className="size-3.5" />
-          Ready
-        </span>
-      ) : state === "checking" ? null : (
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={props.signingIn || !props.canSignIn}
-          onClick={props.onSignIn}
-        >
-          {props.signingIn ? <Spinner aria-hidden /> : null}
-          {props.tried ? "Try again" : "Continue with Claude"}
-        </Button>
-      )}
-    </div>
   );
 }
