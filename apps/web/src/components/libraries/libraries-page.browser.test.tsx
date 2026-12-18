@@ -387,6 +387,28 @@ describe("Libraries page", () => {
       .toEqual(["Removed #112233 from Acme Studio"]);
     await act(() => calls.undos[0]!.undo());
     await expect.element(screen.getByRole("button", { name: "Copy #112233" })).toBeVisible();
+    // Undo puts back only what it removed: a colour added meanwhile stays.
+    await screen.getByRole("button", { name: "Remove #112233" }).click();
+    await screen.getByRole("button", { name: "Add a brand colour" }).click();
+    await page.getByLabelText("Colour code").fill("#ABCDEF");
+    await press("Add colour");
+    await expect.element(screen.getByRole("button", { name: "Copy #ABCDEF" })).toBeVisible();
+    await act(() => calls.undos[1]!.undo());
+    await expect.element(screen.getByRole("button", { name: "Copy #112233" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Copy #ABCDEF" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Copy #4ADE80" })).toBeVisible();
+    // Removing from the keyboard keeps focus in the swatches, on the next colour.
+    const swatches = screen.getByRole("list", { name: "Brand colours" });
+    const order = () =>
+      swatches
+        .getByRole("button", { name: /^Copy / })
+        .elements()
+        .map((element) => element.getAttribute("aria-label"));
+    const [first, second] = order();
+    const removeFirst = screen.getByRole("button", { name: first!.replace("Copy", "Remove") });
+    await act(() => (removeFirst.element() as HTMLElement).focus());
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByRole("button", { name: second! })).toHaveFocus();
   });
 
   it("filter chips should show one section", async () => {
@@ -435,6 +457,20 @@ describe("Libraries page", () => {
     // Tab comes back to where the list was left.
     await expect.element(whooshMore).toHaveAttribute("tabindex", "0");
     await expect.element(theme).toHaveAttribute("tabindex", "-1");
+    // ↑ from a row's ⋯ moves to the row above instead of opening the menu.
+    await userEvent.keyboard("{ArrowUp}");
+    await expect
+      .element(screen.getByRole("button", { name: "More for Acme theme.wav" }))
+      .toHaveFocus();
+    expect(page.getByRole("menu").query()).toBeNull();
+    // The projects that use the library are one stop as well.
+    const used = screen.getByRole("list", { name: "Projects using this library" });
+    await expect
+      .element(used.getByRole("button", { name: "Spring launch film" }))
+      .toHaveAttribute("tabindex", "0");
+    await expect
+      .element(used.getByRole("button", { name: "Summer promo" }))
+      .toHaveAttribute("tabindex", "-1");
     // Swatches and their Remove buttons are one stop too.
     await expect
       .element(screen.getByRole("button", { name: "Copy #112233" }))
@@ -561,6 +597,22 @@ describe("Libraries page", () => {
       expect(calls.refusedDrops).toBe(1);
       expect(screen.getByRole("status").query()).toBeNull();
     });
+  });
+
+  it("names five files that weren't added and counts the rest", async () => {
+    const { screen: rendering } = renderPage([ACME]);
+    await using screen = await rendering;
+    await dropFiles(
+      screen.container.firstElementChild!,
+      Array.from({ length: 8 }, (_, index) => `notes-${index + 1}.txt`),
+    );
+    await expect
+      .element(screen.getByText("Nothing was added to Acme Studio. 8 files weren't added:"))
+      .toBeVisible();
+    const list = screen.getByRole("list", { name: "Not added" });
+    await expect.element(list.getByText("notes-5.txt")).toBeVisible();
+    expect(list.getByText("notes-6.txt").query()).toBeNull();
+    await expect.element(list.getByText("And 3 more.")).toBeVisible();
   });
 
   it("change colour ticks the library's own colour when the theme doesn't offer it", async () => {

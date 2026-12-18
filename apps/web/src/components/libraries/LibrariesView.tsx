@@ -24,7 +24,14 @@ import {
   UploadIcon,
   XIcon,
 } from "lucide-react";
-import { type DragEvent, type KeyboardEvent, type ReactNode, useState } from "react";
+import {
+  type DragEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { cn } from "~/lib/utils";
 import { IconAction } from "../editor/IconAction";
@@ -298,6 +305,12 @@ function ChosenLibrary(props: {
   readonly actions: LibrariesActions;
 }) {
   const { library, filter, search } = props;
+  // An Undo toast outlives the render that made it, so it reads each library's colours from here.
+  const coloursById = useRef(new Map<LibraryId, ReadonlyArray<string>>());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records the shown colours for an Undo pressed after later renders
+  useLayoutEffect(() => {
+    coloursById.current.set(library.id, library.brand.colours);
+  });
   const searching = search.trim() !== "";
   const logos = itemsIn(library, ["logo"], search);
   const fonts = itemsIn(library, ["font"], search);
@@ -322,11 +335,16 @@ function ChosenLibrary(props: {
         .then((removed) => {
           if (!removed) return;
           props.actions.offerUndo(`Removed ${hex} from ${library.name}`, () => {
-            void props.actions.setBrandColours(library.id, before);
+            // Put back only this colour, at its place, into the colours as they are by then.
+            const now = [...(coloursById.current.get(library.id) ?? before)];
+            if (now.includes(hex)) return;
+            now.splice(Math.min(before.indexOf(hex), now.length), 0, hex);
+            void props.actions.setBrandColours(library.id, now);
           });
         });
     },
   };
+  const { ref: usedRef, ...usedKeys } = useRovingFocus<HTMLUListElement>("flow");
   const { ref: templateRef, ...templateKeys } = useRovingFocus<HTMLDivElement>("rows");
   const { ref: audioRef, ...audioKeys } = useRovingFocus<HTMLDivElement>("rows");
   const nothingFound =
@@ -341,7 +359,12 @@ function ChosenLibrary(props: {
             project's page.
           </p>
         ) : (
-          <ul aria-label="Projects using this library" className="flex flex-wrap gap-2">
+          <ul
+            aria-label="Projects using this library"
+            className="flex flex-wrap gap-2"
+            ref={usedRef}
+            {...usedKeys}
+          >
             {linked.map((project) => (
               <li key={project.id}>
                 <Button
@@ -819,6 +842,9 @@ function AddButton(props: {
   );
 }
 
+/** A big folder can refuse hundreds of files; the line names a few and counts the rest. */
+const NOT_ADDED_SHOWN = 5;
+
 function AddingLine(props: { readonly state: AddingState; readonly onDismiss: () => void }) {
   if (props.state._tag === "adding") {
     const { done, total, libraryName } = props.state;
@@ -841,11 +867,14 @@ function AddingLine(props: { readonly state: AddingState; readonly onDismiss: ()
         <p>{summary.line}</p>
         {summary.notAdded.length > 0 && (
           <ul aria-label="Not added" className="mt-1 space-y-0.5 text-muted-foreground">
-            {summary.notAdded.map((entry) => (
+            {summary.notAdded.slice(0, NOT_ADDED_SHOWN).map((entry) => (
               <li key={entry.path} className="break-words">
                 <span className="font-medium text-foreground">{entry.name}</span>: {entry.reason}
               </li>
             ))}
+            {summary.notAdded.length > NOT_ADDED_SHOWN && (
+              <li>And {summary.notAdded.length - NOT_ADDED_SHOWN} more.</li>
+            )}
           </ul>
         )}
       </div>

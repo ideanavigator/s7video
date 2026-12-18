@@ -173,6 +173,22 @@ function AddColour(props: { readonly onAdd: (hex: string) => Promise<boolean> })
   );
 }
 
+/**
+ * Keeps keyboard focus in the swatches when one goes: on the next colour, else the previous one,
+ * else "+" (rule 13). Does nothing when focus is elsewhere.
+ */
+function focusAfterRemoving(colour: string) {
+  const item = document.activeElement?.closest<HTMLElement>("[data-brand-colour]");
+  if (item === null || item === undefined || item.dataset.brandColour !== colour) return;
+  const sibling = [item.nextElementSibling, item.previousElementSibling].find(
+    (element) => element?.matches("[data-brand-colour]") === true,
+  );
+  const target =
+    sibling?.querySelector<HTMLElement>("button") ??
+    item.parentElement?.querySelector<HTMLElement>('[aria-label="Add a brand colour"]');
+  target?.focus();
+}
+
 export function LibraryBrandSection(props: {
   readonly library: Library;
   readonly logos: ReadonlyArray<LibraryItem>;
@@ -229,7 +245,12 @@ export function LibraryBrandSection(props: {
             {...colourKeys}
           >
             {colours.map((colour) => (
-              <div role="listitem" key={colour} className="group flex items-center gap-1">
+              <div
+                role="listitem"
+                key={colour}
+                data-brand-colour={colour}
+                className="group flex items-center gap-1"
+              >
                 <Tooltip>
                   <TooltipTrigger
                     render={
@@ -252,7 +273,10 @@ export function LibraryBrandSection(props: {
                 </Tooltip>
                 <IconAction
                   label={`Remove ${colour}`}
-                  onClick={() => props.colourActions.onRemoveColour(colour)}
+                  onClick={() => {
+                    focusAfterRemoving(colour);
+                    props.colourActions.onRemoveColour(colour);
+                  }}
                 >
                   <XIcon aria-hidden />
                 </IconAction>

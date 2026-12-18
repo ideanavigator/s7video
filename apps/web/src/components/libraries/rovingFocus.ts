@@ -3,7 +3,8 @@
 // One Tab stop per list (UX guide rule 13) for the Libraries page's lists. The list's rows are its
 // direct `listitem` children; each row's buttons are its cells. Tab lands on the last focused cell;
 // arrows move between them. `rows` lists go row by row (↑/↓) and cell by cell (←/→); `flow` lists
-// (tiles, swatches) move through every cell with ←/→.
+// (tiles, swatches) move through every cell with ←/→. Keys are taken in the capture phase, so a
+// row's ⋯ menu button doesn't open on ↓ instead of moving to the next row; Enter and Space open it.
 import { type FocusEvent, type KeyboardEvent, useLayoutEffect, useRef } from "react";
 
 const VERTICAL: Readonly<Record<string, number>> = { ArrowDown: 1, ArrowUp: -1 };
@@ -52,7 +53,7 @@ export function useRovingFocus<T extends HTMLElement>(layout: "rows" | "flow") {
     apply(event.currentTarget);
   };
 
-  const onKeyDown = (event: KeyboardEvent<T>) => {
+  const onKeyDownCapture = (event: KeyboardEvent<T>) => {
     const rows = rowsOf(event.currentTarget);
     // Keys from a menu or popover opened from a row reach here through React's portal bubbling.
     const from = locate(rows, event.target);
@@ -83,10 +84,11 @@ export function useRovingFocus<T extends HTMLElement>(layout: "rows" | "flow") {
     }
     if (next === null) return;
     event.preventDefault();
+    event.stopPropagation();
     at.current = next;
     apply(event.currentTarget);
     rows[next.row]?.[next.cell]?.focus();
   };
 
-  return { ref, onFocus, onKeyDown };
+  return { ref, onFocus, onKeyDownCapture };
 }
