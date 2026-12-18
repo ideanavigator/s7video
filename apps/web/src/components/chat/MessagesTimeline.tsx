@@ -1676,7 +1676,7 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
             {truncated ? <TooltipPopup side="top">{row.label}</TooltipPopup> : null}
           </Tooltip>
           {lengthTail === null ? null : (
-            <span className="shrink-0 whitespace-pre">{lengthTail}</span>
+            <span className="-ms-1 shrink-0 whitespace-pre">{lengthTail}</span>
           )}
           <MorphIcon
             className="size-3.5 shrink-0"
