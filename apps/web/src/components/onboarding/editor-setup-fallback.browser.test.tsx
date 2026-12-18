@@ -16,7 +16,7 @@ import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSetti
 import { getRouter } from "~/router";
 import { installFakeEnvironment, type FakeDriver } from "../../../test/fakeEnvironment";
 import { render } from "../../../test/render";
-import { WEBSITE, videoProjectRpc } from "../../../test/videoProjectFixtures";
+import { videoProjectRpc } from "../../../test/videoProjectFixtures";
 
 vi.mock(
   "../../../../../packages/client-runtime/src/connection/driver.ts",
@@ -35,10 +35,10 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-/** No video projects, no assistant signed in, and no sample clip in this copy of the app. */
+/** A fresh home: no projects, no assistant signed in, and no sample clip in this copy of the app. */
 function install() {
   return installFakeEnvironment([], {
-    projects: [WEBSITE],
+    projects: [],
     serverConfig: (config) => ({
       ...config,
       providers: config.providers.map((provider) => ({
@@ -85,7 +85,14 @@ describe("Which set-up opens", () => {
     const { screen } = await mountApp("/welcome");
     await using _app = screen;
     await expect.element(step("Welcome", 1)).toBeVisible();
-    expect(setup().getByText("Connect your computers").query()).toBeNull();
+    for (const hidden of [
+      "Connect your computers",
+      "Choose an agent to start coding",
+      "Speech model",
+      "Import your projects",
+    ]) {
+      expect(setup().getByText(hidden).query()).toBeNull();
+    }
   });
 
   it("should keep T3 Code's set-up behind the Developer setting", async () => {

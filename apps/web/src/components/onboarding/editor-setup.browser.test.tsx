@@ -39,6 +39,7 @@ import {
 } from "../../../test/fakeEnvironment";
 import { render } from "../../../test/render";
 import {
+  ACME,
   CHATS,
   LIBRARIES,
   SUMMARIES,
@@ -46,6 +47,7 @@ import {
   WEBSITE,
   videoProjectRpc,
 } from "../../../test/videoProjectFixtures";
+import { footagePicking } from "../projects/footagePicking";
 import { SAMPLE_CLIP_CREDIT, SAMPLE_PROJECT_NAME } from "../projects/sampleClip";
 import { EDITOR_SETUP_STEPS } from "./EditorSetupWizard";
 import { libraryFilePicking } from "./EditorSetupLibraryStep";
@@ -271,6 +273,11 @@ describe("Editor set-up", () => {
     await using _app = screen;
     await setup().getByRole("button", { name: "Get started" }).click();
     await expect.element(setup().getByText("ChatGPT", { exact: true })).toBeVisible();
+    // ChatGPT is signed in here, so its card says so and the step offers Continue.
+    await expect.element(setup().getByText("Ready", { exact: true }).first()).toBeVisible();
+    await expect
+      .element(setup().getByRole("button", { name: "Continue", exact: true }))
+      .toBeVisible();
     await expect.element(setup().getByText("Claude", { exact: true })).toBeVisible();
     expect(setup().getByText("Use existing CLI").query()).toBeNull();
     expect(setup().getByText("Ready to code.").query()).toBeNull();
@@ -355,6 +362,39 @@ describe("Editor set-up", () => {
       .poll(() => router.state.location.pathname)
       .toMatch(new RegExp(`^/${ENVIRONMENT_ID}/`));
     expect(setup().query()).toBeNull();
+  });
+
+  it("should make a project from dropped footage, linked to the chosen library", async () => {
+    const { environment, calls } = install();
+    using _environment = environment;
+    freshSettings();
+    // As in the desktop app, which hands the server each file's path.
+    vi.spyOn(footagePicking, "available").mockReturnValue(true);
+    vi.spyOn(footagePicking, "pick").mockResolvedValue(["/Footage/interview.mov"]);
+    const { screen, router } = await mountApp("/welcome");
+    await using _app = screen;
+    await toFirstVideoStep();
+    await setup()
+      .getByRole("button", { name: /Drop your footage/ })
+      .click();
+    await expect
+      .element(setup().getByRole("button", { name: /Drop your footage/ }))
+      .toHaveAttribute("aria-pressed", "true");
+    await setup().getByRole("textbox", { name: "Video name" }).fill("Founder cut");
+    await setup().getByRole("combobox", { name: "Library" }).click();
+    await page.getByRole("option", { name: /^Acme Studio/ }).click();
+    await setup().getByRole("button", { name: "Create video project" }).click();
+
+    await expect
+      .poll(() => calls.imports)
+      .toEqual([{ sourcePath: "/Footage/interview.mov", mode: "copy" }]);
+    expect(calls.create).toEqual([
+      expect.objectContaining({ name: "Founder cut", libraryId: ACME }),
+    ]);
+    await expect
+      .poll(() => router.state.location.pathname)
+      .toMatch(new RegExp(`^/${ENVIRONMENT_ID}/`));
+    await expect.poll(() => getClientSettings().onboardingCompletedAt).not.toBeNull();
   });
 
   it("should offer Try again when the sample can't be added, and keep the project", async () => {
