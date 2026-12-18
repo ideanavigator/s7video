@@ -28,7 +28,7 @@ import {
   withoutQuery,
 } from "./networkLog.ts";
 import { BROWSER_NETWORK_LOG, E2E_ENV, SCREENSHOT_DIR, TEST_RESULTS } from "./paths.ts";
-import { type E2eServer, type ExtraProject, type RunningServer, startServer } from "./server.ts";
+import { type E2eServer, type RunningServer, startServer } from "./server.ts";
 
 export { expect };
 export type { E2eServer };
@@ -296,20 +296,18 @@ let freshHomes = 0;
 
 /**
  * Gives the tests of this file (or `describe` block) their own server on a new throwaway home, for
- * first-run and empty states, with any extra synthetic `projects`. Call it at the top of the file;
+ * first-run and empty states. Call it at the top of the file;
  * the server starts before the first test and stops after the last. Costs one server start (about
  * 20 s).
  */
-export function useFreshHome(
-  options: { readonly projects?: ReadonlyArray<ExtraProject> } = {},
-): void {
+export function useFreshHome(): void {
   let fresh: RunningServer | undefined;
   freshHomes += 1;
   const label = `fresh-${freshHomes}`;
   // oxlint-disable-next-line no-empty-pattern -- Playwright hooks must destructure their first argument.
   test.beforeAll(async ({}, testInfo) => {
     testInfo.setTimeout(240_000);
-    fresh = await startServer(`${label}-${NodePath.basename(testInfo.file, ".spec.ts")}`, options);
+    fresh = await startServer(`${label}-${NodePath.basename(testInfo.file, ".spec.ts")}`);
   });
   test.afterAll(async () => {
     await fresh?.stop();
