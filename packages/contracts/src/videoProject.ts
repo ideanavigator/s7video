@@ -18,7 +18,11 @@ export const VideoProjectDescription = Schema.String.check(
 );
 export type VideoProjectDescription = typeof VideoProjectDescription.Type;
 
-export const VideoProjectName = TrimmedNonEmptyString.check(Schema.isMaxLength(120));
+/** The longest name New video project accepts; the dialog and Rename stop there too. */
+export const VIDEO_PROJECT_NAME_MAX = 120;
+export const VideoProjectName = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(VIDEO_PROJECT_NAME_MAX),
+);
 
 /** What one video project's folder says about it, read in one pass for every project. */
 export const VideoProjectSummary = Schema.Struct({

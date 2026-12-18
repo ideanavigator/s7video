@@ -72,7 +72,11 @@ import { formatMediaLength } from "../editor/mediaTimecode";
 import { ProjectPoster } from "./ProjectPoster";
 import { chatSummaryLine, formatLength, plural } from "./projects.logic";
 import { useStartProjectChat } from "./useStartProjectChat";
-import { AuthOrchestrationOperateScope, VIDEO_PROJECT_DESCRIPTION_MAX } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  VIDEO_PROJECT_DESCRIPTION_MAX,
+  VIDEO_PROJECT_NAME_MAX,
+} from "@t3tools/contracts";
 
 const MEDIA_SHOWN = 3;
 
@@ -265,7 +269,7 @@ function ProjectHeader(props: {
     <header className="flex flex-col gap-2">
       <Link
         to="/projects"
-        className="inline-flex min-h-7 items-center gap-1 self-start rounded-sm text-muted-foreground text-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="-mx-1 inline-flex min-h-7 items-center gap-1 self-start rounded-sm px-1 text-muted-foreground text-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <ChevronLeftIcon aria-hidden className="size-4" />
         All projects
@@ -274,6 +278,8 @@ function ProjectHeader(props: {
         {renaming ? (
           <InlineEdit
             label="Project name"
+            maxLength={VIDEO_PROJECT_NAME_MAX}
+            limitMessage={`Names can be up to ${VIDEO_PROJECT_NAME_MAX} characters.`}
             initial={group.displayName}
             size="lg"
             onDone={(value, refocus) => void rename(value, refocus)}
@@ -342,6 +348,7 @@ function ProjectHeader(props: {
           label="Description"
           initial={description}
           maxLength={VIDEO_PROJECT_DESCRIPTION_MAX}
+          limitMessage={`A description can be up to ${VIDEO_PROJECT_DESCRIPTION_MAX} characters.`}
           onDone={(value, refocus) => void describe(value, refocus)}
           onCancel={() => stopDescribing(true)}
         />
@@ -352,7 +359,7 @@ function ProjectHeader(props: {
             <button
               id={descriptionId}
               type="button"
-              className="min-h-7 min-w-0 break-words rounded-sm text-left outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="-mx-1 min-h-7 min-w-0 break-words rounded-sm px-1 text-left outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               aria-label={description ? `Edit description: ${description}` : "Add a description"}
               onClick={() => setDescribing(true)}
             >
@@ -375,6 +382,8 @@ function InlineEdit(props: {
   readonly label: string;
   readonly initial: string;
   readonly maxLength?: number;
+  /** Said under the field once the text reaches `maxLength`. */
+  readonly limitMessage?: string;
   readonly size?: "lg";
   /** `refocus`: the field closed without focus moving to another control (Enter, or a click away). */
   readonly onDone: (value: string, refocus: boolean) => void;
@@ -382,28 +391,41 @@ function InlineEdit(props: {
 }) {
   const [value, setValue] = useState(props.initial);
   const cancelled = useRef(false);
+  const limitId = useId();
+  const atLimit =
+    props.maxLength !== undefined &&
+    props.limitMessage !== undefined &&
+    value.length >= props.maxLength;
   return (
-    <Input
-      aria-label={props.label}
-      autoFocus
-      value={value}
-      maxLength={props.maxLength}
-      {...(props.size === undefined ? {} : { size: props.size })}
-      onValueChange={setValue}
-      onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          event.currentTarget.blur();
-        } else if (event.key === "Escape") {
-          event.preventDefault();
-          cancelled.current = true;
-          props.onCancel();
-        }
-      }}
-      onBlur={(event) => {
-        if (!cancelled.current) props.onDone(value, event.relatedTarget === null);
-      }}
-    />
+    <div className="flex min-w-0 flex-1 flex-col gap-1">
+      <Input
+        aria-label={props.label}
+        autoFocus
+        value={value}
+        maxLength={props.maxLength}
+        {...(props.size === undefined ? {} : { size: props.size })}
+        onValueChange={setValue}
+        onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            event.currentTarget.blur();
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            cancelled.current = true;
+            props.onCancel();
+          }
+        }}
+        onBlur={(event) => {
+          if (!cancelled.current) props.onDone(value, event.relatedTarget === null);
+        }}
+        aria-describedby={atLimit ? limitId : undefined}
+      />
+      {atLimit ? (
+        <p id={limitId} role="status" className="text-muted-foreground text-xs">
+          {props.limitMessage}
+        </p>
+      ) : null}
+    </div>
   );
 }
 

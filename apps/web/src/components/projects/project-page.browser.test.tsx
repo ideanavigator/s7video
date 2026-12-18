@@ -9,6 +9,7 @@ import {
   type OrchestrationV2Command,
   type ProjectId,
   type VideoProjectSummary,
+  VIDEO_PROJECT_NAME_MAX,
   WS_METHODS,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -332,6 +333,21 @@ describe("project page", () => {
     await expect
       .element(library.getByRole("status"))
       .toHaveTextContent("The change applies to new chats in this project.");
+  });
+
+  it("Rename should stop at the longest name and say so", async () => {
+    using _environment = install().environment;
+    settings();
+    const { screen } = await openProject("Spring launch film");
+    await using _app = screen;
+    await main().getByRole("button", { name: "More for this project" }).click();
+    await page.getByRole("menuitem", { name: "Rename" }).click();
+    const field = main().getByRole("textbox", { name: "Project name" });
+    await field.fill("a".repeat(VIDEO_PROJECT_NAME_MAX + 10));
+    await expect.element(field).toHaveValue("a".repeat(VIDEO_PROJECT_NAME_MAX));
+    await expect
+      .element(main().getByText(`Names can be up to ${VIDEO_PROJECT_NAME_MAX} characters.`))
+      .toBeVisible();
   });
 
   it("should show No library · Link one for unlinked projects", async () => {

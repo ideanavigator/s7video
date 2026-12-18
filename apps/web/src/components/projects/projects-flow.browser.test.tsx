@@ -9,6 +9,7 @@ import {
   type OrchestrationV2Command,
   type VideoProjectSummary,
   RunId,
+  VIDEO_PROJECT_NAME_MAX,
   VideoProjectError,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -427,7 +428,7 @@ describe("New video project", () => {
     expect(dialog().element().textContent).not.toMatch(/Git|repository/);
   });
 
-  it("should refuse an empty name and mention a name in use", async () => {
+  it("should refuse an empty name, mention a name in use and stop at the longest name", async () => {
     const { environment, calls } = install();
     using _environment = environment;
     settings();
@@ -447,6 +448,16 @@ describe("New video project", () => {
       .element(
         dialog().getByText("You already have a project with this name. You can still use it."),
       )
+      .toBeVisible();
+    // A name stops at the server's limit and says so, rather than failing on Create.
+    await dialog()
+      .getByRole("textbox", { name: "Name" })
+      .fill("a".repeat(VIDEO_PROJECT_NAME_MAX + 10));
+    await expect
+      .element(dialog().getByRole("textbox", { name: "Name" }))
+      .toHaveValue("a".repeat(VIDEO_PROJECT_NAME_MAX));
+    await expect
+      .element(dialog().getByText(`Names can be up to ${VIDEO_PROJECT_NAME_MAX} characters.`))
       .toBeVisible();
   });
 

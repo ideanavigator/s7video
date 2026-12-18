@@ -6,7 +6,7 @@
  * Editor and then brings the footage into Media. A footage file that can't be added never undoes
  * the project: it says why, and the file can be added again in the chat.
  */
-import type { EnvironmentId, LibraryId } from "@t3tools/contracts";
+import { type EnvironmentId, type LibraryId, VIDEO_PROJECT_NAME_MAX } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { FilmIcon, XIcon } from "lucide-react";
 import { type DragEvent, useId, useState } from "react";
@@ -164,6 +164,7 @@ function NewVideoProjectDialog(props: { readonly environmentId: EnvironmentId })
                   autoFocus
                   value={name}
                   placeholder="e.g. Summer promo"
+                  maxLength={VIDEO_PROJECT_NAME_MAX}
                   aria-invalid={nameError}
                   aria-describedby={nameError ? `${id}-name-error` : undefined}
                   disabled={busy}
@@ -175,6 +176,10 @@ function NewVideoProjectDialog(props: { readonly environmentId: EnvironmentId })
                 {nameError ? (
                   <p id={`${id}-name-error`} className="text-destructive-foreground text-sm">
                     Give the project a name.
+                  </p>
+                ) : name.length >= VIDEO_PROJECT_NAME_MAX ? (
+                  <p className="text-muted-foreground text-xs" role="status">
+                    Names can be up to {VIDEO_PROJECT_NAME_MAX} characters.
                   </p>
                 ) : sameName ? (
                   <p className="text-muted-foreground text-xs" role="status">
