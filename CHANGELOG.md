@@ -139,6 +139,8 @@ from; the per-ticket entries and how this file is compiled are in
   speech model is asked for only when needed; small windows fold the project list away. (S7V-105)
 - The caption looks the assistant shows are drawn over a moment from your own clip, each at the
   size it will really be, so Minimal shows smaller than Plain. (S7V-107)
+- Search lists all your chats from every project, labelled by project, and finds chats, projects
+  and media by what you type. (S7V-152)
 
 ### Changed
 
