@@ -154,17 +154,29 @@ describe("Set-up with nothing ready yet", () => {
 });
 
 describe("Set-up in Settings", () => {
-  it("should change the role and run set-up again", async () => {
+  it("should change the role on the Editing page", async () => {
     using _environment = install();
     settings({ onboardingCompletedAt: "2026-01-01T00:00:00.000Z", editorRole: "marketer" });
-    const { screen, router } = await mountApp("/settings/general");
+    const { screen } = await mountApp("/settings/editing");
     await using _app = screen;
     const role = page.getByRole("combobox", { name: "Your role" });
     await expect.element(role).toHaveTextContent("Marketer");
     await role.click();
     await page.getByRole("option", { name: "Creative team" }).click();
     await expect.poll(() => getClientSettings().editorRole).toBe("creative-team");
+    expect(page.getByRole("button", { name: "Run set-up again" }).query()).toBeNull();
+  });
 
+  it("should run set-up again from General, under Developer", async () => {
+    using _environment = install();
+    settings({
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+      editorRole: "creative-team",
+      showDeveloperSettings: true,
+    });
+    const { screen, router } = await mountApp("/settings/general");
+    await using _app = screen;
+    expect(page.getByRole("combobox", { name: "Your role" }).query()).toBeNull();
     await page.getByRole("button", { name: "Run set-up again" }).click();
     await expect.element(step("Welcome", 1)).toBeVisible();
     expect(router.state.location.pathname).toBe("/welcome");

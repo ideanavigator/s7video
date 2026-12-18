@@ -76,7 +76,7 @@ import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { EditorSetupSettings } from "./EditorSetupSettings";
+import { RunSetupAgainSettings } from "./EditorSetupSettings";
 import { Switch } from "../ui/switch";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -779,7 +779,7 @@ export function GeneralSettingsPanel() {
 
   return (
     <SettingsPageContainer>
-      <EditorSetupSettings />
+      <RunSetupAgainSettings />
       <SettingsSection id="notifications" title="Notifications">
         <NotificationSettings />
         <SettingsRow

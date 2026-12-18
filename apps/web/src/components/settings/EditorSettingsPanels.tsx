@@ -17,6 +17,7 @@ import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
+import { YourRoleSettings } from "./EditorSetupSettings";
 import { NotificationSettings } from "./NotificationSettings";
 import {
   SettingResetButton,
@@ -158,6 +159,7 @@ export function EditingSettingsPanel() {
           }
         />
       </SettingsSection>
+      <YourRoleSettings />
     </SettingsPageContainer>
   );
 }

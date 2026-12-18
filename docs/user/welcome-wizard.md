@@ -4,7 +4,8 @@ s7video opens a short set-up the first time you start it. It has four steps and 
 minutes. Every step after the first can be skipped, and nothing leaves your Mac unless you say so.
 
 Close set-up at any time with the close button. It won't open by itself again. To run it again, go
-to **Settings → General → Run set-up again**. Your projects and libraries stay as they are.
+to **Settings**, open **Developer** at the foot of the list, turn on **Show developer settings**,
+then choose **General → Run set-up again**. Your projects and libraries stay as they are.
 
 ## Welcome
 
@@ -12,7 +13,7 @@ The first step shows how editing works: you say what you want, the assistant mak
 timeline, and you watch the result.
 
 **What best describes you?** is optional. Pick Editor, Marketer, Creative team or Developer, or
-leave it empty. You can change it later in **Settings → General → Your role**. Picking
+leave it empty. You can change it later in **Settings → Editing → Your role**. Picking
 **Developer** turns on the Developer setting once set-up is over, which brings back the tools for
 working on code.
 

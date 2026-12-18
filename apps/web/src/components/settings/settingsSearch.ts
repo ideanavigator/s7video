@@ -572,7 +572,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "your-role",
     title: "Your role",
-    to: "/settings/general",
+    to: "/settings/editing",
     searchTerms: [
       "what best describes you editor marketer creative team developer example requests",
     ],
