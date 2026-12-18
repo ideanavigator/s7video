@@ -304,6 +304,9 @@ from; the per-ticket entries and how this file is compiled are in
   keeps its full power to run commands. (S7V-096)
 - "Not now" on the old-versions message hides it straight away, instead of after a reload.
   (S7V-108)
+- A clip dragged onto a taken spot says why it went back and what to ask the assistant instead.
+  A file added while s7video was busy is tried again, and if it still can't be added, Media says
+  so plainly with Try again, rather than calling a good file unreadable. (S7V-106)
 
 ### Security
 

@@ -16,6 +16,7 @@ import {
   type EngineJobsEvent,
   EnvironmentId,
   type ExportStartInput,
+  MediaLibraryError,
   type InterchangeExportInput,
   type MediaFrameInput,
   type MediaProbeResult,
@@ -201,6 +202,8 @@ interface Fixture {
   /** Zooms and caption looks asked of the services (S7V-037). */
   readonly looks: Array<readonly [string, ProjectId, unknown]>;
   diskShort: boolean;
+  /** S7V-106: what `MediaLibraryService.import` fails with, when set. */
+  importFails?: MediaLibraryError;
   /** Runs as each job subscription starts. */
   onSubscribe: Effect.Effect<void>;
   /** Jobs that ended recently, as `EngineService.recentJobs` answers. */
@@ -491,15 +494,17 @@ const layerFor = (fixture: Fixture, cancelSignal: Deferred.Deferred<string>) => 
             : { suggestedMode: "copy", totalBytes: input.sourcePaths.length, freeBytes: 1e12 },
         ),
       import: (input) =>
-        Effect.sync(() => {
-          fixture.imports.push({
-            sourcePath: input.sourcePath,
-            mode: input.mode,
-            origin: input.origin,
-            label: input.label,
-          });
-          return { mediaId: "shared-sound" };
-        }),
+        fixture.importFails !== undefined
+          ? Effect.fail(fixture.importFails)
+          : Effect.sync(() => {
+              fixture.imports.push({
+                sourcePath: input.sourcePath,
+                mode: input.mode,
+                origin: input.origin,
+                label: input.label,
+              });
+              return { mediaId: "shared-sound" };
+            }),
     }),
     Layer.mock(AgentComments.AgentComments)({}),
     Layer.mock(ThreadManagementService.ThreadManagementService)({
@@ -824,6 +829,20 @@ describe("video toolkit", () => {
         expect(textOf(result)).toEqual([NO_ROOM_TO_COPY]);
         expect(fixture.imports).toEqual([]);
         expect(fixture.silences).toEqual([]);
+      }),
+    ),
+  );
+
+  it.effect("S7V-106: video_import relays a busy engine as a retry, never as a bad file", () =>
+    withTools(({ fixture, call }) =>
+      Effect.gen(function* () {
+        fixture.importFails = new MediaLibraryError({
+          reason: "busy",
+          explanation: "Couldn't add shared.mp4 just now.",
+        });
+        const result = yield* call(threadA, "video_import", { path: fixture.sharedInA });
+        expect(result.isError).toBe(true);
+        expect(textOf(result)).toEqual(["Couldn't add shared.mp4 just now."]);
       }),
     ),
   );

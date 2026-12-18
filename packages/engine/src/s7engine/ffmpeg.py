@@ -14,7 +14,7 @@ import subprocess
 from typing import Any
 
 from .jobs import Cancelled, JobContext
-from .rpc import MEDIA_ERROR, MISSING_TOOL, RpcError
+from .rpc import MEDIA_ERROR, MISSING_TOOL, TOOL_TIMEOUT, RpcError
 
 _ENV = {"ffmpeg": "S7_FFMPEG", "ffprobe": "S7_FFPROBE"}
 
@@ -34,10 +34,10 @@ QUICK_TOOL_TIMEOUT = 25.0
 
 
 class ToolTimedOut(RpcError):
-    """A tool run stopped at its time limit; ``MEDIA_ERROR`` "<tool> took too long" on the wire."""
+    """A tool run stopped at its time limit; ``TOOL_TIMEOUT`` "<tool> took too long" on the wire."""
 
     def __init__(self, tool: str) -> None:
-        super().__init__(MEDIA_ERROR, f"{tool} took too long")
+        super().__init__(TOOL_TIMEOUT, f"{tool} took too long")
 
 
 def run_tool(

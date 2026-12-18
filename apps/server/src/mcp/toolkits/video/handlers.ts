@@ -382,7 +382,10 @@ const handlers = {
       const library = yield* MediaLibraryService.MediaLibraryService;
       const libraryFailure = (error: MediaLibraryError) =>
         new OrchestratorMcpFailure({
-          code: error.reason === "edit-failed" ? "orchestration_error" : "invalid_request",
+          code:
+            error.reason === "edit-failed" || error.reason === "busy"
+              ? "orchestration_error"
+              : "invalid_request",
           message: error.explanation,
         });
       // A copy that would leave less than the free-space margin is refused, not made.

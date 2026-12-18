@@ -293,6 +293,8 @@ export const ENGINE_RPC_ERROR_CODES = {
   modelChecksumMismatch: 1008,
   diskFull: 1009,
   noAudio: 1010,
+  /** A tool hit its time limit (a busy machine), not a bad file (S7V-106). */
+  toolTimeout: 1012,
 } as const;
 
 export const EngineRpcRequest = Schema.Struct({

@@ -12,6 +12,8 @@ import type {
   ProjectId,
 } from "@t3tools/contracts";
 
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+
 import { mediaEnvironment } from "../../state/media";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { explanationOf } from "./mediaErrorExplanation";
@@ -21,7 +23,15 @@ export const mediaFileName = (path: string) => path.split(/[\\/]/u).at(-1) ?? pa
 
 export type MediaImportStep<A> =
   | { readonly _tag: "done"; readonly value: A }
-  | { readonly _tag: "failed"; readonly message: string };
+  /** `busy`: the engine was busy twice, so the file may be fine and adding it again can work (S7V-106). */
+  | { readonly _tag: "failed"; readonly message: string; readonly busy: boolean };
+
+const isBusy = (failure: Parameters<typeof squashAtomCommandFailure>[0]) => {
+  const error = squashAtomCommandFailure(failure);
+  return (
+    typeof error === "object" && error !== null && "reason" in error && error.reason === "busy"
+  );
+};
 
 export type MediaImportFailure = { readonly sourcePath: string; readonly message: string };
 
@@ -38,7 +48,7 @@ export function useMediaImportByPath(environmentId: EnvironmentId) {
       input: { projectId, sourcePaths: [...sourcePaths] },
     });
     return planned._tag === "Failure"
-      ? { _tag: "failed", message: explanationOf(planned) }
+      ? { _tag: "failed", message: explanationOf(planned), busy: false }
       : { _tag: "done", value: planned.value };
   };
 
@@ -49,7 +59,7 @@ export function useMediaImportByPath(environmentId: EnvironmentId) {
   ): Promise<MediaImportStep<null>> => {
     const result = await importCommand({ environmentId, input: { projectId, sourcePath, mode } });
     return result._tag === "Failure"
-      ? { _tag: "failed", message: explanationOf(result) }
+      ? { _tag: "failed", message: explanationOf(result), busy: isBusy(result) }
       : { _tag: "done", value: null };
   };
 

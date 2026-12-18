@@ -7,6 +7,7 @@
  * bar (S7V-122), so the list has the tab's whole room.
  */
 import { LegendList } from "@legendapp/list/react";
+import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import type {
   MediaAsset,
@@ -15,8 +16,9 @@ import type {
   MediaLibrarySnapshot,
   ScopedProjectRef,
 } from "@t3tools/contracts";
-import { AudioLinesIcon, FilmIcon, TriangleAlertIcon } from "lucide-react";
+import { AudioLinesIcon, FilmIcon, RotateCwIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { create } from "zustand";
 
 import { useAssetUrlState } from "../../assets/assetUrls";
 import { requestConfirmDialog } from "../../confirmDialog";
@@ -24,6 +26,7 @@ import { mediaEnvironment, type MediaLibraryState, useMediaLibrary } from "../..
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { IconAction } from "./IconAction";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { emptyMediaHint } from "./addMediaHint";
@@ -46,7 +49,33 @@ export interface AssetsListProps {
   readonly onOpen: (item: MediaAsset) => void;
   readonly onRelink: (item: MediaAsset) => void;
   readonly onRemove: (item: MediaAsset) => void;
+  /** Files the engine was too busy to add, twice (S7V-106), each with Try again. */
+  readonly couldNotAdd?: ReadonlyArray<CouldNotAdd>;
+  readonly onTryAgain?: (entry: CouldNotAdd) => void;
+  readonly onDismissCouldNotAdd?: (entry: CouldNotAdd) => void;
 }
+
+/** A file that failed to add only because the engine was busy, kept so it can be tried again. */
+export interface CouldNotAdd {
+  readonly sourcePath: string;
+  readonly label: string;
+  readonly mode: MediaImportMode;
+}
+
+const NONE: ReadonlyArray<CouldNotAdd> = [];
+
+/** Per project, shared by the Editor's Add media and the Media tab; gone on reload. */
+const useCouldNotAddStore = create<{
+  readonly byProject: Readonly<Record<string, ReadonlyArray<CouldNotAdd>>>;
+}>(() => ({ byProject: {} }));
+
+const setCouldNotAdd = (
+  projectKey: string,
+  change: (entries: ReadonlyArray<CouldNotAdd>) => ReadonlyArray<CouldNotAdd>,
+) =>
+  useCouldNotAddStore.setState((state) => ({
+    byProject: { ...state.byProject, [projectKey]: change(state.byProject[projectKey] ?? NONE) },
+  }));
 
 const lengthOf = (item: MediaAsset, snapshot: MediaLibrarySnapshot) =>
   item.durationFrames === undefined
@@ -143,6 +172,7 @@ function AssetRow(props: {
 
 type ListRow =
   | { readonly _tag: "importing"; readonly entry: MediaImporting }
+  | { readonly _tag: "couldNotAdd"; readonly entry: CouldNotAdd }
   | { readonly _tag: "asset"; readonly item: MediaAsset };
 
 function ImportingRow({ entry }: { readonly entry: MediaImporting }) {
@@ -157,6 +187,30 @@ function ImportingRow({ entry }: { readonly entry: MediaImporting }) {
       <span className="min-w-0 flex-1 truncate">Adding {entry.label}</span>
       <MediaProgressBar label={`Adding ${entry.label}`} percent={percent} />
       <span className="tabular-nums">{percent}%</span>
+    </div>
+  );
+}
+
+function CouldNotAddRow(props: {
+  readonly entry: CouldNotAdd;
+  readonly onTryAgain: () => void;
+  readonly onDismiss: () => void;
+}) {
+  const { label } = props.entry;
+  return (
+    <div role="listitem" className="flex h-[60px] items-center gap-3 px-2 text-sm">
+      <TriangleAlertIcon aria-hidden className="size-4 shrink-0 text-warning" />
+      <span role="status" className="flex min-w-0 flex-1">
+        <span className="shrink-0">Couldn&rsquo;t add&nbsp;</span>
+        <span className="truncate">{label}</span>
+        <span className="shrink-0">&nbsp;just now.</span>
+      </span>
+      <IconAction label={`Try adding ${label} again`} onClick={props.onTryAgain}>
+        <RotateCwIcon aria-hidden />
+      </IconAction>
+      <IconAction label={`Dismiss ${label}`} onClick={props.onDismiss}>
+        <XIcon aria-hidden />
+      </IconAction>
     </div>
   );
 }
@@ -176,10 +230,12 @@ export function AssetsList(props: AssetsListProps) {
     event.preventDefault();
     props.onDropFiles([...event.dataTransfer.files]);
   };
+  const couldNotAdd = props.couldNotAdd ?? NONE;
   const isEmpty =
     props.state._tag === "ready" &&
     props.state.snapshot.items.length === 0 &&
-    props.state.snapshot.importing.length === 0;
+    props.state.snapshot.importing.length === 0 &&
+    couldNotAdd.length === 0;
 
   const body = (() => {
     if (props.state._tag === "loading") {
@@ -212,6 +268,7 @@ export function AssetsList(props: AssetsListProps) {
     // height in a one-row tab room, and the list does not lay out again once it has room.
     const rows: ReadonlyArray<ListRow> = [
       ...snapshot.importing.map((entry) => ({ _tag: "importing" as const, entry })),
+      ...couldNotAdd.map((entry) => ({ _tag: "couldNotAdd" as const, entry })),
       ...snapshot.items.map((item) => ({ _tag: "asset" as const, item })),
     ];
     return (
@@ -219,12 +276,22 @@ export function AssetsList(props: AssetsListProps) {
         <LegendList<ListRow>
           data={[...rows]}
           keyExtractor={(row) =>
-            row._tag === "importing" ? `importing:${row.entry.key}` : row.item.id
+            row._tag === "importing"
+              ? `importing:${row.entry.key}`
+              : row._tag === "couldNotAdd"
+                ? `couldNotAdd:${row.entry.sourcePath}`
+                : row.item.id
           }
           estimatedItemSize={ROW_HEIGHT}
           renderItem={({ item: row }) =>
             row._tag === "importing" ? (
               <ImportingRow entry={row.entry} />
+            ) : row._tag === "couldNotAdd" ? (
+              <CouldNotAddRow
+                entry={row.entry}
+                onTryAgain={() => props.onTryAgain?.(row.entry)}
+                onDismiss={() => props.onDismissCouldNotAdd?.(row.entry)}
+              />
             ) : (
               <AssetRow
                 item={row.item}
@@ -295,6 +362,8 @@ export function useAssetsActions(projectRef: ScopedProjectRef) {
   const readEdit = useAtomCommand(mediaEnvironment.readEdit, { reportFailure: false });
   const applyEdit = useAtomCommand(mediaEnvironment.applyEdit, { reportFailure: false });
   const [request, setRequest] = useState<ImportRequest | null>(null);
+  const projectKey = scopedProjectKey(projectRef);
+  const couldNotAdd = useCouldNotAddStore((state) => state.byProject[projectKey] ?? NONE);
 
   const offerImport = async (paths: ReadonlyArray<string>) => {
     if (paths.length === 0) return;
@@ -310,21 +379,41 @@ export function useAssetsActions(projectRef: ScopedProjectRef) {
     setRequest({ paths, plan: planned.value });
   };
 
+  const runImport = async (sourcePath: string, mode: MediaImportMode) => {
+    const result = await byPath.importOne(projectId, sourcePath, mode);
+    if (result._tag === "done") return;
+    const label = mediaFileName(sourcePath);
+    if (result.busy) {
+      // A busy engine, not a bad file (S7V-106): Media keeps it with Try again.
+      setCouldNotAdd(projectKey, (entries) => [
+        ...entries.filter((entry) => entry.sourcePath !== sourcePath),
+        { sourcePath, label, mode },
+      ]);
+      toastManager.add({
+        type: "warning",
+        title: `Couldn't add ${label} just now.`,
+        description: "Try again from Media.",
+      });
+      return;
+    }
+    toastManager.add({
+      type: "error",
+      title: `Couldn't add ${label}`,
+      description: result.message,
+    });
+  };
+
   const confirmImport = async (mode: MediaImportMode) => {
     const paths = request?.paths ?? [];
     setRequest(null);
     // One file at a time, each failure said as it happens; a failed file does not stop the rest.
-    for (const sourcePath of paths) {
-      const result = await byPath.importOne(projectId, sourcePath, mode);
-      if (result._tag === "failed") {
-        toastManager.add({
-          type: "error",
-          title: `Couldn't add ${mediaFileName(sourcePath)}`,
-          description: result.message,
-        });
-      }
-    }
+    for (const sourcePath of paths) await runImport(sourcePath, mode);
   };
+
+  const forget = (entry: CouldNotAdd) =>
+    setCouldNotAdd(projectKey, (entries) =>
+      entries.filter((candidate) => candidate.sourcePath !== entry.sourcePath),
+    );
 
   const pickFiles = async (multiple: boolean) =>
     (await window.desktopBridge?.pickMediaFiles({ multiple })) ?? [];
@@ -394,6 +483,12 @@ export function useAssetsActions(projectRef: ScopedProjectRef) {
     },
     relinkItem,
     removeItem,
+    couldNotAdd,
+    tryAgain: async (entry: CouldNotAdd) => {
+      forget(entry);
+      await runImport(entry.sourcePath, entry.mode);
+    },
+    dismissCouldNotAdd: forget,
   };
 }
 
@@ -414,6 +509,9 @@ export function AssetsTab(props: {
         onOpen={(item) => props.onOpenMedia?.(item.id)}
         onRelink={(item) => void actions.relinkItem(item)}
         onRemove={(item) => void actions.removeItem(item)}
+        couldNotAdd={actions.couldNotAdd}
+        onTryAgain={(entry) => void actions.tryAgain(entry)}
+        onDismissCouldNotAdd={actions.dismissCouldNotAdd}
       />
       <ImportDialog
         request={actions.request}

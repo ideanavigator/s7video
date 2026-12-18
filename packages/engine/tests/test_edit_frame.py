@@ -807,7 +807,7 @@ def test_a_seeked_run_that_times_out_is_not_run_again(tmp_path: Path, tool_runs:
     monkeypatch.setattr(edit_frame, "run_tool_output", slow)
     with pytest.raises(rpc.RpcError) as raised:
         render(edit, 4, tmp_path)
-    assert (raised.value.code, raised.value.message) == (rpc.MEDIA_ERROR, "ffmpeg took too long")
+    assert (raised.value.code, raised.value.message) == (rpc.TOOL_TIMEOUT, "ffmpeg took too long")
     # One render, inside the picture's own limit; the read from the start was not tried after it.
     assert len(limits) == 1 and 0 < limits[0] <= ffmpeg.QUICK_TOOL_TIMEOUT
     assert list(tmp_path.glob("*.png*")) == []
