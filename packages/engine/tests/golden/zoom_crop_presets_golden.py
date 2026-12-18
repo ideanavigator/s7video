@@ -373,6 +373,9 @@ def test_transcript_captions_switch_on_the_word_frames(synth_clip, tmp_path: Pat
 
 # --- Previews ------------------------------------------------------------------------------------
 
+#: The server's `PREVIEW_FRAME_MAX_SIDE` (`CaptionStillsService.ts`).
+PREVIEW_FRAME_MAX_SIDE = 960
+
 
 @pytest.mark.parametrize("background", ["flat", "clip"])
 @pytest.mark.parametrize("style", PRESETS)
@@ -391,10 +394,11 @@ def test_preview_matches_the_exported_frame(tmp_path: Path, style: str, backgrou
     exported = _frames(_render(edit, tmp_path / "out.mp4", tmp_path, burn=True), [lit_frame], tmp_path / "frames")[lit_frame]
     params = {"preset": style, "width": W, "height": H, "cacheDir": str(tmp_path / "cache")}
     if background == "clip":
-        # The frame under the caption, without it, as the server asks `edit.frame` for it.
+        # The frame under the caption, without it, as the server asks `edit.frame` for it: at most
+        # 960 px on its long side (`PREVIEW_FRAME_MAX_SIDE`), drawn up to the canvas by the preview.
         bare = {**edit, "tracks": [track for track in edit["tracks"] if track["kind"] != "caption"]}
         frame = tmp_path / "frame.png"
-        edit_frame._frame({"edit": bare, "projectDir": str(tmp_path), "timelineFrame": lit_frame, "outputPath": str(frame), "maxSide": max(W, H)}, JobContext.detached())
+        edit_frame._frame({"edit": bare, "projectDir": str(tmp_path), "timelineFrame": lit_frame, "outputPath": str(frame), "maxSide": PREVIEW_FRAME_MAX_SIDE}, JobContext.detached())
         params["background"] = str(frame)
     preview = captions._preview(params, JobContext.detached())
     drawn = tmp_path / "cache" / captions.PREVIEWS_DIR / preview["folder"] / preview["png"]

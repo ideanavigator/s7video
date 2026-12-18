@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 s7video contributors
 // SPDX-License-Identifier: MIT
 /**
- * The player's caption stills (S7V-075), drawn by the engine with the export's ASS and libass and
- * cached in `.s7cache/captions/`. The reply names them and the player fetches them by key
- * (S7V-079, `captions.md`). The looks' previews (S7V-037) are drawn the same way; the agent
- * shows them in the chat by their paths (S7V-099).
+ * The player's caption stills (S7V-075), drawn with the export's ASS and libass and cached in
+ * `.s7cache/captions/`; the player fetches them by key (S7V-079, `captions.md`). The looks'
+ * previews are drawn the same way, over the first clip's frame as `edit.frame` draws it
+ * (S7V-107), and the agent shows them in the chat by their paths (S7V-099).
  */
 import {
   CAPTION_PRESET_NAMES,
@@ -13,11 +13,13 @@ import {
   CaptionsRenderResult,
   type CaptionStillsResult,
   type EditDocument,
+  EditFrameResult,
   EditUnavailableError,
   type EngineError,
   type ProjectId,
 } from "@t3tools/contracts";
 import { transcriptCaptionTrackOf } from "@t3tools/shared/captionWords";
+import { firstVideoTrack, toRate } from "@t3tools/shared/timelinePlacement";
 import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
 import * as Duration from "effect/Duration";
@@ -31,6 +33,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import { issueCaptionStillsUrl } from "../assets/AssetAccess.ts";
+import { openMediaFile } from "../assets/MediaFile.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { loadCaptionTranscripts } from "../edit/captionTrack.ts";
 import * as EditDocumentService from "../edit/EditDocumentService.ts";
@@ -44,6 +47,18 @@ const encodeKeyInput = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown)
 /** The quick-call limit, plus room for drawing each word's still on an 8 GB M1 Air. */
 const BASE_TIMEOUT_MS = 30_000;
 const TIMEOUT_MS_PER_WORD = 100;
+/**
+ * The previews' frame (S7V-107): drawn at most this size, as the comment pictures are; the look is
+ * drawn over it at the canvas and shown 240 px wide, so a bigger frame shows nothing more.
+ */
+const PREVIEW_FRAME_MAX_SIDE = 960;
+/** Frames kept for previews, about 0.5 MB each; the oldest go first, never the one in use. */
+const PREVIEW_FRAME_FILES = 20;
+/** Raise for a change to how the frame is picked or drawn, so no older frame answers. */
+const PREVIEW_FRAME_VERSION = 1;
+const PREVIEW_FRAME_NAME = /^[0-9a-f]{32}\.png$/;
+/** A pause this long (in seconds) ends the clip's first spoken line. */
+const LINE_PAUSE_SECONDS = 0.5;
 
 export interface CaptionLookPreview {
   readonly id: CaptionPresetId;
@@ -70,6 +85,59 @@ const wordCount = (document: EditDocument, transcripts: ReadonlyArray<{ words: u
     .flatMap((track) => (track.kind === "caption" ? track.items : []))
     .reduce((sum, item) => sum + (item.words?.length ?? item.text.split(" ").length), 0) +
   transcripts.reduce((sum, transcript) => sum + transcript.words.length, 0);
+
+type PreviewTranscripts = ReadonlyMap<
+  string,
+  {
+    readonly fps: { readonly num: number; readonly den: number };
+    readonly words: ReadonlyArray<{ readonly startFrame: number; readonly endFrame: number }>;
+  }
+>;
+
+/**
+ * The edit's first clip alone, and the frame of it the previews are drawn over: the middle of its
+ * first spoken line, or of the clip when it has no words. Null with no clip on the timeline.
+ */
+const previewMoment = (document: EditDocument, transcripts: PreviewTranscripts) => {
+  const track = firstVideoTrack(document);
+  const item = [...(track?.items ?? [])]
+    .filter((entry) => entry.duration > 0)
+    .toSorted((a, b) => a.start - b.start)[0];
+  if (track === undefined || item === undefined) return null;
+  const transcript = transcripts.get(item.media);
+  const words = (transcript?.words ?? [])
+    .map((word) => ({
+      start: Math.max(toRate(word.startFrame, transcript!.fps, document.fps), item.in),
+      end: Math.min(toRate(word.endFrame, transcript!.fps, document.fps), item.in + item.duration),
+    }))
+    .filter((word) => word.end > word.start)
+    .toSorted((a, b) => a.start - b.start);
+  const pause = (LINE_PAUSE_SECONDS * document.fps.num) / document.fps.den;
+  let line = words[0] === undefined ? { start: item.in, end: item.in + item.duration } : words[0];
+  for (const word of words.slice(1)) {
+    if (word.start - line.end >= pause) break;
+    line = { start: line.start, end: Math.max(line.end, word.end) };
+  }
+  const offset = Math.floor((line.start + line.end - 1) / 2) - item.in;
+  // Only the clip, at the start: other tracks, captions and cuts elsewhere never change it.
+  const alone: EditDocument = {
+    ...document,
+    tracks: [{ ...track, muted: false, items: [{ ...item, start: 0 }] }],
+  };
+  return {
+    edit: alone,
+    timelineFrame: offset,
+    keyParts: [
+      PREVIEW_FRAME_VERSION,
+      PREVIEW_FRAME_MAX_SIDE,
+      document.fps,
+      document.canvas,
+      { ...item, id: null, start: null },
+      document.media.find((entry) => entry.id === item.media) ?? null,
+      offset,
+    ],
+  };
+};
 
 const make = Effect.gen(function* () {
   const edits = yield* EditDocumentService.EditDocumentService;
@@ -185,18 +253,90 @@ const make = Effect.gen(function* () {
     };
   });
 
+  /** Keeps the newest `PREVIEW_FRAME_FILES` frames and `keep`; a file it cannot stat stays. */
+  const pruneFrames = Effect.fnUntraced(function* (folder: string, keep: string) {
+    const names = (yield* fileSystem.readDirectory(folder)).filter(
+      (name) => PREVIEW_FRAME_NAME.test(name) && name !== keep,
+    );
+    if (names.length < PREVIEW_FRAME_FILES) return;
+    const dated = yield* Effect.forEach(names, (name) =>
+      fileSystem.stat(path.join(folder, name)).pipe(
+        Effect.map((info) => ({
+          name,
+          written: Option.getOrUndefined(info.mtime)?.getTime() ?? 0,
+        })),
+        Effect.orElseSucceed(() => null),
+      ),
+    );
+    const oldestFirst = dated
+      .filter((entry) => entry !== null)
+      .toSorted((a, b) => a.written - b.written || a.name.localeCompare(b.name));
+    yield* Effect.forEach(oldestFirst.slice(0, -(PREVIEW_FRAME_FILES - 1)), (entry) =>
+      fileSystem.remove(path.join(folder, entry.name)).pipe(Effect.ignore),
+    );
+  });
+
+  /** Whether `file` is a regular file of ours: a link swapped in for it is never drawn from. */
+  const isOurFile = (file: string) =>
+    Effect.scoped(openMediaFile(file).pipe(Effect.map((opened) => opened !== null))).pipe(
+      Effect.orElseSucceed(() => false),
+    );
+
+  /**
+   * The first clip's frame for the previews, drawn once per clip and moment, or null when the edit
+   * has no clip or the frame can't be drawn: the looks then show on S7V-099's grey card.
+   */
+  const previewFrame = Effect.fnUntraced(function* (root: string, document: EditDocument) {
+    const loaded = yield* loadCaptionTranscripts(root, document).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.map((found) => found.transcripts),
+      Effect.orElseSucceed(() => new Map()),
+    );
+    const moment = previewMoment(document, loaded);
+    if (moment === null) return null;
+    const keyText = yield* encodeKeyInput(moment.keyParts).pipe(Effect.orDie);
+    const key = yield* crypto
+      .digest("SHA-256", new TextEncoder().encode(keyText))
+      .pipe(Effect.map(Hex.encode), Effect.orDie);
+    // At its real path: `openMediaFile` refuses a path with a link on the way.
+    const realRoot = yield* fileSystem.realPath(root);
+    const folder = path.join(captionCacheDir(path, realRoot), "previews", "frames");
+    const name = `${key.slice(0, 32)}.png`;
+    const file = path.join(folder, name);
+    if (yield* isOurFile(file)) return file;
+    yield* fileSystem.makeDirectory(folder, { recursive: true });
+    yield* engine.call(
+      "edit.frame",
+      {
+        edit: moment.edit,
+        projectDir: root,
+        timelineFrame: moment.timelineFrame,
+        outputPath: file,
+        maxSide: PREVIEW_FRAME_MAX_SIDE,
+      },
+      EditFrameResult,
+    );
+    yield* pruneFrames(folder, name).pipe(Effect.ignore);
+    return (yield* isOurFile(file)) ? file : null;
+  });
+
   const previews: CaptionStillsService["Service"]["previews"] = Effect.fn(
     "CaptionStillsService.previews",
   )(function* (projectId) {
     const { document } = yield* edits.read(projectId);
-    const cacheDir = captionCacheDir(path, yield* rootOf(projectId));
+    const root = yield* rootOf(projectId);
+    const cacheDir = captionCacheDir(path, root);
     const { width, height } = document.canvas;
+    const background = yield* rendering.withPermit(
+      previewFrame(root, document).pipe(Effect.orElseSucceed(() => null)),
+    );
     return yield* Effect.forEach(CaptionPresetId.literals, (id) =>
       rendering
         .withPermit(
           engine.call(
             "captions.preview",
-            { preset: id, width, height, cacheDir },
+            { preset: id, width, height, cacheDir, ...(background === null ? {} : { background }) },
             CaptionsPreviewResult,
           ),
         )
