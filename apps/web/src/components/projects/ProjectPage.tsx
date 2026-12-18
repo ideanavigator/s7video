@@ -179,6 +179,12 @@ function ProjectHeader(props: {
   const [describing, setDescribing] = useState(false);
   const description = summary?.description ?? "";
   const moreId = useId();
+  const descriptionId = useId();
+  // Back to the description once its editor closes, as Rename returns to the ⋯ button.
+  const stopDescribing = () => {
+    setDescribing(false);
+    requestAnimationFrame(() => document.getElementById(descriptionId)?.focus());
+  };
   // Renaming started from ⋯, so the keyboard goes back there once the name field closes.
   const stopRenaming = () => {
     setRenaming(false);
@@ -196,7 +202,7 @@ function ProjectHeader(props: {
     );
   };
   const describe = async (text: string) => {
-    setDescribing(false);
+    stopDescribing();
     const trimmed = text.trim();
     if (trimmed === description) return;
     const result = await setDescription({
@@ -225,7 +231,7 @@ function ProjectHeader(props: {
   const archive = async () => {
     const confirmed =
       (await readLocalApi()?.dialogs.confirm(
-        `Archive ${group.displayName}? It leaves Projects and the sidebar; its files stay where they are.`,
+        `Archive ${group.displayName}? It leaves Projects; its chats stay in Recents and its files stay where they are.`,
         { confirmLabel: "Archive" },
       )) ?? false;
     if (!confirmed) return;
@@ -244,7 +250,12 @@ function ProjectHeader(props: {
         children: "Undo",
         onClick: () => {
           toastManager.close(id);
-          void updateProjectGroup(members, { archived: false }, "Couldn't bring the project back");
+          // Projects leaves an archived project out of its summaries, so ask for them again.
+          void updateProjectGroup(
+            members,
+            { archived: false },
+            "Couldn't bring the project back",
+          ).then(() => refreshVideoProjects(projectRef.environmentId));
         },
       },
     });
@@ -269,7 +280,7 @@ function ProjectHeader(props: {
             onCancel={stopRenaming}
           />
         ) : (
-          <h1 className="line-clamp-2 min-w-0 flex-1 break-words font-semibold text-3xl tracking-tight">
+          <h1 className="min-w-0 flex-1 break-words font-semibold text-3xl tracking-tight">
             {group.displayName}
           </h1>
         )}
@@ -332,13 +343,14 @@ function ProjectHeader(props: {
           initial={description}
           maxLength={VIDEO_PROJECT_DESCRIPTION_MAX}
           onDone={(value) => void describe(value)}
-          onCancel={() => setDescribing(false)}
+          onCancel={stopDescribing}
         />
       ) : (
         // A description is at most 200 characters, so it wraps whole rather than being cut.
         <p className="flex min-w-0 items-start gap-1.5 text-muted-foreground text-sm">
           {canChange ? (
             <button
+              id={descriptionId}
               type="button"
               className="min-h-7 min-w-0 break-words rounded-sm text-left outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               aria-label={description ? `Edit description: ${description}` : "Add a description"}

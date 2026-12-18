@@ -146,7 +146,13 @@ function install() {
       },
       [WS_METHODS.projectsMutate]: (input: Record<string, unknown>) => {
         calls.mutations.push(input);
-        return Effect.never;
+        // Archiving answers like the server: an archived project leaves the summaries.
+        if (!("archived" in input)) return Effect.never;
+        state.summaries =
+          input.archived === true
+            ? state.summaries.filter((summary) => summary.projectId !== SPRING.id)
+            : [...state.summaries, SUMMARIES.find((summary) => summary.projectId === SPRING.id)!];
+        return Effect.succeed({ ...SPRING, deletedAt: null });
       },
     }),
   });
@@ -357,6 +363,10 @@ describe("project page", () => {
       .poll(() => calls.descriptions)
       .toEqual([{ projectId: FOUNDER.id, description: "Interview with our founder" }]);
     await expect.element(main().getByText("Interview with our founder")).toBeVisible();
+    // Keyboard focus stays on the description, as Rename keeps it by the name.
+    await expect
+      .element(main().getByRole("button", { name: "Edit description: Interview with our founder" }))
+      .toHaveFocus();
   });
 
   it("should archive from the More menu once confirmed", async () => {
@@ -375,6 +385,29 @@ describe("project page", () => {
       .toEqual([
         expect.objectContaining({ type: "project.update", projectId: SPRING.id, archived: true }),
       ]);
+  });
+
+  it("Undo after Archive should bring the card back on Projects", async () => {
+    const { environment } = install();
+    using _environment = environment;
+    settings();
+    const { screen, router } = await openProject("Spring launch film");
+    await using _app = screen;
+    await main().getByRole("button", { name: "More for this project" }).click();
+    await page.getByRole("menuitem", { name: "Archive" }).click();
+    const confirm = page.getByRole("alertdialog");
+    await expect
+      .element(confirm.getByText(/It leaves Projects; its chats stay in Recents/))
+      .toBeVisible();
+    await confirm.getByRole("button", { name: "Archive" }).click();
+    await expect.element(page.getByText("Archived Spring launch film")).toBeVisible();
+    await expect.poll(() => router.state.location.pathname).toBe("/projects");
+    await expect.element(main().getByRole("link", { name: "Founder interview" })).toBeVisible();
+    expect(document.querySelector("[data-project-card] a[aria-label='Spring launch film']")).toBe(
+      null,
+    );
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect.element(main().getByRole("link", { name: "Spring launch film" })).toBeVisible();
   });
 
   it("All projects should go back to the grid", async () => {

@@ -34,7 +34,7 @@ export function SaveLocation(props: { readonly environmentId: EnvironmentId }) {
         onClick={() => setShown(true)}
       >
         <FolderOpenIcon aria-hidden />
-        Change where it's saved
+        See where it's saved
       </Button>
     );
   }
