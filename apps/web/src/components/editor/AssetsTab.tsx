@@ -6,7 +6,7 @@
  * in the Editor panel; nothing here knows about the panel. "Add media" is the panel's, in its tab
  * bar (S7V-122), so the list has the tab's whole room.
  */
-import { LegendList } from "@legendapp/list/react";
+import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import type {
@@ -25,7 +25,14 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
-import { useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { create } from "zustand";
 
 import { useAssetUrlState } from "../../assets/assetUrls";
@@ -62,6 +69,11 @@ export interface AssetsListProps {
   readonly couldNotAdd?: ReadonlyArray<CouldNotAdd>;
   readonly onTryAgain?: (entry: CouldNotAdd) => void;
   readonly onDismissCouldNotAdd?: (entry: CouldNotAdd) => void;
+  /**
+   * A row to scroll into view and focus, such as a clip Search opened (S7V-152). A new object
+   * asks again for the same row.
+   */
+  readonly reveal?: { readonly mediaId: string } | null;
 }
 
 /** A file that failed to add only because the engine was busy, kept so it can be tried again. */
@@ -250,6 +262,33 @@ function CouldNotAddRow(props: {
 
 export function AssetsList(props: AssetsListProps) {
   const [dragging, setDragging] = useState(false);
+  const listRef = useRef<LegendListRef | null>(null);
+  const listElement = useRef<HTMLDivElement | null>(null);
+  const revealIndex =
+    props.reveal == null || props.state._tag !== "ready"
+      ? -1
+      : props.state.snapshot.items.findIndex((item) => item.id === props.reveal?.mediaId);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the virtual list and moves DOM focus (outside React) to the row asked for
+  useEffect(() => {
+    const mediaId = props.reveal?.mediaId;
+    if (mediaId === undefined || revealIndex < 0) return;
+    let cancelled = false;
+    const focusRow = () => {
+      if (cancelled) return;
+      listElement.current
+        ?.querySelector<HTMLElement>(`[data-media-id="${CSS.escape(mediaId)}"]`)
+        ?.focus({ preventScroll: true });
+    };
+    // Rows far down the list are not drawn until it scrolls to them.
+    void Promise.resolve(
+      listRef.current?.scrollIndexIntoView({ index: revealIndex, animated: false }),
+    )
+      .catch(() => undefined)
+      .then(() => window.requestAnimationFrame(focusRow));
+    return () => {
+      cancelled = true;
+    };
+  }, [props.reveal, revealIndex]);
   const acceptsDrop = (event: DragEvent<HTMLDivElement>) =>
     props.canAddFiles && event.dataTransfer.types.includes("Files");
   const onDragOver = (event: DragEvent<HTMLDivElement>) => {
@@ -305,8 +344,14 @@ export function AssetsList(props: AssetsListProps) {
       ...snapshot.items.map((item) => ({ _tag: "asset" as const, item })),
     ];
     return (
-      <div role="list" aria-label="Project media" className="flex min-h-0 flex-1 flex-col">
+      <div
+        ref={listElement}
+        role="list"
+        aria-label="Project media"
+        className="flex min-h-0 flex-1 flex-col"
+      >
         <LegendList<ListRow>
+          ref={listRef}
           data={[...rows]}
           keyExtractor={(row) =>
             row._tag === "importing"
@@ -529,6 +574,7 @@ export function AssetsTab(props: {
   readonly projectRef: ScopedProjectRef;
   /** Enter on a row: the Editor plays that clip. */
   readonly onOpenMedia?: (mediaId: string) => void;
+  readonly reveal?: AssetsListProps["reveal"];
 }) {
   const state = useMediaLibrary(props.projectRef);
   const actions = useAssetsActions(props.projectRef);
@@ -545,6 +591,7 @@ export function AssetsTab(props: {
         couldNotAdd={actions.couldNotAdd}
         onTryAgain={(entry) => void actions.tryAgain(entry)}
         onDismissCouldNotAdd={actions.dismissCouldNotAdd}
+        reveal={props.reveal ?? null}
       />
       <ImportDialog
         request={actions.request}

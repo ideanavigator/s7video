@@ -1115,20 +1115,13 @@ export default function EditorPanel(props: {
     setShownRequest(mediaRequest);
     setTab("media");
   }
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- answers Search's request (an outside store): clears it, loads the clip in the player store and focuses its row once drawn
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- answers Search's request (an outside store): clears it and loads the clip in the player store; the Media list focuses its row
   useEffect(() => {
     if (mediaRequest === null || library._tag === "loading") return;
     takeEditorMediaRequest(mediaRequest);
     if (requestedMediaId === null) return;
     rememberPlayerFrame(projectKey, 0);
     setSource(projectKey, { kind: "clip", mediaId: requestedMediaId });
-    window.requestAnimationFrame(() => {
-      const row = document.querySelector<HTMLElement>(
-        `#editor-tabpanel-media [data-media-id="${CSS.escape(requestedMediaId)}"]`,
-      );
-      row?.scrollIntoView({ block: "nearest" });
-      row?.focus({ preventScroll: true });
-    });
   }, [mediaRequest, requestedMediaId, library._tag, projectKey, setSource]);
   const [panelSize, setPanelSize] = useState<PanelSize | null>(null);
   const panelElement = useRef<HTMLDivElement | null>(null);
@@ -2287,6 +2280,7 @@ export default function EditorPanel(props: {
           >
             <AssetsTab
               projectRef={projectRef}
+              reveal={shownRequest}
               onOpenMedia={(mediaId) => {
                 rememberPlayerFrame(projectKey, 0);
                 setSource(projectKey, { kind: "clip", mediaId });

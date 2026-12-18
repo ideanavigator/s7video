@@ -23,6 +23,7 @@ import {
   type ProjectEditState,
   type ProjectExport,
   type ProjectVersionsState,
+  selectPlayerSource,
   subscribePlayerSeek,
   useEditPlayerStore,
   useSpeechModelRequests,
@@ -165,6 +166,7 @@ import EditorPanel, {
   PLAYER_SHARE,
 } from "./EditorPanel";
 import { EXPORT_GONE, latestEditorsFilesStorageKey, latestExportStorageKey } from "./ExportResult";
+import { requestEditorMedia, useEditorMediaRequestStore } from "./editorMediaRequest";
 const SPEECH_MODEL_PROMPT = /^Captions and cutting pauses need the speech model/u;
 
 const FPS = { num: 30, den: 1 };
@@ -272,6 +274,75 @@ describe("EditorPanel", () => {
     } finally {
       delete window.desktopBridge;
     }
+  });
+
+  describe("a clip Search opened (S7V-152)", () => {
+    const projectKey = scopedProjectKey({ environmentId: EnvironmentId.make("env-1"), projectId });
+    const clips = () => Array.from({ length: 12 }, (_, index) => asset(`clip-${index}`));
+    const focusedMediaId = () =>
+      document.activeElement?.closest("[data-media-id]")?.getAttribute("data-media-id");
+    const playerSource = () =>
+      selectPlayerSource(useEditPlayerStore.getState().sourceByProjectKey, projectKey);
+    /** Puts the player store back after the test, as the tests below expect the edit playing. */
+    const keepPlayerStore = (): Disposable => {
+      const saved = useEditPlayerStore.getState();
+      return {
+        [Symbol.dispose]: () => {
+          useEditPlayerStore.setState(saved, true);
+          useEditorMediaRequestStore.setState({ request: null });
+        },
+      };
+    };
+
+    it("shows it when the Editor opens: Media tab, its row focused, the clip in the player", async () => {
+      using _player = keepPlayerStore();
+      setState(clips(), true);
+      // Search asks once it has opened the chat, so the Editor may mount after the request.
+      requestEditorMedia({ projectKey, mediaId: "clip-11" });
+      await using screen = await renderPanel(TALL_PX);
+      await expect
+        .element(screen.getByRole("tab", { name: "Media" }))
+        .toHaveAttribute("aria-selected", "true");
+      await expect.poll(focusedMediaId).toBe("clip-11");
+      expect(playerSource()).toEqual({ kind: "clip", mediaId: "clip-11" });
+      await expect.element(screen.getByLabelText("clip-11.mov", { exact: true })).toBeVisible();
+      expect(useEditorMediaRequestStore.getState().request).toBeNull();
+    });
+
+    it("shows it in an Editor that is already open", async () => {
+      using _player = keepPlayerStore();
+      setState(clips(), true);
+      await using screen = await renderPanel(TALL_PX);
+      await expect
+        .element(screen.getByRole("tab", { name: "Versions" }))
+        .toHaveAttribute("aria-selected", "true");
+      act(() => requestEditorMedia({ projectKey, mediaId: "clip-3" }));
+      await expect
+        .element(screen.getByRole("tab", { name: "Media" }))
+        .toHaveAttribute("aria-selected", "true");
+      await expect.poll(focusedMediaId).toBe("clip-3");
+      expect(playerSource()).toEqual({ kind: "clip", mediaId: "clip-3" });
+    });
+
+    it("drops a request for a clip the project no longer has, and one for another project", async () => {
+      using _player = keepPlayerStore();
+      setState(clips(), true);
+      const other = scopedProjectKey({
+        environmentId: EnvironmentId.make("env-1"),
+        projectId: ProjectId.make("project-2"),
+      });
+      requestEditorMedia({ projectKey: other, mediaId: "clip-3" });
+      await using screen = await renderPanel(TALL_PX);
+      await expect
+        .element(screen.getByRole("tab", { name: "Versions" }))
+        .toHaveAttribute("aria-selected", "true");
+      expect(useEditorMediaRequestStore.getState().request?.projectKey).toBe(other);
+      act(() => requestEditorMedia({ projectKey, mediaId: "removed" }));
+      await expect.poll(() => useEditorMediaRequestStore.getState().request).toBeNull();
+      await expect
+        .element(screen.getByRole("tab", { name: "Versions" }))
+        .toHaveAttribute("aria-selected", "true");
+    });
   });
 
   it("the empty player explains how to add a clip in the browser", async () => {
