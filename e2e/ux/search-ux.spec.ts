@@ -97,10 +97,12 @@ test.describe("search UX", () => {
           breadcrumb(page).getByRole("link", { name: "Open project Founder interview" }),
         ).toBeVisible();
 
-        // Projects by name.
+        // Projects by name: the two video projects, not the synthetic code project, which has no
+        // project page in the editor shell.
         await openSearch(page);
         await search(page).getByRole("button", { name: "Projects", exact: true }).click();
-        await expect(rows(page)).toHaveCount(3);
+        await expect(rows(page)).toHaveCount(2);
+        await expect(rows(page).filter({ hasText: "E2E project" })).toHaveCount(0);
         await screenshot(page, "search-projects");
 
         // One project, and the way back to all of them.
