@@ -1073,7 +1073,7 @@ describe("MediaLibraryService", () => {
           _tag: "EditUnavailableError",
           reason: "library-conflict",
           explanation:
-            'This undo would clash with the clip "cam". Remove that clip from Assets first, then undo again.',
+            'This undo would clash with the clip "cam". Remove that clip from Media first, then undo again.',
         });
         // Nothing moved: the clip is still listed and redo still works.
         assert.deepEqual(

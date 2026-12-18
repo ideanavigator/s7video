@@ -391,7 +391,9 @@ export function createTimelineController(options: TimelineControllerOptions): Ti
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (onPin(event)) return;
+    // A pin keeps its own keys (arrows between pins, Enter and Space); the rest, such as S to
+    // split, still edit the timeline (S7V-104).
+    if (onPin(event) && /^(Arrow|Enter$| $)/u.test(event.key)) return;
     if (keyHandler?.(event) === true) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key === "ArrowLeft" || event.key === "ArrowRight") {

@@ -6,7 +6,13 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { REDO_CHANGE, restoredChange, UNDO_CHANGE } from "../edit/EditDocumentService.ts";
+import {
+  REDO_CHANGE,
+  REDO_PREFIX,
+  restoredChange,
+  UNDO_CHANGE,
+  UNDO_PREFIX,
+} from "../edit/EditDocumentService.ts";
 import { MORE_CHANGES } from "../edit/EditHistoryService.ts";
 import { EDIT_FILE, PROJECT_FILE, projectFileContents } from "../edit/EditProjectLayout.ts";
 import { planClaudeSkillDispatch } from "../provider/Drivers/ClaudeSkillDispatch.ts";
@@ -214,7 +220,7 @@ it.layer(NodeServices.layer)("built-in skills", (it) => {
       }
       assert.include(
         flat,
-        `An "${UNDO_CHANGE}" cancels the change just before it and a "${REDO_CHANGE}" brings it back, so an undone change is not one to put back.`,
+        `A "${UNDO_PREFIX}..." line (or "${UNDO_CHANGE}") cancels the change it names and a "${REDO_PREFIX}..." line (or "${REDO_CHANGE}") brings it back, so an undone change is not one to put back.`,
       );
       assert.include(flat, "you can't see every change since the cut.");
       assert.include(

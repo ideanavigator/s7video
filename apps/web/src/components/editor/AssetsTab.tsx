@@ -16,7 +16,15 @@ import type {
   MediaLibrarySnapshot,
   ScopedProjectRef,
 } from "@t3tools/contracts";
-import { AudioLinesIcon, FilmIcon, RotateCwIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import {
+  AudioLinesIcon,
+  CopyIcon,
+  FilmIcon,
+  LinkIcon,
+  RotateCwIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from "lucide-react";
 import { useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import { create } from "zustand";
 
@@ -32,6 +40,7 @@ import { toastManager } from "../ui/toast";
 import { emptyMediaHint } from "./addMediaHint";
 import { TabMessage } from "./TabMessage";
 import { MediaProgressBar } from "./MediaProgressBar";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { formatBytes, ImportDialog, type ImportRequest } from "./ImportDialog";
 import { explanationOf } from "./mediaErrorExplanation";
 import { mediaFileName, useMediaImportByPath } from "./mediaImportByPath";
@@ -85,6 +94,10 @@ const lengthOf = (item: MediaAsset, snapshot: MediaLibrarySnapshot) =>
         spoken: spokenMediaLength(item.durationFrames, item.fps ?? snapshot.fps),
       };
 
+/** Where a clip's file lives, said on the row's icon (S7V-104; a "Copy" badge read as a button). */
+const storageWords = (item: MediaAsset) =>
+  item.storage === "copy" ? "Copied into this project" : "Uses the original file";
+
 const stateWords = (item: MediaAsset) =>
   item.state === "missing"
     ? "missing"
@@ -122,7 +135,12 @@ function AssetRow(props: {
     <div
       role="listitem"
       tabIndex={0}
-      aria-label={[item.label, length && `length ${length.spoken}`, stateWords(item)]
+      aria-label={[
+        item.label,
+        length && `length ${length.spoken}`,
+        storageWords(item).toLowerCase(),
+        stateWords(item),
+      ]
         .filter(Boolean)
         .join(", ")}
       data-state={item.state}
@@ -151,9 +169,23 @@ function AssetRow(props: {
             Preview failed
           </Badge>
         )}
-        <Badge variant="outline" size="sm">
-          {item.storage === "copy" ? "Copy" : "Linked"}
-        </Badge>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <span
+                data-storage={item.storage}
+                className="flex size-7 items-center justify-center text-muted-foreground"
+              />
+            }
+          >
+            {item.storage === "copy" ? (
+              <CopyIcon aria-hidden className="size-3.5" />
+            ) : (
+              <LinkIcon aria-hidden className="size-3.5" />
+            )}
+          </TooltipTrigger>
+          <TooltipPopup side="top">{storageWords(item)}</TooltipPopup>
+        </Tooltip>
         {missing && (
           <>
             <Badge variant="warning" size="sm">

@@ -174,6 +174,53 @@ const captioned: EditDocument = {
 };
 
 describe("Timeline editing (S7V-034)", () => {
+  // S7V-104 AC-6: a 0.3 s sound in a 10-minute edit is under a pixel at fit zoom. It draws 12 px
+  // wide, says it is a sound, and a click chooses it; its frames don't change.
+  it("draws a 0.3 s sound 12 px wide with its marker, and a click chooses it", async () => {
+    const long: EditDocument = {
+      ...edit,
+      media: [
+        { ...edit.media[0]!, probe: { durationFrames: 18_000, hasVideo: true, hasAudio: true } },
+      ],
+      tracks: [
+        {
+          kind: "video",
+          id: "V1",
+          items: [{ id: "v1", media: "cam", start: 0, duration: 18_000, in: 0 }],
+        },
+        {
+          kind: "sfx",
+          id: "S1",
+          items: [{ id: "whoosh", media: "cam", start: 9_000, duration: 9, in: 0 }],
+        },
+      ],
+    };
+    const view = await mount({ document: long });
+    await using _screen = view.screen;
+    const whoosh = view.block("whoosh");
+    expect(9 * Number(view.scroller.dataset.pxPerFrame)).toBeLessThan(1);
+    const box = whoosh.getBoundingClientRect();
+    expect(box.width).toBeGreaterThanOrEqual(12);
+    expect(box.width).toBeLessThan(13);
+    expect(whoosh.dataset.start).toBe("9000");
+    expect(whoosh.dataset.duration).toBe("9");
+    const marker = whoosh.querySelector<HTMLElement>("[data-short-sound]")!;
+    expect(getComputedStyle(marker).display).toBe("flex");
+    expect(marker.querySelector("svg")).not.toBeNull();
+    const x = box.left + box.width - 2;
+    const fill = whoosh.style.background;
+    view.pointer("pointerdown", whoosh, x, view.yOf("whoosh"));
+    view.pointer("pointerup", window.document, x, view.yOf("whoosh"));
+    await act(async () => {});
+    expect(whoosh.dataset.selected).toBe("true");
+    // Chosen is a stronger fill, not a ring like focus (AC-9).
+    expect(whoosh.style.background).not.toBe(fill);
+    expect(getComputedStyle(whoosh).boxShadow).not.toMatch(/2px inset/u);
+    expect(view.harness.apply).not.toHaveBeenCalled();
+    // A long clip shows no marker.
+    expect(view.block("v1").querySelector("[data-short-sound]")).toBeNull();
+  });
+
   it("leaves captions read-only: no drag, trim, split or delete of a caption (S7V-075)", async () => {
     const view = await mount({ document: captioned, initialFrame: 50 });
     await using _screen = view.screen;
@@ -393,19 +440,19 @@ describe("Timeline editing (S7V-034)", () => {
       await act(async () => {});
       expect(view.block(id).dataset.selected).toBe("true");
     };
-    const deleteButton = view.screen.getByRole("button", { name: "Delete", exact: true });
-    const rippleButton = view.screen.getByRole("button", { name: "Ripple delete" });
+    const deleteButton = view.screen.getByRole("button", { name: "Delete, leave a gap" });
+    const closeGapButton = view.screen.getByRole("button", { name: "Delete and close the gap" });
     const nothingDeletes = async (id: string) => {
       expect(view.block(id).dataset.selected).toBe("false");
-      await expect.element(deleteButton).toBeDisabled();
-      await expect.element(rippleButton).toBeDisabled();
+      await expect.element(deleteButton).toHaveAttribute("aria-disabled", "true");
+      await expect.element(closeGapButton).toHaveAttribute("aria-disabled", "true");
       await view.key("Delete");
       await view.key("Delete", { shiftKey: true });
       await view.key("Backspace");
       expect(view.harness.apply).not.toHaveBeenCalled();
     };
     await choose("v3", 350);
-    await expect.element(deleteButton).toBeEnabled();
+    expect(deleteButton.element().getAttribute("aria-disabled")).toBeNull();
     // Folding to the toolbar and ruler lets go of it.
     await view.screen.rerender(view.ui(edit, 7, 56));
     await nothingDeletes("v3");
@@ -414,7 +461,7 @@ describe("Timeline editing (S7V-034)", () => {
     // choice goes.
     await view.screen.rerender(view.ui(edit, 7, 189));
     await choose("v1", 50);
-    await expect.element(deleteButton).toBeEnabled();
+    expect(deleteButton.element().getAttribute("aria-disabled")).toBeNull();
     await view.screen.rerender(view.ui(edit, 7, 66));
     await nothingDeletes("v1");
     // Unfolded again, nothing comes back chosen.

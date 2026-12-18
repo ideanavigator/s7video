@@ -70,7 +70,7 @@ const MAX_JOB_WAIT_SECONDS = 30;
 const CHANGED_ITEMS_MAX = 40;
 
 export const NO_ROOM_TO_COPY =
-  "There is not enough free space to copy this file into the project. Ask the user to add it in Assets and choose to use the file where it is.";
+  "There is not enough free space to copy this file into the project. Ask the user to add it in Media and choose to use the file where it is.";
 
 /** The engine's messages are fixed text that tells the agent what to do next. */
 const engineFailure = (error: EngineError) =>
@@ -266,7 +266,7 @@ const unchangedStep = (direction: "undo" | "redo", snapshot: EditSnapshot) => {
       : more
         ? "Say redo again to go forward."
         : "There is nothing more to redo.";
-  return `Nothing on the timeline changed: that step only added or removed a clip in Assets, and clips stay in Assets when you undo or redo. ${next}`;
+  return `Nothing on the timeline changed: that step only added or removed a clip in Media, and clips stay in Media when you undo or redo. ${next}`;
 };
 
 /** Undo and redo through the same service method as the edit.undo / edit.redo RPCs. */

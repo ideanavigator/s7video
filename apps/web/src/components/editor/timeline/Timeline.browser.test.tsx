@@ -244,10 +244,12 @@ describe("Timeline", () => {
       `[data-track-id="${fiveTracks.tracks[4]!.id}"]`,
     )!;
     const query = () => small.container.querySelector(`[data-timeline-item="${tiny.id}"]`);
-    // Fully zoomed out the 1-frame clip is under 4 px, so the lane's canvas strip draws it.
+    // Fully zoomed out the 1-frame clip is under 4 px but alone on its row, so it is mounted and
+    // drawn 12 px wide (S7V-104); the dense rows above still go to the canvas strips.
     if (small.ppf() < 4) {
-      expect(query()).toBeNull();
-      expect(Number(overlayRow.querySelector("canvas")?.dataset.lodClips)).toBeGreaterThan(0);
+      expect(query()).not.toBeNull();
+      expect(query()!.getBoundingClientRect().width).toBeCloseTo(12, 0);
+      expect(overlayRow.querySelector("canvas")).toBeNull();
     }
     // Fully zoomed in on it, it is a block one frame wide.
     while (small.ppf() < 1_000 / 8 - 1e-6) {

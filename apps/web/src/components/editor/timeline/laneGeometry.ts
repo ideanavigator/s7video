@@ -10,9 +10,15 @@
 export const spanX = (frames: number, durationFrames: number): string =>
   `${(frames / durationFrames) * 100}%`;
 
-/** A clip's width: a pixel gap after it, never under one pixel. */
+/**
+ * The narrowest a mounted clip draws (S7V-104), so a short sound stays visible and clickable. Its
+ * box, which is its hit area, grows to the right; its frames, snapping and edits don't change.
+ */
+export const CLIP_MIN_DRAW_PX = 12;
+
+/** A clip's width: a pixel gap after it, never under `CLIP_MIN_DRAW_PX`. */
 export const spanWidth = (frames: number, durationFrames: number): string =>
-  `max(1px, calc(${(frames / durationFrames) * 100}% - 1px))`;
+  `max(${CLIP_MIN_DRAW_PX}px, calc(${(frames / durationFrames) * 100}% - 1px))`;
 
 /** Marks a comment's pin on the ruler (S7V-083): the controller leaves presses and keys on it alone. */
 export const PIN_ATTRIBUTE = "data-timeline-pin";

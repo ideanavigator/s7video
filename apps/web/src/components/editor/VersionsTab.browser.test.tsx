@@ -118,6 +118,37 @@ const renderTab = (
 
 const failure = (error: unknown) => ({ _tag: "Failure", cause: Cause.fail(error) });
 
+/** Any CSS colour painted over `layers` (bottom first), as sRGB, read back from a canvas. */
+const painted = (layers: ReadonlyArray<string>): [number, number, number] => {
+  const context = window.document.createElement("canvas").getContext("2d")!;
+  for (const layer of layers) {
+    context.fillStyle = layer;
+    context.fillRect(0, 0, 1, 1);
+  }
+  const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
+  return [r!, g!, b!];
+};
+const luminance = ([r, g, b]: [number, number, number]) => {
+  const channel = (value: number) => {
+    const c = value / 255;
+    return c <= 0.040_45 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+};
+/** The colour of a 2 px inset ring among an element's shadows, or null without one. */
+const ringOf = (style: CSSStyleDeclaration) =>
+  style.boxShadow
+    .split(/,(?![^(]*\))/u)
+    .map((shadow) => shadow.trim())
+    .find((shadow) => shadow.endsWith("0px 0px 0px 2px inset"))
+    ?.replace(/ 0px 0px 0px 2px inset$/u, "") ?? null;
+/** WCAG contrast of `color` over the background `layers`. */
+const contrast = (color: string, layers: ReadonlyArray<string>) => {
+  const a = luminance(painted([...layers, color]));
+  const b = luminance(painted(layers));
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+};
+
 describe("VersionsTab", () => {
   it("should list versions newest first, mark the newest Main and link its chat", async () => {
     setReady(LIST);
@@ -134,29 +165,153 @@ describe("VersionsTab", () => {
     await expect
       .element(screen.getByText("Removed 14.2 s of silence in 26 cuts; Added captions"))
       .toBeVisible();
-    // Main has no Preview, Make main or Delete: it is what the player shows.
-    expect(rows[0]!.getByRole("button", { name: "Make main, version 3" }).query()).toBeNull();
-    expect(rows[0]!.getByRole("button", { name: "Preview" }).query()).toBeNull();
-    expect(rows[0]!.getByRole("button", { name: "Delete" }).query()).toBeNull();
+    // Main has no Preview or Make main: it is what the player shows. Its Delete stays, disabled,
+    // so its tooltip can say why (S7V-104 AC-1).
+    expect(rows[0]!.getByRole("button", { name: "Make v3 the main version" }).query()).toBeNull();
+    expect(rows[0]!.getByRole("button", { name: "Preview v3" }).query()).toBeNull();
+    await expect
+      .element(rows[0]!.getByRole("button", { name: "Delete v3" }))
+      .toHaveAttribute("aria-disabled", "true");
     expect(screen.getByText("Current", { exact: true }).query()).toBeNull();
-    // Every other version offers Make main, Preview, Name… and Delete, and nothing else to revert.
+    // Every other version offers Preview, Make main, Name and Delete as icons whose names say
+    // which version, and nothing else to revert.
     for (const [index, n] of [
       [1, 2],
       [2, 1],
     ] as const) {
       const row = rows[index]!;
+      for (const name of [`Preview v${n}`, `Make v${n} the main version`, `Delete v${n}`]) {
+        const button = row.getByRole("button", { name, exact: true });
+        await expect.element(button).toBeInTheDocument();
+        await expect.element(button).toHaveTextContent("");
+        expect(button.element().getAttribute("aria-disabled")).toBeNull();
+      }
       await expect
-        .element(row.getByRole("button", { name: `Make main, version ${n}` }))
-        .toHaveTextContent("Make main");
-      await expect.element(row.getByRole("button", { name: "Preview" })).toBeVisible();
-      await expect.element(row.getByRole("button", { name: /^(Name|Rename)…$/u })).toBeVisible();
-      await expect.element(row.getByRole("button", { name: "Delete" })).toBeVisible();
-      expect(row.getByRole("button", { name: /revert|current/iu }).query()).toBeNull();
+        .element(row.getByRole("button", { name: n === 2 ? "Rename v2" : "Name v1" }))
+        .toBeInTheDocument();
+      expect(row.getByRole("button", { name: /revert|current|…/iu }).query()).toBeNull();
     }
     await expect
-      .element(rows[0]!.getByRole("link", { name: "Open chat" }))
+      .element(rows[0]!.getByRole("link", { name: "Open the chat that made v3" }))
       .toHaveAttribute("href", "/env-1/thread-b");
-    expect(rows[1]!.getByRole("link", { name: "Open chat" }).query()).toBeNull();
+    expect(rows[1]!.getByRole("link").query()).toBeNull();
+  });
+
+  // S7V-104 AC-1: each icon says what it does on hover; Main's Delete says why it can't.
+  it("says what each row icon does, and why Main can't be deleted", async () => {
+    await page.viewport(1440, 900);
+    setReady(LIST);
+    await using screen = await renderTab({}, 539);
+    const tooltip = () =>
+      window.document.querySelector("[data-slot=tooltip-popup]")?.textContent ?? null;
+    const rows = screen.getByRole("listitem").all();
+    for (const [button, words] of [
+      [rows[1]!.getByRole("button", { name: "Preview v2" }), "Preview this version"],
+      [
+        rows[1]!.getByRole("button", { name: "Make v2 the main version" }),
+        "Make this the main version",
+      ],
+      [rows[1]!.getByRole("button", { name: "Rename v2" }), "Rename this version"],
+      [rows[2]!.getByRole("button", { name: "Name v1" }), "Name this version"],
+      [rows[1]!.getByRole("button", { name: "Delete v2" }), "Delete this version"],
+      [
+        rows[0]!.getByRole("button", { name: "Delete v3" }),
+        "The main version can't be deleted. Make another version main first.",
+      ],
+      [
+        rows[0]!.getByRole("link", { name: "Open the chat that made v3" }),
+        "Open the chat that made this version",
+      ],
+    ] as const) {
+      await userEvent.hover(button);
+      await expect.poll(tooltip).toBe(words);
+      await userEvent.unhover(button);
+      await expect.poll(tooltip).toBeNull();
+    }
+    // Clicking Main's Delete does nothing.
+    const mainDelete = rows[0]!.getByRole("button", { name: "Delete v3" }).element() as HTMLElement;
+    mainDelete.click();
+    mainDelete.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(confirms.request).not.toHaveBeenCalled();
+    expect(commands.remove).not.toHaveBeenCalled();
+  });
+
+  // S7V-104 AC-1: icons show on row hover or focus, keeping their room so the row doesn't shift.
+  it("shows a row's icons on hover or keyboard focus, without moving the row", async () => {
+    setReady(LIST);
+    await using screen = await renderTab();
+    const row = screen.getByRole("listitem").nth(1);
+    const preview = row.getByRole("button", { name: "Preview v2" }).element();
+    const opacity = () => Number(getComputedStyle(preview.parentElement!).opacity);
+    const before = row.element().getBoundingClientRect().height;
+    await expect.poll(opacity).toBe(0);
+    await userEvent.hover(row.element());
+    await expect.poll(opacity).toBe(1);
+    expect(row.element().getBoundingClientRect().height).toBe(before);
+    await userEvent.unhover(row.element());
+    await expect.poll(opacity).toBe(0);
+    (row.element() as HTMLElement).focus();
+    await expect.poll(opacity).toBe(1);
+  });
+
+  // S7V-104 AC-7: the list is one Tab stop however many versions there are; arrows move between
+  // rows, and Tab reaches only the focused row's icons.
+  it.each([2, 20])("keeps the Tab stops the same with %i versions", async (count) => {
+    setReady(
+      Array.from({ length: count }, (_, index) =>
+        version(count - index, { current: index === 0, ...(index === 1 ? { tag: "rough" } : {}) }),
+      ),
+    );
+    const before = window.document.createElement("button");
+    before.textContent = "Before";
+    window.document.body.prepend(before);
+    try {
+      await using screen = await renderTab();
+      before.focus();
+      const stops: string[] = [];
+      for (let step = 0; step < 12; step += 1) {
+        await userEvent.tab();
+        const focused = window.document.activeElement;
+        if (focused === null || !screen.container.contains(focused)) break;
+        stops.push(focused.getAttribute("aria-label") ?? "");
+      }
+      expect(stops).toEqual([
+        expect.stringMatching(new RegExp(`^Version ${count}, `, "u")),
+        `Name v${count}`,
+        `Delete v${count}`,
+      ]);
+    } finally {
+      before.remove();
+    }
+  });
+
+  it("moves between rows with the arrows, Home and End, and previews with Enter", async () => {
+    setReady(LIST);
+    commands.get.mockResolvedValueOnce({ _tag: "Success", value: { version: LIST[2], document } });
+    const onPreview = vi.fn();
+    await using screen = await renderTab({ onPreview });
+    const rows = screen.getByRole("listitem").all();
+    (rows[0]!.element() as HTMLElement).focus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(rows[1]!).toHaveFocus();
+    await userEvent.keyboard("{End}");
+    await expect.element(rows[2]!).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(rows[2]!).toHaveFocus();
+    await userEvent.keyboard("{Home}");
+    await expect.element(rows[0]!).toHaveFocus();
+    // Enter on Main does nothing: it is already playing.
+    await userEvent.keyboard("{Enter}");
+    expect(commands.get).not.toHaveBeenCalled();
+    await userEvent.keyboard("{End}");
+    // Tab now goes to the focused row's icons; the list remembers it.
+    await userEvent.tab();
+    await expect.element(rows[2]!.getByRole("button", { name: "Preview v1" })).toHaveFocus();
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    await expect.element(rows[2]!).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(onPreview).toHaveBeenCalledWith(1, document));
   });
 
   // S7V-122 AC-8: the tab room shows whole 62 px rows, so every row, its buttons included, fits
@@ -215,18 +370,51 @@ describe("VersionsTab", () => {
     await expect.poll(tooltip).toBe(long.join("; "));
     await userEvent.unhover(summaries[1]!);
     await expect.poll(tooltip).toBeNull();
-    // From the keyboard: from the first row's last button, Tab into the second row.
-    screen.getByRole("button", { name: "Name…" }).elements()[0]!.focus();
-    await userEvent.tab();
-    await expect.element(screen.getByRole("button", { name: "Preview" })).toHaveFocus();
+    // From the keyboard: Down from the first row into the second.
+    (screen.getByRole("listitem").elements()[0] as HTMLElement).focus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(screen.getByRole("listitem").nth(1)).toHaveFocus();
     await expect.poll(tooltip).toBe(long.join("; "));
     await userEvent.tab();
-    await expect.poll(tooltip).toBe(long.join("; "));
+    await expect.element(screen.getByRole("button", { name: "Preview v1" })).toHaveFocus();
+    await expect.poll(tooltip).not.toBeNull();
     // Back in the first row, whose summary fits, nothing shows.
-    await userEvent.keyboard("{Shift>}{Tab}{Tab}{/Shift}");
-    await expect.element(screen.getByRole("button", { name: "Name…" }).first()).toHaveFocus();
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}{ArrowUp}");
+    await expect.element(screen.getByRole("listitem").first()).toHaveFocus();
     await expect.poll(tooltip).toBeNull();
   });
+
+  // S7V-104 AC-9: focus is a ring, chosen (Main) is a fill; the ring has 3:1 contrast against
+  // what it sits on, in both themes.
+  it.each(["light", "dark"] as const)(
+    "tells the focused row from the chosen one, with a 3:1 focus ring (%s)",
+    async (theme) => {
+      await page.viewport(1440, 900);
+      window.document.documentElement.classList.toggle("dark", theme === "dark");
+      setReady(LIST);
+      try {
+        await using screen = await renderTab({}, 539);
+        const rows = screen.getByRole("listitem").elements() as HTMLElement[];
+        rows[0]!.focus();
+        await userEvent.keyboard("{ArrowDown}");
+        await expect.element(screen.getByRole("listitem").nth(1)).toHaveFocus();
+        const main = getComputedStyle(rows[0]!);
+        const focused = getComputedStyle(rows[1]!);
+        // Chosen is a fill without a ring; focus is a ring without the fill.
+        expect(ringOf(main)).toBeNull();
+        const ring = ringOf(focused)!;
+        expect(ring).not.toBeNull();
+        const panel = getComputedStyle(window.document.body).backgroundColor;
+        expect(contrast(main.backgroundColor, [panel])).toBeGreaterThan(1.05);
+        expect(focused.backgroundColor).toBe("rgba(0, 0, 0, 0)");
+        // The ring holds 3:1 on the panel, and on Main's fill when Main has focus.
+        expect(contrast(ring, [panel])).toBeGreaterThanOrEqual(3);
+        expect(contrast(ring, [panel, main.backgroundColor])).toBeGreaterThanOrEqual(3);
+      } finally {
+        window.document.documentElement.classList.remove("dark");
+      }
+    },
+  );
 
   it("should show the empty state before the first version", async () => {
     setReady([]);
@@ -242,7 +430,7 @@ describe("VersionsTab", () => {
     commands.get.mockResolvedValueOnce({ _tag: "Success", value: { version: LIST[1], document } });
     const onPreview = vi.fn();
     await using screen = await renderTab({ onPreview });
-    await screen.getByRole("listitem").nth(1).getByRole("button", { name: "Preview" }).click();
+    await screen.getByRole("listitem").nth(1).getByRole("button", { name: "Preview v2" }).click();
     await vi.waitFor(() => expect(onPreview).toHaveBeenCalledWith(2, document));
     expect(commands.get).toHaveBeenCalledWith({ environmentId, input: { projectId, n: 2 } });
     expect(commands.restore).not.toHaveBeenCalled();
@@ -258,7 +446,7 @@ describe("VersionsTab", () => {
     await screen
       .getByRole("listitem")
       .nth(2)
-      .getByRole("button", { name: "Make main, version 1" })
+      .getByRole("button", { name: "Make v1 the main version" })
       .click();
     await vi.waitFor(() => expect(onShowCurrent).toHaveBeenCalled());
     expect(commands.restore).toHaveBeenCalledWith({
@@ -267,11 +455,41 @@ describe("VersionsTab", () => {
     });
   });
 
+  // S7V-104 AC-2: the new Main version is the newest, so the list goes back to the top.
+  it("scrolls back to the top after Make main", async () => {
+    const many = Array.from({ length: 12 }, (_, index) =>
+      version(12 - index, { current: index === 0 }),
+    );
+    setReady(many);
+    commands.restore.mockResolvedValueOnce({ _tag: "Success", value: {} });
+    const container = window.document.createElement("div");
+    container.style.height = "130px";
+    container.style.width = "420px";
+    await using screen = await render(
+      <VersionsTab
+        projectRef={{ environmentId, projectId }}
+        previewing={null}
+        onPreview={vi.fn()}
+        onShowCurrent={vi.fn()}
+      />,
+      { container },
+    );
+    const list = screen.getByRole("list", { name: "Versions" }).element() as HTMLElement;
+    list.scrollTop = list.scrollHeight;
+    expect(list.scrollTop).toBeGreaterThan(0);
+    await screen
+      .getByRole("listitem")
+      .last()
+      .getByRole("button", { name: "Make v1 the main version" })
+      .click();
+    await vi.waitFor(() => expect(list.scrollTop).toBe(0));
+  });
+
   it("should delete a version after confirming, leaving Main alone", async () => {
     setReady(LIST);
     commands.remove.mockResolvedValueOnce({ _tag: "Success", value: {} });
     await using screen = await renderTab();
-    await screen.getByRole("listitem").nth(1).getByRole("button", { name: "Delete" }).click();
+    await screen.getByRole("listitem").nth(1).getByRole("button", { name: "Delete v2" }).click();
     await vi.waitFor(() =>
       expect(commands.remove).toHaveBeenCalledWith({ environmentId, input: { projectId, n: 2 } }),
     );
@@ -295,7 +513,7 @@ describe("VersionsTab", () => {
     );
     commands.tag.mockResolvedValueOnce({ _tag: "Success", value: LIST[2] });
     await using screen = await renderTab();
-    await screen.getByRole("listitem").nth(2).getByRole("button", { name: "Name…" }).click();
+    await screen.getByRole("listitem").nth(2).getByRole("button", { name: "Name v1" }).click();
     const input = page.getByLabelText("Version name");
     await expect.element(input).toHaveFocus();
     await userEvent.fill(input, "first cut");
@@ -330,7 +548,7 @@ describe("VersionsTab", () => {
       commands.tag.mockResolvedValueOnce({ _tag: "Success", value: LIST[2] });
       try {
         await using screen = await renderTab();
-        await screen.getByRole("listitem").nth(2).getByRole("button", { name: "Name…" }).click();
+        await screen.getByRole("listitem").nth(2).getByRole("button", { name: "Name v1" }).click();
         const dialog = page.getByRole("dialog", { name: "Name v1" });
         await expect.element(dialog).toBeVisible();
         const inside = (name: string) => {
@@ -385,7 +603,7 @@ describe("VersionsTab", () => {
     const rowElement = row.element();
     // The open dialog hides the page from role queries, so take the list now.
     const list = screen.getByRole("list", { name: "Versions" }).element() as HTMLElement;
-    await row.getByRole("button", { name: "Rename…" }).click();
+    await row.getByRole("button", { name: /^Rename v/u }).click();
     const input = page.getByLabelText("Version name");
     await expect.element(input).toHaveFocus();
     await userEvent.keyboard("final");
@@ -404,7 +622,7 @@ describe("VersionsTab", () => {
     setReady(LIST);
     commands.tag.mockResolvedValueOnce({ _tag: "Success", value: version(2) });
     await using screen = await renderTab();
-    await screen.getByRole("listitem").nth(1).getByRole("button", { name: "Rename…" }).click();
+    await screen.getByRole("listitem").nth(1).getByRole("button", { name: "Rename v2" }).click();
     await userEvent.clear(page.getByLabelText("Version name"));
     // Enter submits the name (the dialog's buttons sit below this small test viewport).
     await userEvent.keyboard("{Enter}");

@@ -171,7 +171,7 @@ export function EditPlayer(props: EditPlayerProps) {
       role="group"
       aria-label={`Player: ${props.label}`}
       tabIndex={0}
-      className="flex min-h-0 flex-1 flex-col gap-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      className="flex min-h-0 flex-1 flex-col gap-0.5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       onKeyDown={onKeyDown}
     >
       <div className="relative min-h-0 w-full flex-1" data-testid="player-stage">
@@ -218,17 +218,17 @@ export function EditPlayer(props: EditPlayerProps) {
         inert={props.frozen}
       >
         <Button
-          size="icon-xs"
+          size="icon-sm"
           variant="ghost"
           aria-label={playing ? "Pause" : "Play"}
           onClick={togglePlay}
         >
           {playing ? <PauseIcon /> : <PlayIcon />}
         </Button>
-        <Button size="icon-xs" variant="ghost" aria-label="Previous frame" onClick={() => step(-1)}>
+        <Button size="icon-sm" variant="ghost" aria-label="Previous frame" onClick={() => step(-1)}>
           <ChevronLeftIcon />
         </Button>
-        <Button size="icon-xs" variant="ghost" aria-label="Next frame" onClick={() => step(1)}>
+        <Button size="icon-sm" variant="ghost" aria-label="Next frame" onClick={() => step(1)}>
           <ChevronRightIcon />
         </Button>
         <input

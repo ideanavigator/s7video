@@ -108,7 +108,10 @@ it("previews assistant quotes as readable text and preserves the citation when e
   await page.getByRole("button", { name: "Edit queued message", exact: true }).nth(1).click();
   expect(onEditQueuedRun).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ text: quoteAndText }),
-  );
+  ); // S7V-104: Send now is an icon, named, like Edit beside it.
+  const sendNow = page.getByRole("button", { name: "Send now", exact: true }).first();
+  await expect.element(sendNow).toBeInTheDocument();
+  await expect.element(sendNow).toHaveTextContent("");
 });
 
 it("shows who sent a queued message and folds automation and agent prompts", async () => {

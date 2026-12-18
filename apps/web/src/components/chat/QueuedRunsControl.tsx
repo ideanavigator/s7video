@@ -271,9 +271,11 @@ export function QueuedRunsControl({
                   <>
                     <Tooltip>
                       <TooltipTrigger render={<span className="flex shrink-0" />}>
+                        {/* s7video (S7V-104): an icon, like Edit beside it; the tooltip says what it does. */}
                         <Button
-                          size="xs"
+                          size="icon-xs"
                           variant="ghost-muted"
+                          aria-label="Send now"
                           disabled={item.runId === null || busyRunId !== null}
                           onClick={() => {
                             if (item.runId !== null) {
@@ -282,7 +284,6 @@ export function QueuedRunsControl({
                           }}
                         >
                           <ArrowUpIcon />
-                          Send now
                         </Button>
                       </TooltipTrigger>
                       <TooltipPopup>

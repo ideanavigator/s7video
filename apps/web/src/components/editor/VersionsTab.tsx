@@ -13,8 +13,23 @@ import {
   type ScopedProjectRef,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { HistoryIcon, TriangleAlertIcon } from "lucide-react";
-import { useId, useRef, useState, type FocusEvent, type ReactNode } from "react";
+import {
+  EyeIcon,
+  HistoryIcon,
+  MessageSquareIcon,
+  RotateCcwIcon,
+  TagIcon,
+  Trash2Icon,
+  TriangleAlertIcon,
+} from "lucide-react";
+import {
+  useId,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import {
@@ -41,6 +56,7 @@ import { Input } from "../ui/input";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { IconAction } from "./IconAction";
 import { TabMessage } from "./TabMessage";
 
 const authorWords = { assistant: "Assistant", you: "You", outside: "Outside the app" } as const;
@@ -67,11 +83,19 @@ interface VersionsListProps {
   readonly onRestore: (version: EditVersion) => void;
   readonly onDelete: (version: EditVersion) => void;
   /** A link to the chat that made it; the container renders a router link. */
-  readonly renderChatLink: (version: EditVersion) => ReactNode;
+  readonly renderChatLink: (version: EditVersion, tabIndex: number) => ReactNode;
 }
 
-function VersionRow(props: VersionsListProps & { readonly version: EditVersion }) {
+function VersionRow(
+  props: VersionsListProps & {
+    readonly version: EditVersion;
+    /** The list's one Tab stop: this row and its actions take Tab; the others wait for arrows. */
+    readonly active: boolean;
+    readonly onActivate: () => void;
+  },
+) {
   const { version } = props;
+  const tabIndex = props.active ? 0 : -1;
   const previewing = props.previewing === version.n;
   const when = whenOf(version);
   const summary = version.changes.join("; ");
@@ -89,6 +113,8 @@ function VersionRow(props: VersionsListProps & { readonly version: EditVersion }
   return (
     <div
       role="listitem"
+      tabIndex={tabIndex}
+      data-version-row=""
       aria-label={[
         `Version ${version.n}`,
         version.tag,
@@ -101,8 +127,12 @@ function VersionRow(props: VersionsListProps & { readonly version: EditVersion }
         .join(", ")}
       data-current={version.current}
       data-version={version.n}
-      className="flex flex-col gap-1 rounded-md px-2 py-1.5 hover:bg-accent data-[current=true]:bg-muted/40"
-      onFocus={(event) => setSummaryOpen(event.target.matches(":focus-visible") && summaryCut())}
+      // Chosen (Main) is a fill; focus is a 2 px ring inside the row, never the same mark (S7V-104).
+      className="group/version flex flex-col gap-1 rounded-md px-2 py-1 outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[current=true]:bg-accent"
+      onFocus={(event) => {
+        props.onActivate();
+        setSummaryOpen(event.target.matches(":focus-visible") && summaryCut());
+      }}
       onBlur={onRowBlur}
     >
       <div className="flex min-w-0 items-center gap-1.5 text-sm">
@@ -145,36 +175,57 @@ function VersionRow(props: VersionsListProps & { readonly version: EditVersion }
             {summary}
           </TooltipPopup>
         </Tooltip>
-        <div className="flex shrink-0 items-center gap-1">
+        {/* Shown on hover or focus in the row, keeping their room so the row doesn't shift. */}
+        <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within/version:opacity-100 group-hover/version:opacity-100">
           {!version.current && (
-            <Button
-              size="xs"
-              variant="outline"
+            <IconAction
+              label={`Preview v${version.n}`}
+              tooltip={previewing ? "Playing this version now" : "Preview this version"}
+              tabIndex={tabIndex}
               disabled={previewing}
               onClick={() => props.onPreview(version)}
+              tooltipSide="top"
+              explainDisabled
             >
-              Preview
-            </Button>
+              <EyeIcon />
+            </IconAction>
           )}
-          <Button size="xs" variant="ghost" onClick={() => props.onTag(version)}>
-            {version.tag === undefined ? "Name…" : "Rename…"}
-          </Button>
           {!version.current && (
-            <>
-              <Button
-                size="xs"
-                variant="ghost"
-                aria-label={`Make main, version ${version.n}`}
-                onClick={() => props.onRestore(version)}
-              >
-                Make main
-              </Button>
-              <Button size="xs" variant="ghost" onClick={() => props.onDelete(version)}>
-                Delete
-              </Button>
-            </>
+            <IconAction
+              label={`Make v${version.n} the main version`}
+              tooltip="Make this the main version"
+              tabIndex={tabIndex}
+              onClick={() => props.onRestore(version)}
+              tooltipSide="top"
+            >
+              <RotateCcwIcon />
+            </IconAction>
           )}
-          {props.renderChatLink(version)}
+          <IconAction
+            label={version.tag === undefined ? `Name v${version.n}` : `Rename v${version.n}`}
+            tooltip={version.tag === undefined ? "Name this version" : "Rename this version"}
+            tabIndex={tabIndex}
+            onClick={() => props.onTag(version)}
+            tooltipSide="top"
+          >
+            <TagIcon />
+          </IconAction>
+          <IconAction
+            label={`Delete v${version.n}`}
+            tooltip={
+              version.current
+                ? "The main version can't be deleted. Make another version main first."
+                : "Delete this version"
+            }
+            tabIndex={tabIndex}
+            disabled={version.current}
+            onClick={() => props.onDelete(version)}
+            tooltipSide="top"
+            explainDisabled
+          >
+            <Trash2Icon />
+          </IconAction>
+          {props.renderChatLink(version, tabIndex)}
         </div>
       </div>
     </div>
@@ -207,10 +258,59 @@ function VersionsList(props: VersionsListProps) {
       />
     );
   }
+  return <VersionRows {...props} versions={props.state.versions} />;
+}
+
+/** Up and Down move between rows, Home and End to the ends, Enter previews (S7V-104). */
+function VersionRows(props: VersionsListProps & { readonly versions: ReadonlyArray<EditVersion> }) {
+  const [activeN, setActiveN] = useState<number | null>(null);
+  const active = props.versions.some((version) => version.n === activeN)
+    ? activeN
+    : props.versions[0]!.n;
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const row = (event.target as HTMLElement).closest<HTMLElement>("[data-version-row]");
+    if (row === null) return;
+    const rows = [...event.currentTarget.querySelectorAll<HTMLElement>("[data-version-row]")];
+    const index = rows.indexOf(row);
+    const next =
+      event.key === "ArrowDown"
+        ? rows[index + 1]
+        : event.key === "ArrowUp"
+          ? rows[index - 1]
+          : event.key === "Home"
+            ? rows[0]
+            : event.key === "End"
+              ? rows.at(-1)
+              : undefined;
+    if (next !== undefined) {
+      event.preventDefault();
+      next.focus();
+      next.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    if (event.key === "Enter" && event.target === row) {
+      const version = props.versions[index];
+      if (version !== undefined && !version.current && props.previewing !== version.n) {
+        event.preventDefault();
+        props.onPreview(version);
+      }
+    }
+  };
   return (
-    <div role="list" aria-label="Versions" className="flex h-full flex-col gap-0.5 overflow-y-auto">
-      {props.state.versions.map((version) => (
-        <VersionRow key={version.n} {...props} version={version} />
+    <div
+      role="list"
+      aria-label="Versions"
+      className="flex h-full flex-col gap-0.5 overflow-y-auto p-0.5"
+      onKeyDown={onKeyDown}
+    >
+      {props.versions.map((version) => (
+        <VersionRow
+          key={version.n}
+          {...props}
+          version={version}
+          active={version.n === active}
+          onActivate={() => setActiveN(version.n)}
+        />
       ))}
     </div>
   );
@@ -368,6 +468,10 @@ export function VersionsTab(props: {
       return;
     }
     props.onShowCurrent();
+    // The new Main version is the newest, at the top of the list (S7V-104).
+    window.requestAnimationFrame(() =>
+      document.querySelector("[role=list][aria-label=Versions]")?.scrollTo({ top: 0 }),
+    );
   };
 
   const remove = async (version: EditVersion) => {
@@ -402,20 +506,22 @@ export function VersionsTab(props: {
         }}
         onRestore={(version) => void restore(version)}
         onDelete={(version) => void remove(version)}
-        renderChatLink={(version) =>
+        renderChatLink={(version, tabIndex) =>
           version.threadId === undefined ? null : (
-            <Button
-              size="xs"
-              variant="link"
+            <IconAction
+              label={`Open the chat that made v${version.n}`}
+              tooltip="Open the chat that made this version"
+              tabIndex={tabIndex}
               render={
                 <Link
                   to="/$environmentId/$threadId"
                   params={buildThreadRouteParams({ environmentId, threadId: version.threadId })}
                 />
               }
+              tooltipSide="top"
             >
-              Open chat
-            </Button>
+              <MessageSquareIcon />
+            </IconAction>
           )
         }
       />

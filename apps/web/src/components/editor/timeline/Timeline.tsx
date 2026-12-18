@@ -10,6 +10,8 @@ import { startTransition, useEffect, useLayoutEffect, useState, useSyncExternalS
 
 import type { PlayerFramePlan } from "../../../editor/editPlayback";
 import { useStableCallback } from "../../../hooks/useStableCallback";
+import { Kbd } from "../../ui/kbd";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
 import { formatTimecode, framesPerSecondRounded } from "./mediaTime";
 import { createTimelineController } from "./timelineController";
 import { createTimelineEditor, type TimelineEditActions } from "./timelineEditor";
@@ -203,10 +205,12 @@ export function Timeline(props: {
             ref={attachScroller}
             role="group"
             aria-label="Timeline tracks"
-            tabIndex={-1}
+            aria-keyshortcuts="T"
+            // A Tab stop, and T from anywhere in the Editor (S7V-104): the timeline's keys work here.
+            tabIndex={0}
             data-testid="timeline-scroller"
             data-px-per-frame={snapshot.pxPerFrame}
-            className="relative min-h-0 flex-1 overflow-auto overscroll-contain bg-background outline-none select-none [contain:strict]"
+            className="relative min-h-0 flex-1 overflow-auto overscroll-contain bg-background outline-none select-none [contain:strict] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <div
               ref={attachContent}
@@ -215,9 +219,16 @@ export function Timeline(props: {
             >
               <div className="sticky top-0 z-20 flex bg-background">
                 <div
-                  className="sticky left-0 z-30 shrink-0 border-r border-b bg-background"
+                  className="sticky left-0 z-30 flex shrink-0 items-center justify-end border-r border-b bg-background px-1"
                   style={{ width: LABELS_PX, height: TIMELINE_RULER_HEIGHT_PX }}
-                />
+                >
+                  <Tooltip>
+                    <TooltipTrigger render={<span data-timeline-key-hint="" className="flex" />}>
+                      <Kbd>T</Kbd>
+                    </TooltipTrigger>
+                    <TooltipPopup side="top">Jump to timeline (T)</TooltipPopup>
+                  </Tooltip>
+                </div>
                 <div className="relative shrink-0">
                   <TimelineRuler
                     fps={fps}

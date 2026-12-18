@@ -342,7 +342,8 @@ export class EditHistoryService extends Context.Service<
       cwd: string,
       direction: "undo" | "redo",
       write: (editJson: string, revision: number) => Effect.Effect<string, E>,
-      meta?: () => VersionMeta | undefined,
+      /** Gets the line of the step being taken back (undo) or redone (redo), when it was saved. */
+      meta?: (stepChange: string | undefined) => VersionMeta | undefined,
     ) => Effect.Effect<Option.Option<number>, EditHistoryError | E>;
     readonly status: (cwd: string) => Effect.Effect<EditHistoryStatus>;
     /** The project's versions, oldest first (S7V-069). */
@@ -539,7 +540,13 @@ const make = Effect.gen(function* () {
     const at = yield* Clock.currentTimeMillis;
     const entries: HistoryEntry[] = [
       ...state.entries.slice(0, state.cursor + 1),
-      { seq: state.nextSeq, revision, files, at },
+      {
+        seq: state.nextSeq,
+        revision,
+        files,
+        at,
+        ...(meta === undefined ? {} : { change: clipChange(meta.change) }),
+      },
     ];
     const overCap = entries.length > MAX_HISTORY_ENTRIES;
     if (overCap) entries.splice(0, entries.length - MAX_HISTORY_ENTRIES);
@@ -622,7 +629,8 @@ const make = Effect.gen(function* () {
           .pipe(Effect.orElseSucceed(() => projectFileContents(revision)));
         files = yield* store.put(cwd, { editJson: written, projectJson });
       }
-      const version = meta?.();
+      const stepped = direction === "undo" ? state.entries[state.cursor] : target;
+      const version = meta?.(stepped?.change);
       yield* store.writeLog(cwd, {
         ...state,
         cursor,
