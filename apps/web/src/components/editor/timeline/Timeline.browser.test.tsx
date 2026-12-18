@@ -279,6 +279,9 @@ describe("Timeline", () => {
       box.top + box.height / 2,
     );
     expect(hint.contains(top)).toBe(true);
+    // A click on it gives the timeline the keys, as the corner under it does.
+    await userEvent.click(hint);
+    expect(window.document.activeElement).toBe(view.scroller);
   });
 
   it("keeps its scroll position when an edit arrives mid-scroll", async () => {

@@ -307,6 +307,14 @@ export function Timeline(props: {
           <div
             className="absolute top-0 left-0 z-40 flex items-center justify-end border-r border-b bg-background px-1"
             style={{ width: LABELS_PX, height: TIMELINE_RULER_HEIGHT_PX }}
+            // A click here still gives the timeline the keys, as the corner under it did.
+            onPointerDown={(event) => {
+              if (event.button !== 0) return;
+              event.preventDefault();
+              event.currentTarget.parentElement
+                ?.querySelector<HTMLElement>("[data-testid=timeline-scroller]")
+                ?.focus({ preventScroll: true });
+            }}
           >
             <Tooltip>
               <TooltipTrigger render={<span data-timeline-key-hint="" className="flex" />}>
