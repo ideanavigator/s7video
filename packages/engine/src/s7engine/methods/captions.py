@@ -14,9 +14,11 @@ bundled fonts and `RENDER_VERSION`;
 ``cue`` hashes the text and the lit word. Timing never changes a still, so a cut or trim draws only
 the cues it makes new. All missing cues are drawn in one FFmpeg run, retimed to one per second.
 
-`captions.preview` draws a look's sample caption on a flat synthetic frame with the same builder,
-cut to the caption band, for the looks the agent shows in the chat (S7V-099). It is cached in
-``cacheDir/previews/<look>/``, out of the stills' pruning: a chat message shows it for good.
+`captions.preview` draws a look's sample caption with the same builder, cut to the caption band,
+for the looks the agent shows in the chat (S7V-099): over a frame of the user's clip when the
+server passes one (``background``, S7V-107), else on a flat synthetic frame. Every look is cut at
+the same width, so a smaller look shows smaller. It is cached in ``cacheDir/previews/<look>/``,
+named by the frame it is drawn over, out of the stills' pruning: a chat message shows it for good.
 """
 
 from __future__ import annotations
@@ -36,7 +38,7 @@ from .. import captions_ass, timebase
 from ..edit_schema import validate_edit_document
 from ..ffmpeg import QUICK_TOOL_TIMEOUT, run_tool
 from ..jobs import JobContext
-from ..rpc import INVALID_PARAMS, OUTPUT_ERROR, Method, RpcError
+from ..rpc import FILE_NOT_FOUND, INVALID_PARAMS, OUTPUT_ERROR, Method, RpcError
 from . import export
 from ._media import PATH_SCHEMA
 
@@ -59,6 +61,9 @@ PREVIEW_LIT = 1
 #: A flat slate frame: the white text, its shadow and the dark box all read on it.
 PREVIEW_BACKGROUND = "0x5B6270"
 PREVIEW_WIDTH = 240
+#: Bump when a preview's drawing changes in a way its name doesn't show.
+#: 2: one strip size for every look, and the frame fitted to the canvas (S7V-107).
+PREVIEW_VERSION = 3
 #: The previews' own folder in the cache, never pruned with the stills' looks (S7V-099).
 PREVIEWS_DIR = "previews"
 
@@ -223,15 +228,22 @@ def _matte_graph(width: int, height: int, count: int) -> str:
 
 
 def preview_band(width: int, height: int, style_id: str) -> tuple[int, int, int, int]:
-    """What a preview shows, as (left, top, right, bottom): the sample line and its edges, sized by
-    the font, so every canvas shape gives the strip the same text size."""
+    """What a preview shows, as (left, top, right, bottom): the sample line and its edges. Its size
+    comes from the largest font among the looks, so every look's strip is the same size and a
+    smaller look shows smaller (S7V-107), and every canvas shape gives the same text size."""
     layout = captions_ass.layout_for(width, height, captions_ass.load_style(style_id))
+    largest = max(captions_ass.layout_for(width, height, captions_ass.load_style(look)).font_size for look in captions_ass.presets())
     bottom = min(height, height - layout.margin_bottom + math.ceil(layout.edge + layout.shadow) + layout.font_size // 2)
-    top = max(0, bottom - round(2.2 * layout.font_size))
-    span = min(width, 10 * layout.font_size)
+    bottom -= bottom % 2
+    # Even sizes, made once, so every look's strip is the same size on every canvas.
+    tall = round(2.2 * largest)
+    top = max(0, bottom - (tall - tall % 2))
+    span = min(width, 10 * largest)
+    span -= span % 2
     middle = (layout.margin_left + width - layout.margin_right) // 2
     left = min(max(0, middle - span // 2), width - span)
-    return (left - left % 2, top - top % 2, left - left % 2 + span - span % 2, bottom - bottom % 2)
+    left -= left % 2
+    return (left, top, left + span, bottom)
 
 
 def preview_cue(style_id: str) -> captions_ass.Cue:
@@ -247,9 +259,10 @@ def _preview(params: dict[str, Any], job: JobContext) -> dict[str, Any]:
     cache_dir = Path(params["cacheDir"])
     if not cache_dir.is_absolute():
         raise RpcError(INVALID_PARAMS, "invalid params at cacheDir: must be absolute")
+    background = _background(params.get("background"))
     look = look_key(width, height, style_id)
     folder = cache_dir / PREVIEWS_DIR / look
-    sample = json.dumps([PREVIEW_WORDS, PREVIEW_BACKGROUND, PREVIEW_WIDTH]).encode()
+    sample = json.dumps([PREVIEW_WORDS, background or PREVIEW_BACKGROUND, PREVIEW_WIDTH, PREVIEW_VERSION]).encode()
     name = f"preview-{_digest(sample)[:16]}.png"
     if not (folder / name).is_file():
         export._require(export.capabilities(job).libass, "libass", "to draw captions")
@@ -269,12 +282,18 @@ def _preview(params: dict[str, Any], job: JobContext) -> dict[str, Any]:
                     "-hide_banner",
                     "-loglevel",
                     "error",
-                    "-f",
-                    "lavfi",
-                    "-i",
-                    f"color=c={PREVIEW_BACKGROUND}:s={width}x{height}:r=1:d=1,format=yuv420p",
+                    *(
+                        # One file, never a numbered sequence: the project folder's name may hold a %.
+                        ["-f", "image2", "-pattern_type", "none", "-i", background["path"]]
+                        if background is not None
+                        else ["-f", "lavfi", "-i", f"color=c={PREVIEW_BACKGROUND}:s={width}x{height}:r=1:d=1"]
+                    ),
                     "-vf",
-                    # As the export burns captions: onto 4:2:0 frames, then cut and shrunk for the strip.
+                    # As the export burns captions: onto 4:2:0 frames at the canvas size, then cut
+                    # and shrunk for the strip. The frame is the canvas already, or is fitted as
+                    # the export fits a clip.
+                    f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1,"
+                    "format=yuv420p,"
                     f"subtitles=filename=preview.ass:fontsdir=fonts,crop={right - left}:{bottom - top}:{left}:{top},"
                     f"scale={PREVIEW_WIDTH}:-2:flags=area,format=rgb24",
                     "-frames:v",
@@ -296,6 +315,21 @@ def _preview(params: dict[str, Any], job: JobContext) -> dict[str, Any]:
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
     return {"folder": look, "png": name}
+
+
+def _background(path: Any) -> dict[str, Any] | None:
+    """The frame a preview is drawn over, named by what its pixels depend on: a new picture at the
+    same path gives a new preview."""
+    if path is None:
+        return None
+    picture = Path(path)
+    if not picture.is_absolute():
+        raise RpcError(INVALID_PARAMS, "invalid params at background: must be absolute")
+    try:
+        stat = picture.stat()
+    except OSError:
+        raise RpcError(FILE_NOT_FOUND, "the preview's frame was not found") from None
+    return {"path": str(picture), "size": stat.st_size, "mtime": stat.st_mtime_ns}
 
 
 def _prune(cache_dir: Path, current: str) -> None:
@@ -361,6 +395,8 @@ PREVIEW_METHOD = Method(
             "width": {"type": "integer", "minimum": 16, "maximum": 8192},
             "height": {"type": "integer", "minimum": 16, "maximum": 8192},
             "cacheDir": PATH_SCHEMA,
+            #: A frame of the user's clip to draw the sample over (S7V-107); flat slate without one.
+            "background": PATH_SCHEMA,
         },
     },
 )

@@ -140,11 +140,13 @@ The looks are ours: `s7-neutral` (Plain, the default), `s7-box` (Boxed), `s7-kar
   boundaries with `frame_to_ms`, as every chunk does, and they are exactly the stills the player
   needs. A 10-minute talk has at most four times the entries of the plain look, and the reply stays
   under 200 KB (`CaptionStillsService.test.ts`).
-- **Previews** (`captions.preview`) draw a sample line on a flat slate frame at the project's
-  canvas with the same ASS builder and libass, cut to the caption band and shrunk to 240 px, so
-  every shape shows the same text size. Each sits in its look's cache folder as
-  `preview-<16 hex>.png`. Golden `zoom-crop-presets` compares each with the exported frame of the
-  same caption.
+- **Previews** (`captions.preview`) draw a sample line at the project's canvas with the same ASS
+  builder and libass, cut to the caption band and shrunk to 240 px. Every look is cut to one band,
+  sized for the largest look, so a smaller look (Minimal) shows smaller, as in the export
+  (S7V-107). The picture under it is the `background` PNG the server passes, else a flat slate.
+  Each sits in its look's cache folder as `preview-<16 hex>.png`, named by the background's path,
+  size and time too. Golden `zoom-crop-presets` compares each with the exported frame of the same
+  caption, on the slate and over a clip.
 
 ## Captions in the chat (S7V-099)
 
@@ -159,8 +161,17 @@ shapes captions by talking to the agent, through `video_caption_style` and `vide
   Codex threads alike. Not S7V-079's still URL: its token expires, and a chat message is kept for
   good. For the same reason previews live in `.s7cache/captions/previews/<look>/`, which the
   stills' pruning never touches: custom styles add look folders, and four previews would
-  otherwise be pruned after a restyle or two. They draw on a flat slate, not the user's video
-  (a later card).
+  otherwise be pruned after a restyle or two.
+- **Over the user's video** (S7V-107). The server draws the background with `edit.frame` on an
+  edit holding only the first clip, at most 960 px, without captions: the middle of the clip's
+  first spoken line (words until a half-second pause), or of the clip with no words. So the
+  picture is the export's, and a cut or caption elsewhere keeps it. Frames live in
+  `previews/frames/`, named by what the frame shows (clip, source frame, zoom, canvas, rate) and
+  the app's version; the newest 20 stay, never the one in use. Each new frame also adds four small
+  previews (one per look) that are never pruned, so the look folders grow with each new first
+  clip or moment. With no clip, or a frame the engine can't draw or read, the looks draw on the
+  slate. The engine reads the frame as one file (`-pattern_type none`): a `%` in the project
+  folder's name would otherwise make ffmpeg read a numbered sequence.
 - **Styles in words.** `custom` holds `textColor`, `highlightColor`, `boxColor` (`#RRGGBB`),
   `size` (0.6–1.6) and `position` (`top`, `middle`, `bottom`) on the caption track, beside its
   look. `captions_ass.styled` applies it to the look's file before the ASS is built, so the

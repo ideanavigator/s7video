@@ -55,6 +55,12 @@ interface Calls {
   /** S7V-037: the looks asked for a preview, and the one whose drawing fails. */
   readonly previews?: Array<string>;
   failPreview?: string;
+  /** S7V-107: each preview's `background`, and the frames `edit.frame` was asked to draw. */
+  readonly backgrounds?: Array<unknown>;
+  readonly frames?: Array<Record<string, unknown>>;
+  failFrame?: boolean;
+  /** S7V-107: every look fails when drawn over a frame, as over an unreadable one. */
+  failOverFrame?: boolean;
 }
 
 const sha = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
@@ -67,7 +73,9 @@ const stillName = (text: string) => `${sha(text).slice(0, 32)}.png`;
 const previewOf = (calls: Calls, params: Record<string, unknown>) => {
   const preset = String(params["preset"]);
   calls.previews?.push(preset);
+  calls.backgrounds?.push(params["background"]);
   if (preset === calls.failPreview) return null;
+  if (calls.failOverFrame === true && params["background"] !== undefined) return null;
   const folder = sha(`look ${preset}`).slice(0, 32);
   const png = `preview-${sha(preset).slice(0, 16)}.png`;
   const file = NodePath.join(String(params["cacheDir"]), "previews", folder, png);
@@ -92,6 +100,19 @@ const fakeEngine = (calls: Calls) =>
             });
           }
           return yield* Schema.decodeEffect(success)(preview).pipe(Effect.orDie);
+        }
+        if (method === "edit.frame") {
+          calls.frames?.push(params);
+          if (calls.failFrame === true) {
+            return yield* new EngineError({ reason: "rpc_error", method, rpcMessage: "no frame" });
+          }
+          NodeFS.writeFileSync(String(params["outputPath"]), `frame:${params["timelineFrame"]}`);
+          return yield* Schema.decodeEffect(success)({
+            path: params["outputPath"],
+            timelineFrame: params["timelineFrame"],
+            width: 540,
+            height: 960,
+          }).pipe(Effect.orDie);
         }
         const input = params as unknown as RenderParams;
         calls.renders.push(input);
@@ -148,21 +169,33 @@ const media = {
   probe: { durationFrames: 900, hasVideo: true, hasAudio: true },
 } as const;
 
-const writeClip = (root: string, transcribed: boolean) => {
+/** `spoken` replaces the transcript's words and rate: [text, start, end] at `fps`. */
+const writeClip = (
+  root: string,
+  transcribed: boolean,
+  spoken?: { readonly fps: number; readonly words: ReadonlyArray<[string, number, number]> },
+) => {
   NodeFS.mkdirSync(NodePath.join(root, "assets"), { recursive: true });
   NodeFS.writeFileSync(NodePath.join(root, "assets", "cam.mp4"), clip);
   if (!transcribed) return;
+  const words: ReadonlyArray<[string, number, number]> = spoken?.words ?? [
+    ["hello", 0, 10],
+    ["there", 12, 20],
+  ];
   const transcript: Transcript = {
     transcriptVersion: 1,
     mediaFingerprint: clipFingerprint,
     model: "test",
     revision: "test",
-    fps: { num: 30, den: 1 },
+    fps: { num: spoken?.fps ?? 30, den: 1 },
     durationFrames: 900,
-    words: [
-      { text: "hello", startFrame: 0, endFrame: 10, confidence: 1, speaker: "S1" },
-      { text: "there", startFrame: 12, endFrame: 20, confidence: 1, speaker: "S1" },
-    ],
+    words: words.map(([text, startFrame, endFrame]) => ({
+      text,
+      startFrame,
+      endFrame,
+      confidence: 1,
+      speaker: "S1",
+    })),
     createdAt: "2026-11-09T00:00:00.000Z",
   };
   const dir = NodePath.join(root, ".s7cache", "transcripts");
@@ -572,7 +605,14 @@ describe("CaptionStillsService (S7V-075)", () => {
               `preview-${sha(preset).slice(0, 16)}.png`,
             );
           const previews = yield* stills.previews(projectId);
-          assert.deepStrictEqual(asked, ["s7-neutral", "s7-box", "s7-karaoke", "s7-minimal"]);
+          // The look that fails over the clip's frame is asked once more, on the grey card.
+          assert.deepStrictEqual(asked, [
+            "s7-neutral",
+            "s7-box",
+            "s7-karaoke",
+            "s7-minimal",
+            "s7-minimal",
+          ]);
           assert.deepStrictEqual(previews, [
             { id: "s7-neutral", name: "Plain", path: previewPath("s7-neutral") },
             { id: "s7-box", name: "Boxed", path: previewPath("s7-box") },
@@ -597,6 +637,210 @@ describe("CaptionStillsService (S7V-075)", () => {
           );
         }),
       ),
+  );
+
+  it.effect(
+    "S7V-107: the looks are drawn over the first clip's first spoken line, once per clip and moment",
+    () =>
+      withStills(({ projectId, root, calls, edits, stills }) =>
+        Effect.gen(function* () {
+          writeClip(root, true);
+          writeBurnt(root, false);
+          yield* apply(edits, projectId, twoClips);
+          const frames: Array<Record<string, unknown>> = [];
+          const backgrounds: Array<unknown> = [];
+          Object.assign(calls, { frames, backgrounds });
+          const framesDir = NodePath.join(root, ".s7cache", "captions", "previews", "frames");
+          const drawn = () =>
+            frames.map((frame) => {
+              const edit = frame["edit"] as {
+                readonly tracks: ReadonlyArray<{
+                  readonly kind: string;
+                  readonly items: ReadonlyArray<{ media: string; start: number; in: number }>;
+                }>;
+              };
+              return {
+                tracks: edit.tracks.map((track) => [
+                  track.kind,
+                  track.items.map((item) => [item.media, item.start, item.in]),
+                ]),
+                timelineFrame: frame["timelineFrame"],
+                maxSide: frame["maxSide"],
+                transcripts: frame["transcripts"],
+              };
+            });
+
+          // "hello" (0-10) and "there" (12-20) are one line: its middle is frame 9.
+          yield* stills.previews(projectId);
+          assert.deepStrictEqual(drawn(), [
+            {
+              tracks: [["video", [["cam", 0, 0]]]],
+              timelineFrame: 9,
+              maxSide: 960,
+              transcripts: undefined,
+            },
+          ]);
+          const first = String(frames[0]!["outputPath"]);
+          assert.strictEqual(NodePath.dirname(first), NodeFS.realpathSync(framesDir));
+          assert.deepStrictEqual(backgrounds, [first, first, first, first]);
+
+          // Captions, or a trim elsewhere, keep the frame.
+          yield* apply(edits, projectId, [transcriptTrack, captions(["hello there"])]);
+          yield* apply(edits, projectId, [
+            { _tag: "trimItem", itemId: "v2", edge: "end", frame: 150 },
+          ]);
+          yield* stills.previews(projectId);
+          assert.strictEqual(frames.length, 1);
+          assert.deepStrictEqual(backgrounds.slice(4), [first, first, first, first]);
+
+          // A trim that cuts the words out: the clip's middle, (30 + 90 - 1) / 2 - 30.
+          yield* apply(edits, projectId, [
+            { _tag: "trimItem", itemId: "v1", edge: "start", frame: 30 },
+          ]);
+          yield* stills.previews(projectId);
+          assert.deepStrictEqual(drawn()[1], {
+            tracks: [["video", [["cam", 0, 30]]]],
+            timelineFrame: 29,
+            maxSide: 960,
+            transcripts: undefined,
+          });
+
+          // A new first clip draws its own frame: "theirs" (0-10) has its middle at 4.
+          yield* apply(edits, projectId, [{ _tag: "deleteItem", itemIds: ["v1"], ripple: true }]);
+          yield* stills.previews(projectId);
+          assert.deepStrictEqual(drawn()[2]?.tracks, [["video", [["burnt", 0, 0]]]]);
+          assert.strictEqual(drawn()[2]?.timelineFrame, 4);
+          assert.strictEqual(new Set(frames.map((frame) => frame["outputPath"])).size, 3);
+          assert.deepStrictEqual(backgrounds.slice(-4), Array(4).fill(frames[2]!["outputPath"]));
+        }),
+      ),
+  );
+
+  it.effect(
+    "S7V-107: a pause of half a second ends the line, at the transcript's own rate, within the trim",
+    () =>
+      withStills(({ projectId, root, calls, edits, stills }) =>
+        Effect.gen(function* () {
+          // At 60 fps: "one" 0-10 and "two" 12-20 in the edit's frames, then "three" 15 frames
+          // (half a second at 30 fps) after "two" ends.
+          writeClip(root, true, {
+            fps: 60,
+            words: [
+              ["one", 0, 20],
+              ["two", 24, 40],
+              ["three", 70, 100],
+            ],
+          });
+          yield* apply(edits, projectId, video);
+          const frames: Array<Record<string, unknown>> = [];
+          Object.assign(calls, { frames });
+          // The line is 0-20, so frame 9; across the pause it would be 24, at 30 fps 19.
+          yield* stills.previews(projectId);
+          assert.strictEqual(frames[0]?.["timelineFrame"], 9);
+
+          // Trimmed to frame 5, inside "one": the line is 5-20, its middle 12, so 7 into the clip.
+          yield* apply(edits, projectId, [
+            { _tag: "trimItem", itemId: "v1", edge: "start", frame: 5 },
+          ]);
+          yield* stills.previews(projectId);
+          assert.strictEqual(frames[1]?.["timelineFrame"], 7);
+        }),
+      ),
+  );
+
+  it.effect("S7V-107: only what the frame shows draws it again", () =>
+    withStills(({ projectId, root, calls, edits, stills }) =>
+      Effect.gen(function* () {
+        writeClip(root, false);
+        yield* apply(edits, projectId, video);
+        const frames: Array<Record<string, unknown>> = [];
+        Object.assign(calls, { frames });
+        yield* stills.previews(projectId);
+        yield* apply(edits, projectId, [
+          { _tag: "setItemProps", itemId: "v1", props: { gainDb: -6, label: "Intro" } },
+          { _tag: "putMedia", media: { ...media, label: "renamed.mp4" } },
+        ]);
+        yield* stills.previews(projectId);
+        assert.strictEqual(frames.length, 1);
+
+        const zoom = { scale: 1.5, anchorX: 0.5, anchorY: 0.5, rampFrames: 0 };
+        yield* apply(edits, projectId, [{ _tag: "setItemProps", itemId: "v1", props: { zoom } }]);
+        yield* stills.previews(projectId);
+        assert.strictEqual(frames.length, 2);
+        assert.notStrictEqual(frames[1]?.["outputPath"], frames[0]?.["outputPath"]);
+      }),
+    ),
+  );
+
+  it.effect("S7V-107: with no clip, or no frame, the looks show on the grey card", () =>
+    withStills(({ projectId, root, calls, edits, stills }) =>
+      Effect.gen(function* () {
+        const frames: Array<Record<string, unknown>> = [];
+        const backgrounds: Array<unknown> = [];
+        Object.assign(calls, { previews: [], frames, backgrounds });
+        const noClip = yield* stills.previews(projectId);
+        assert.deepStrictEqual(frames, []);
+        assert.deepStrictEqual(backgrounds, [undefined, undefined, undefined, undefined]);
+        assert.isTrue(noClip.every((preview) => preview.path !== null));
+
+        writeClip(root, false);
+        yield* apply(edits, projectId, video);
+        calls.failFrame = true;
+        const failed = yield* stills.previews(projectId);
+        assert.strictEqual(frames.length, 1);
+        assert.deepStrictEqual(backgrounds.slice(4), [undefined, undefined, undefined, undefined]);
+        assert.isTrue(failed.every((preview) => preview.path !== null));
+
+        // A frame the engine draws but can't read: each look is drawn again on the card.
+        Object.assign(calls, { failFrame: false, failOverFrame: true });
+        const overFrame = yield* stills.previews(projectId);
+        const frame = frames.at(-1)!["outputPath"];
+        assert.deepStrictEqual(backgrounds.slice(8), [
+          frame,
+          undefined,
+          frame,
+          undefined,
+          frame,
+          undefined,
+          frame,
+          undefined,
+        ]);
+        assert.isTrue(overFrame.every((preview) => preview.path !== null));
+      }),
+    ),
+  );
+
+  it.effect("S7V-107: keeps the newest frames and never the one in use", () =>
+    withStills(({ projectId, root, calls, edits, stills }) =>
+      Effect.gen(function* () {
+        writeClip(root, false);
+        yield* apply(edits, projectId, video);
+        const frames: Array<Record<string, unknown>> = [];
+        Object.assign(calls, { frames });
+        const framesDir = NodePath.join(root, ".s7cache", "captions", "previews", "frames");
+        NodeFS.mkdirSync(framesDir, { recursive: true });
+        const old = Array.from({ length: 25 }, (_, index) => {
+          const file = NodePath.join(framesDir, `${sha(`old ${index}`).slice(0, 32)}.png`);
+          NodeFS.writeFileSync(file, "old frame");
+          // Newer than the frame drawn next, so the one in use is the oldest of all.
+          NodeFS.utimesSync(file, 4_000_000_000 + index, 4_000_000_000 + index);
+          return file;
+        });
+        const other = NodePath.join(framesDir, "notes.txt");
+        NodeFS.writeFileSync(other, "not a frame");
+        yield* stills.previews(projectId);
+        const inUse = NodePath.basename(String(frames[0]!["outputPath"]));
+        const left = NodeFS.readdirSync(framesDir).toSorted();
+        assert.strictEqual(left.length, 21);
+        assert.include(left, inUse);
+        assert.include(left, "notes.txt");
+        // The 19 newest old ones stay.
+        assert.deepStrictEqual(
+          old.filter((file) => NodeFS.existsSync(file)),
+          old.slice(-19),
+        );
+      }),
+    ),
   );
 
   it.effect("S7V-079: the reply for a 10-minute edit stays under 200 KB", (context) =>
