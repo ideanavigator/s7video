@@ -21,7 +21,7 @@ from export_support import make_edit
 
 from s7engine import captions_ass, captions_from_words
 from s7engine.jobs import JobContext
-from s7engine.rpc import MEDIA_ERROR, RpcError
+from s7engine.rpc import FILE_NOT_FOUND, MEDIA_ERROR, RpcError
 from s7engine.methods import captions, export
 
 W, H = 288, 512
@@ -403,6 +403,66 @@ def test_preview_band_frames_the_sample_line() -> None:
             assert (right - left) % 2 == (bottom - top) % 2 == 0
             # The line's bottom edge is inside the band, with room above for its height.
             assert top < height - layout.margin_bottom - layout.font_size < height - layout.margin_bottom < bottom
+
+
+def _bright_extent(path: Path) -> int:
+    """How many columns the white text of a preview spans."""
+    assert FFMPEG is not None
+    width, height, _ = _png_size_and_mode(path)
+    gray = subprocess.run(
+        [FFMPEG, "-v", "error", "-i", str(path), "-vf", "format=gray", "-f", "rawvideo", "-"], check=True, capture_output=True
+    ).stdout
+    columns = [x for x in range(width) if any(gray[y * width + x] > 200 for y in range(height))]
+    return columns[-1] - columns[0] + 1
+
+
+def _frame_png(path: Path, source: str, size: str) -> Path:
+    assert FFMPEG is not None
+    subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", f"{source}=size={size}:rate=1", "-frames:v", "1", "-y", str(path)], check=True)
+    return path
+
+
+@pytest.mark.usefixtures("tools")
+@pytest.mark.parametrize(("width", "height"), [(1080, 1920), (1920, 1080)])
+def test_previews_share_one_strip_and_a_smaller_look_shows_smaller(tmp_path: Path, width: int, height: int) -> None:
+    """S7V-107: every look is cut at the same size, so Minimal reads smaller than Plain, as in the export."""
+    cache = tmp_path / "cache"
+    bands = {preset: captions.preview_band(width, height, preset) for preset in captions_ass.presets()}
+    assert len({(right - left, bottom - top) for left, top, right, bottom in bands.values()}) == 1
+    drawn = {}
+    for preset in ("s7-neutral", "s7-minimal"):
+        result = captions._preview({"preset": preset, "width": width, "height": height, "cacheDir": str(cache)}, JobContext.detached())
+        drawn[preset] = cache / captions.PREVIEWS_DIR / result["folder"] / result["png"]
+    assert _png_size_and_mode(drawn["s7-neutral"])[:2] == _png_size_and_mode(drawn["s7-minimal"])[:2]
+    assert _bright_extent(drawn["s7-minimal"]) < 0.9 * _bright_extent(drawn["s7-neutral"])
+
+
+@pytest.mark.usefixtures("tools")
+def test_preview_draws_over_the_frame_it_is_given_and_is_named_by_it(tmp_path: Path) -> None:
+    """S7V-107: over a frame of the user's clip, fitted to the canvas; a new frame is a new preview."""
+    cache = tmp_path / "cache"
+    params = {"preset": "s7-neutral", "width": 1080, "height": 1920, "cacheDir": str(cache)}
+    slate = captions._preview(params, JobContext.detached())
+    # A 16:9 frame for a 9:16 canvas: fitted as the export fits the clip.
+    frame = _frame_png(tmp_path / "frame.png", "testsrc2", "1920x1080")
+    over = captions._preview({**params, "background": str(frame)}, JobContext.detached())
+    assert over["folder"] == slate["folder"] and over["png"] != slate["png"]
+    picture = cache / captions.PREVIEWS_DIR / over["folder"] / over["png"]
+    assert _png_size_and_mode(picture)[:2] == _png_size_and_mode(cache / captions.PREVIEWS_DIR / slate["folder"] / slate["png"])[:2]
+    assert picture.read_bytes() != (cache / captions.PREVIEWS_DIR / slate["folder"] / slate["png"]).read_bytes()
+    # The same frame reads the cache; another picture at the same path draws anew.
+    assert captions._preview({**params, "background": str(frame)}, JobContext.detached()) == over
+    _frame_png(frame, "smptebars", "1080x1920")
+    assert captions._preview({**params, "background": str(frame)}, JobContext.detached())["png"] != over["png"]
+
+
+def test_preview_refuses_a_background_it_cannot_read(tmp_path: Path) -> None:
+    params = {"preset": "s7-neutral", "width": 1080, "height": 1920, "cacheDir": str(tmp_path)}
+    with pytest.raises(RpcError, match="must be absolute"):
+        captions._preview({**params, "background": "frame.png"}, JobContext.detached())
+    with pytest.raises(RpcError, match="was not found") as missing:
+        captions._preview({**params, "background": str(tmp_path / "gone.png")}, JobContext.detached())
+    assert missing.value.code == FILE_NOT_FOUND
 
 
 def test_preview_refuses_a_look_that_is_not_ours(tmp_path: Path) -> None:

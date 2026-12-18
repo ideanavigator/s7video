@@ -21,7 +21,9 @@ alike. Transcript-derived captions on an edit with no caption items switch on th
 word frames (±1) too.
 
 **Previews.** Each look's ``captions.preview`` matches the exported frame of the same sample
-caption on the same flat frame, cut and shrunk the same way: SSIM ≥ 0.98.
+caption, cut and shrunk the same way: SSIM ≥ 0.98. On the flat frame, and over a frame of a
+16:9 ``testsrc2`` clip that ``edit.frame`` drew without captions, as the server draws the
+background (S7V-107).
 
 Record a new reference with ``S7VIDEO_GOLDEN_UPDATE=1`` and say why in the PR. Run with
 ``pnpm test:golden -- zoom-crop-presets``.
@@ -44,7 +46,7 @@ from export_support import keep_ranges, make_edit
 
 from s7engine import captions_ass, zoom
 from s7engine.jobs import JobContext
-from s7engine.methods import captions, export
+from s7engine.methods import captions, edit_frame, export
 
 REFERENCE = Path(__file__).parent / "references" / "zoom-crop-presets.json"
 UPDATE = os.environ.get("S7VIDEO_GOLDEN_UPDATE") == "1"
@@ -372,10 +374,12 @@ def test_transcript_captions_switch_on_the_word_frames(synth_clip, tmp_path: Pat
 # --- Previews ------------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("background", ["flat", "clip"])
 @pytest.mark.parametrize("style", PRESETS)
-def test_preview_matches_the_exported_frame(tmp_path: Path, style: str) -> None:
+def test_preview_matches_the_exported_frame(tmp_path: Path, style: str, background: str) -> None:
     flat = tmp_path / "flat.mp4"
-    _ffmpeg("-f", "lavfi", "-i", f"color=c={captions.PREVIEW_BACKGROUND}:s={W}x{H}:r=30:d=2", "-f", "lavfi", "-i",
+    picture = f"color=c={captions.PREVIEW_BACKGROUND}:s={W}x{H}:r=30:d=2" if background == "flat" else "testsrc2=s=1920x1080:r=30:d=2"
+    _ffmpeg("-f", "lavfi", "-i", picture, "-f", "lavfi", "-i",
             "anullsrc=r=48000:cl=stereo", "-t", "2", "-c:v", "h264_videotoolbox", "-b:v", "8M", "-pix_fmt", "yuv420p", "-c:a", "aac", str(flat))
     # The sample caption, its words timed so frame 30 shows the preview's lit word.
     words = [{"text": word, "start": 10 * index, "duration": 10} for index, word in enumerate(captions.PREVIEW_WORDS)]
@@ -385,11 +389,18 @@ def test_preview_matches_the_exported_frame(tmp_path: Path, style: str) -> None:
     edit["tracks"][1]["style"] = style
     lit_frame = 10 * captions.PREVIEW_LIT + 5
     exported = _frames(_render(edit, tmp_path / "out.mp4", tmp_path, burn=True), [lit_frame], tmp_path / "frames")[lit_frame]
-    preview = captions._preview({"preset": style, "width": W, "height": H, "cacheDir": str(tmp_path / "cache")}, JobContext.detached())
+    params = {"preset": style, "width": W, "height": H, "cacheDir": str(tmp_path / "cache")}
+    if background == "clip":
+        # The frame under the caption, without it, as the server asks `edit.frame` for it.
+        bare = {**edit, "tracks": [track for track in edit["tracks"] if track["kind"] != "caption"]}
+        frame = tmp_path / "frame.png"
+        edit_frame._frame({"edit": bare, "projectDir": str(tmp_path), "timelineFrame": lit_frame, "outputPath": str(frame), "maxSide": max(W, H)}, JobContext.detached())
+        params["background"] = str(frame)
+    preview = captions._preview(params, JobContext.detached())
     drawn = tmp_path / "cache" / captions.PREVIEWS_DIR / preview["folder"] / preview["png"]
     left, top, right, bottom = captions.preview_band(W, H, style)
     shrunk = tmp_path / "shrunk.png"
     _ffmpeg("-i", str(exported), "-vf", f"crop={right - left}:{bottom - top}:{left}:{top},scale={captions.PREVIEW_WIDTH}:-2:flags=area,format=rgb24", str(shrunk))
     score = _ssim(drawn, shrunk)
-    print(f"zoom-crop-presets preview {style}: SSIM {score:.4f}")
+    print(f"zoom-crop-presets preview {style} on the {background} frame: SSIM {score:.4f}")
     assert score >= MIN_SSIM, score
