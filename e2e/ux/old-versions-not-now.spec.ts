@@ -80,9 +80,12 @@ test.describe("old versions: Not now", () => {
     await showAllNotices(editor);
     const question = editor.getByRole("region", { name: "Old versions" });
     await expect(question).toBeVisible();
-    await question.getByRole("button", { name: "Not now" }).click();
+    // By keyboard: focus must not fall to the page, where the Editor's keys stop working.
+    await question.getByRole("button", { name: "Not now" }).focus();
+    await editor.keyboard.press("Enter");
     // At once: well inside the server's reply time, with no reload in between.
     await expect(question).toHaveCount(0, { timeout: 2_000 });
+    await expect(editor.locator("[data-editor-keys] :focus")).toHaveCount(1);
     await screenshot(editor, "old-versions-dismissed");
 
     await editor.reload();

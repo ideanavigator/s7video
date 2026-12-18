@@ -49,6 +49,10 @@ time per checkout: a second `pnpm e2e` refuses to start while the first is alive
 - **Fresh home.** Specs share one server. A spec that needs first-run or empty states calls
   `useFreshHome()` at the top of the file: its tests get their own server on a new home (about
   20 s more).
+- **Video projects** (`e2e/support/videoProject.ts`): on a fresh home, `makeVideoProject(server)`
+  makes the synthetic project a video project with an empty edit, and `callRpcs(page, calls)` sends
+  the server's own requests over the signed-in page's socket, so a spec builds an Editor state
+  (such as `makeVersions`) without a model turn.
 - **Network log.** Every test records the test browser's requests and, through a test-only Node
   hook (`NODE_OPTIONS=--import`), the requests of every Node process the server starts. It fails on
   a denied host (T3 services, `pingdotgg` URLs, T3's npm package, Clerk, analytics;

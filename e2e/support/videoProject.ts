@@ -4,11 +4,17 @@
 // Video-project states for Editor specs (S7V-108): the synthetic project made into a video project,
 // and the server's own RPCs sent over the signed-in page's socket, so no model turn builds a state.
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import type { Page } from "playwright/test";
 
+import { assertInside, assertThrowawayHome } from "./homeGuard.ts";
+import { E2E_ENV } from "./paths.ts";
 import type { E2eServer } from "./test.ts";
+
+/** How long one request may wait for its reply before the run stops with its name. */
+const RPC_REPLY_MS = 30_000;
 
 /**
  * Writes the two files that make the run's synthetic project a video project (`edit.json` and a
@@ -16,12 +22,18 @@ import type { E2eServer } from "./test.ts";
  * (`useFreshHome`): the shared server's project stays a code project for the other specs.
  */
 export function makeVideoProject(server: E2eServer): void {
-  const project = NodeFS.realpathSync(server.project);
-  if (!project.startsWith(`${NodeFS.realpathSync(server.home)}${NodePath.sep}`)) {
-    throw new Error(`The E2E project must be inside the throwaway home: ${project}`);
+  if (server.home === process.env[E2E_ENV.home]) {
+    throw new Error(
+      "makeVideoProject needs useFreshHome(): the shared server's project is shared.",
+    );
   }
+  assertThrowawayHome(server.home, { userHome: NodeOS.homedir(), tempRoot: NodeOS.tmpdir() });
+  assertInside(server.project, server.home);
   const write = (name: string, value: unknown) =>
-    NodeFS.writeFileSync(NodePath.join(project, name), `${JSON.stringify(value, null, 2)}\n`);
+    NodeFS.writeFileSync(
+      NodePath.join(server.project, name),
+      `${JSON.stringify(value, null, 2)}\n`,
+    );
   write("project.json", { format: "edit-project", version: 1, revision: 0 });
   write("edit.json", {
     version: 1,
@@ -57,57 +69,72 @@ export interface RpcCall {
 
 /**
  * Sends requests one after another on a new socket to the server (signed in by the page's
- * cookie), and returns each success value. A failure stops the run with its encoded cause.
+ * cookie), and returns each success value. A failure, a closed socket or a reply that does not
+ * come stops the run with the request's name.
  */
 export async function callRpcs(
   page: Page,
   calls: ReadonlyArray<RpcCall>,
 ): Promise<ReadonlyArray<unknown>> {
-  return page.evaluate(async (requests) => {
-    // The orchestration protocol query the web app sends (ORCHESTRATION_PROTOCOL_QUERY_PARAM).
-    const url = new URL("/ws", location.origin.replace(/^http/, "ws"));
-    url.searchParams.set("orchestrationProtocol", "2");
-    const socket = new WebSocket(url);
-    await new Promise<void>((resolve, reject) => {
-      socket.addEventListener("open", () => resolve(), { once: true });
-      socket.addEventListener("error", () => reject(new Error("socket did not open")), {
-        once: true,
+  return page.evaluate(
+    async ({ requests, replyMs }) => {
+      // The orchestration protocol query the web app sends (ORCHESTRATION_PROTOCOL_QUERY_PARAM).
+      const url = new URL("/ws", location.origin.replace(/^http/, "ws"));
+      url.searchParams.set("orchestrationProtocol", "2");
+      const socket = new WebSocket(url);
+      await new Promise<void>((resolve, reject) => {
+        socket.addEventListener("open", () => resolve(), { once: true });
+        socket.addEventListener("error", () => reject(new Error("socket did not open")), {
+          once: true,
+        });
       });
-    });
-    const values: unknown[] = [];
-    try {
-      for (const [index, request] of requests.entries()) {
-        const id = String(index + 1);
-        const reply = new Promise<unknown>((resolve, reject) => {
+      const send = (id: string, request: { tag: string; payload: unknown }) =>
+        new Promise<unknown>((resolve, reject) => {
+          const settle = (finish: () => void) => {
+            window.clearTimeout(timer);
+            socket.removeEventListener("message", onMessage);
+            socket.removeEventListener("close", onClose);
+            socket.removeEventListener("error", onClose);
+            finish();
+          };
+          const fail = (why: string) => settle(() => reject(new Error(`${request.tag}: ${why}`)));
+          const onClose = () => fail("the socket closed before the reply");
           const onMessage = (event: MessageEvent) => {
             const messages = ([] as unknown[]).concat(JSON.parse(String(event.data)));
             for (const message of messages as Array<Record<string, unknown>>) {
-              if (message._tag === "Defect") reject(new Error(JSON.stringify(message.defect)));
+              if (message._tag === "Defect") return fail(JSON.stringify(message.defect));
               if (message._tag !== "Exit" || message.requestId !== id) continue;
-              socket.removeEventListener("message", onMessage);
               const exit = message.exit as { _tag: string; value?: unknown; cause?: unknown };
-              if (exit._tag === "Success") resolve(exit.value);
-              else reject(new Error(`${request.tag} failed: ${JSON.stringify(exit.cause)}`));
+              if (exit._tag === "Success") return settle(() => resolve(exit.value));
+              return fail(`failed: ${JSON.stringify(exit.cause)}`);
             }
           };
+          const timer = window.setTimeout(() => fail(`no reply in ${replyMs} ms`), replyMs);
           socket.addEventListener("message", onMessage);
+          socket.addEventListener("close", onClose);
+          socket.addEventListener("error", onClose);
+          socket.send(
+            JSON.stringify({
+              _tag: "Request",
+              id,
+              tag: request.tag,
+              payload: request.payload,
+              headers: [],
+            }),
+          );
         });
-        socket.send(
-          JSON.stringify({
-            _tag: "Request",
-            id,
-            tag: request.tag,
-            payload: request.payload,
-            headers: [],
-          }),
-        );
-        values.push(await reply);
+      const values: unknown[] = [];
+      try {
+        for (const [index, request] of requests.entries()) {
+          values.push(await send(String(index + 1), request));
+        }
+      } finally {
+        socket.close();
       }
-    } finally {
-      socket.close();
-    }
-    return values;
-  }, calls);
+      return values;
+    },
+    { requests: calls, replyMs: RPC_REPLY_MS },
+  );
 }
 
 /**

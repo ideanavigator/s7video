@@ -1019,7 +1019,28 @@ function useTranscriptEditing(
   return { document: snapshot.document, revision: snapshot.revision, apply };
 }
 
-/** Why an outside change to the edit was not kept (S7V-054), until dismissed or the next change. */
+/**
+ * Focuses the first notice in view, else "Show more notices", else the player or the open tab, so
+ * the Editor keeps its keys.
+ */
+function focusFirstNotice() {
+  const notice = [...document.querySelectorAll<HTMLElement>("[data-notice]")].find(
+    (candidate) => candidate.offsetHeight > 0 && !candidate.inert,
+  );
+  const target =
+    notice ??
+    document.querySelector<HTMLElement>("[data-testid=editor-notices-cue] button") ??
+    document.querySelector<HTMLElement>('[data-testid=editor-player-area] [tabindex="0"]') ??
+    document.querySelector<HTMLElement>(
+      '[data-testid=editor-panel] [role="tab"][aria-selected="true"]',
+    );
+  target?.focus({ preventScroll: true });
+}
+
+/**
+ * Why an outside change to the edit was not kept (S7V-054), until dismissed or the next snapshot:
+ * a change, or a history choice such as "Not now" on old versions (S7V-108).
+ */
 function RefusedChangeNotice(props: { readonly snapshot: EditSnapshot | null }) {
   const [dismissed, setDismissed] = useState<EditSnapshot | null>(null);
   const { snapshot } = props;
@@ -1405,16 +1426,26 @@ export default function EditorPanel(props: {
     const byUser = toggledByUser.current;
     toggledByUser.current = false;
     if (openedFor !== null || byUser || !focusInNotices.current) return;
-    const frame = window.requestAnimationFrame(() => {
-      const first = [...document.querySelectorAll<HTMLElement>("[data-notice]")].find(
-        (notice) => notice.offsetHeight > 0 && !notice.inert,
-      );
-      const target =
-        first ?? document.querySelector<HTMLElement>("[data-testid=editor-notices-cue] button");
-      target?.focus({ preventScroll: true });
-    });
+    const frame = window.requestAnimationFrame(focusFirstNotice);
     return () => window.cancelAnimationFrame(frame);
   }, [openedFor]);
+  // A notice closed from its own button takes focus with it, and the page body has none of the
+  // Editor's keys (S7V-108): focus moves on to what is still up, or into the Editor.
+  const noticeKeys = notices.keys.join();
+  const shownNoticeKeys = useRef(noticeKeys);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus, outside React, off a notice that went away while it held focus
+  useEffect(() => {
+    const before = shownNoticeKeys.current.split(",");
+    shownNoticeKeys.current = noticeKeys;
+    const after = noticeKeys.split(",");
+    if (!focusInNotices.current || before.every((key) => after.includes(key))) return;
+    const frame = window.requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active !== null && active !== document.body && active.isConnected) return;
+      focusFirstNotice();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [noticeKeys]);
   const tabPanelStyle = {
     height:
       tabRoomPx === null || tabRoomPx < TAB_ROW_PX

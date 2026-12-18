@@ -908,6 +908,7 @@ const make = Effect.gen(function* () {
   )(function* (projectId, n) {
     return yield* withRoot(projectId, (root) =>
       Effect.gen(function* () {
+        const current = yield* loadReconciled(projectId, root, "write");
         const outcome = yield* history
           .deleteVersion(root, n)
           .pipe(Effect.mapError(historyError(projectId)));
@@ -919,6 +920,8 @@ const make = Effect.gen(function* () {
             `v${n} is the main version, so it can't be deleted.`,
           );
         }
+        // The old-versions count changed: the Editor learns it at the same revision (S7V-108).
+        yield* publish(root, yield* snapshotOf(root, current.revision, current.document));
         const all = yield* history.versions(root).pipe(Effect.mapError(historyError(projectId)));
         return newestFirst(all);
       }),

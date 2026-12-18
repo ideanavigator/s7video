@@ -79,6 +79,18 @@ describe("editStore applies subscribed revisions in order", () => {
     }
   });
 
+  // The refusal notice shows until the next snapshot (RefusedChangeNotice), so a history choice
+  // such as "Not now" also ends it: the edit on screen is still the kept one.
+  it("ends a refusal notice with the next snapshot, even a same-revision history choice", () => {
+    const refused = {
+      ...snapshot(4),
+      cleanup: { versions: 62, bytes: 18_000_000 },
+      notice: "Not kept.",
+    };
+    const dismissed = snapshot(4);
+    expect(fold([refused, dismissed]).shown).toEqual(dismissed);
+  });
+
   it("drops a same-revision repeat that changes nothing shown", () => {
     const asking = { ...snapshot(4), cleanup: { versions: 62, bytes: 18_000_000 } };
     expect(fold([asking, { ...asking }]).passed).toEqual([asking]);
