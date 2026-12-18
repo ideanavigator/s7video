@@ -132,7 +132,7 @@ import {
   timelineTracksPx,
 } from "./timeline/TimelinePane";
 import { cn } from "../../lib/utils";
-import { type TranscriptEditing, TranscriptTab } from "./TranscriptTab";
+import { TranscriptAskMark, type TranscriptEditing, TranscriptTab } from "./TranscriptTab";
 import { VersionsTab } from "./VersionsTab";
 import { useVersionRequestStore } from "../../editor/versionRequest";
 
@@ -1484,6 +1484,8 @@ export default function EditorPanel(props: {
     edit._tag === "ready" ? edit.snapshot : null,
     previewingVersion === null,
   );
+  // Outlives a swap between the one-clip and the timeline transcript views (S7V-105).
+  const transcriptAskMark = useRef(false);
   // Words are edited only on the edit itself: not while a clip or an older version is previewed.
   const transcriptEditing = useTranscriptEditing(
     projectRef,
@@ -2176,21 +2178,23 @@ export default function EditorPanel(props: {
             className="min-h-0"
             style={tabPanelStyle}
           >
-            {view._tag === "play-timeline" ? (
-              <TimelineTranscriptTab
-                projectRef={projectRef}
-                plan={view.plan}
-                editing={transcriptEditing}
-                open={tab === "transcript"}
-              />
-            ) : (
-              <TranscriptTab
-                projectRef={projectRef}
-                editing={transcriptEditing}
-                open={tab === "transcript"}
-                {...transcriptSourceOf(view, library, edit)}
-              />
-            )}
+            <TranscriptAskMark value={transcriptAskMark}>
+              {view._tag === "play-timeline" ? (
+                <TimelineTranscriptTab
+                  projectRef={projectRef}
+                  plan={view.plan}
+                  editing={transcriptEditing}
+                  open={tab === "transcript"}
+                />
+              ) : (
+                <TranscriptTab
+                  projectRef={projectRef}
+                  editing={transcriptEditing}
+                  open={tab === "transcript"}
+                  {...transcriptSourceOf(view, library, edit)}
+                />
+              )}
+            </TranscriptAskMark>
           </div>
           <div
             role="tabpanel"

@@ -92,6 +92,7 @@ import {
   LINKED_AUDIO_NOTICE,
   RESTORED_PAUSE_NOTE,
   TRANSCRIPT_CONFLICT_NOTICE,
+  TranscriptAskMark,
   type TranscriptEditing,
   TranscriptTab,
 } from "./TranscriptTab";
@@ -396,6 +397,30 @@ describe("TranscriptTab", () => {
       await screen.rerender(tab(false));
       await screen.rerender(tab(true));
       await expect.poll(requested).toBe(true);
+    } finally {
+      state.speechModel = null;
+      useSpeechModelRequests.getState().clear(environmentId);
+    }
+  });
+
+  it("doesn't ask again when the Editor swaps one transcript view for another (S7V-105)", async () => {
+    state.transcript = { _tag: "ready", transcript: null };
+    state.speechModel = modelsStatus(false, "default");
+    const requested = () => useSpeechModelRequests.getState().requested[environmentId] === true;
+    const mark = { current: false };
+    // The Editor swaps views when the edit goes from one clip to several: a new mount.
+    const view = (key: string) => (
+      <TranscriptAskMark value={mark}>
+        <TranscriptTab key={key} projectRef={projectRef} mediaId="clip-0" playback={null} open />
+      </TranscriptAskMark>
+    );
+    try {
+      await using screen = await render(view("one-clip"), { container: sized(), router: false });
+      await expect.poll(requested).toBe(true);
+      useSpeechModelRequests.getState().clear(environmentId);
+      await screen.rerender(view("timeline"));
+      await expect.element(screen.getByText("Not transcribed yet.")).toBeInTheDocument();
+      expect(requested()).toBe(false);
     } finally {
       state.speechModel = null;
       useSpeechModelRequests.getState().clear(environmentId);

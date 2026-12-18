@@ -1544,6 +1544,20 @@ describe("MediaLibraryService sent attachments (S7V-105)", () => {
     ),
   );
 
+  it("words no room with what's needed rounded up and what's free rounded down", () => {
+    const GIB = 1024 ** 3;
+    // A 30 MB clip and the 1 GB kept free, with 0.97 GB free: never "1.0 GB" twice.
+    assert.equal(
+      MediaLibraryService.noRoomForAttachment(GIB + 30 * MIB, 0.97 * GIB),
+      "Adding this clip needs 1.1 GB free, and this Mac has 993 MB. Free some space, then try again.",
+    );
+    assert.equal(
+      MediaLibraryService.noRoomForAttachment(1.04 * GIB, 1.03 * GIB),
+      "Adding this clip needs 1.1 GB free, and this Mac has 1.0 GB. Free some space, then try again.",
+    );
+    assert.match(MediaLibraryService.noRoomForAttachment(GIB, 512 * 1024), /has 0 MB\./u);
+  });
+
   it.effect("a sent clip is copied whenever it fits, not only with 15 GB to spare", () =>
     withLibrary(
       ({ projectId, root, desktop, library }) =>

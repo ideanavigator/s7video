@@ -19,6 +19,8 @@ import type {
 import { keptSpansOf, type WordEdit } from "@t3tools/shared/editWordCuts";
 import { AudioLinesIcon, FileTextIcon, TriangleAlertIcon } from "lucide-react";
 import {
+  createContext,
+  use,
   useEffect,
   useId,
   useRef,
@@ -102,6 +104,12 @@ function Message(props: {
 const TRANSCRIPT_EMPTY_HINT = 'Say "transcribe my video" or press Transcribe.';
 
 /**
+ * Whether this opening of the Transcript tab has decided about the speech model. The Editor holds
+ * it, so swapping one transcript view for another (one clip to several) isn't a new opening.
+ */
+export const TranscriptAskMark = createContext<{ current: boolean } | null>(null);
+
+/**
  * Opening Transcript on a clip with no words is an action that needs the speech model, so the
  * Editor's one-line notice offers it (S7V-105). Decided once per opening, on the first clip that
  * has loaded: playback crossing into another clip without words is not an action.
@@ -113,7 +121,8 @@ function useAskForSpeechModelOnOpen(
 ) {
   const modelStatus = useSpeechModelStatus(environmentId);
   const needsModel = modelStatus === null ? null : !anySpeechModelReady(modelStatus);
-  const decided = useRef(false);
+  const local = useRef(false);
+  const decided = use(TranscriptAskMark) ?? local;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the speech-model request store once per opening of the tab, after the clip and the model status have loaded
   useEffect(() => {
     if (!open) {
@@ -123,7 +132,7 @@ function useAskForSpeechModelOnOpen(
     if (decided.current || clip === "loading" || needsModel === null) return;
     decided.current = true;
     if (needsModel && clip === "no-words") useSpeechModelRequests.getState().request(environmentId);
-  }, [open, clip, needsModel, environmentId]);
+  }, [open, clip, needsModel, environmentId, decided]);
 }
 
 function TranscribePrompt(props: {

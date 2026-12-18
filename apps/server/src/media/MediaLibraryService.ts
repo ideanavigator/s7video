@@ -246,13 +246,20 @@ interface AttachmentRun {
 
 const gb = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 
-/** Sizes under 1 GB read in MB, so a small clip's numbers don't round to "0.0 GB". */
-const roomSize = (bytes: number) =>
-  bytes >= 1024 ** 3 ? gb(bytes) : `${Math.max(1, Math.ceil(bytes / 1024 ** 2))} MB`;
+/**
+ * Sizes under 1 GB read in MB, so a small clip's numbers don't round to "0.0 GB". What's needed
+ * rounds up and what's free rounds down, so the two never read as the same number.
+ */
+const roomSize = (bytes: number, round: "up" | "down") => {
+  const step = round === "up" ? Math.ceil : Math.floor;
+  return bytes >= 1024 ** 3
+    ? `${(step((bytes / 1024 ** 3) * 10) / 10).toFixed(1)} GB`
+    : `${step(bytes / 1024 ** 2)} MB`;
+};
 
 /** `needs` is the clip plus the space kept free, so it isn't worded as the clip's size. */
-const noRoomForAttachment = (needs: number, free: number) =>
-  `Adding this clip needs ${roomSize(needs)} free, and this Mac has ${roomSize(free)}. Free some space, then try again.`;
+export const noRoomForAttachment = (needs: number, free: number) =>
+  `Adding this clip needs ${roomSize(needs, "up")} free, and this Mac has ${roomSize(free, "down")}. Free some space, then try again.`;
 
 interface MediaDataRun {
   readonly status: "preparing" | "failed";
