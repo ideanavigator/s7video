@@ -465,6 +465,17 @@ it("lets readers see libraries and links but only operators change them (S7V-150
   }
 });
 
+it("lets readers see video project summaries and posters but only operators make or describe one (S7V-149)", () => {
+  for (const method of [WS_METHODS.videoProjectSummaries, WS_METHODS.videoProjectPoster]) {
+    expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
+    expect(clientRpcRequiredScopes(method, undefined)).toEqual([]);
+  }
+  for (const method of [WS_METHODS.videoProjectCreate, WS_METHODS.videoProjectSetDescription]) {
+    expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+    expect(clientRpcRequiredScopes(method, undefined)).toEqual([AuthOrchestrationOperateScope]);
+  }
+});
+
 it("lets readers load and follow an edit but only operators change or undo it", () => {
   for (const method of [WS_METHODS.editGet, WS_METHODS.editSubscribe]) {
     expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
