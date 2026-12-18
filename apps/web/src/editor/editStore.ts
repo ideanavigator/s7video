@@ -49,7 +49,8 @@ export const editEnvironment = {
   edit: createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
     label: "environment-data:edit:subscribe",
     tag: WS_METHODS.editSubscribe,
-    transform: (stream) => stream.pipe(Stream.mapAccum(() => -1, acceptNewerSnapshot)),
+    transform: (stream) =>
+      stream.pipe(Stream.mapAccum((): EditSnapshot | null => null, acceptNewerSnapshot)),
   }),
   jobs: createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
     label: "environment-data:engine:jobs",

@@ -109,6 +109,7 @@ import { useExportResult } from "./ExportResult";
 import { IconAction } from "./IconAction";
 import { listRoom, PLAYER_CAP_SHARE, TAB_ROW_PX } from "./listRoom";
 import { HistoryCleanupBanner } from "./HistoryCleanupBanner";
+import { focusFirstNotice, focusIsLost, handFocusOn } from "./noticeFocus";
 import { ImportDialog } from "./ImportDialog";
 import { MultiClipPlayer, type MultiClipSource } from "./MultiClipPlayer";
 import { SpeechModelPrompt } from "./SpeechModelPrompt";
@@ -1019,7 +1020,10 @@ function useTranscriptEditing(
   return { document: snapshot.document, revision: snapshot.revision, apply };
 }
 
-/** Why an outside change to the edit was not kept (S7V-054), until dismissed or the next change. */
+/**
+ * Why an outside change to the edit was not kept (S7V-054), until dismissed or the next snapshot:
+ * a change, or a history choice such as "Not now" on old versions (S7V-108).
+ */
 function RefusedChangeNotice(props: { readonly snapshot: EditSnapshot | null }) {
   const [dismissed, setDismissed] = useState<EditSnapshot | null>(null);
   const { snapshot } = props;
@@ -1029,7 +1033,14 @@ function RefusedChangeNotice(props: { readonly snapshot: EditSnapshot | null }) 
       <TriangleAlertIcon aria-hidden />
       <AlertDescription>{snapshot.notice}</AlertDescription>
       <AlertAction>
-        <Button size="compact" variant="ghost" onClick={() => setDismissed(snapshot)}>
+        <Button
+          size="compact"
+          variant="ghost"
+          onClick={() => {
+            setDismissed(snapshot);
+            handFocusOn();
+          }}
+        >
           Dismiss
         </Button>
       </AlertAction>
@@ -1406,12 +1417,9 @@ export default function EditorPanel(props: {
     toggledByUser.current = false;
     if (openedFor !== null || byUser || !focusInNotices.current) return;
     const frame = window.requestAnimationFrame(() => {
-      const first = [...document.querySelectorAll<HTMLElement>("[data-notice]")].find(
-        (notice) => notice.offsetHeight > 0 && !notice.inert,
-      );
-      const target =
-        first ?? document.querySelector<HTMLElement>("[data-testid=editor-notices-cue] button");
-      target?.focus({ preventScroll: true });
+      // Only focus still in the notices, or fallen to the page, moves (S7V-108).
+      const inNotices = document.activeElement?.closest("[data-testid=editor-notices-group]");
+      if (focusIsLost() || inNotices) focusFirstNotice();
     });
     return () => window.cancelAnimationFrame(frame);
   }, [openedFor]);
@@ -1908,7 +1916,7 @@ export default function EditorPanel(props: {
                 <div
                   data-notice="refused"
                   tabIndex={-1}
-                  className="outline-none empty:hidden"
+                  className="rounded-xl outline-none empty:hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                   inert={noticeOutOfView("refused")}
                 >
                   <RefusedChangeNotice snapshot={edit._tag === "ready" ? edit.snapshot : null} />
@@ -1916,7 +1924,7 @@ export default function EditorPanel(props: {
                 <div
                   data-notice="old-versions"
                   tabIndex={-1}
-                  className="outline-none empty:hidden"
+                  className="rounded-xl outline-none empty:hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                   inert={noticeOutOfView("old-versions")}
                 >
                   <HistoryCleanupBanner
@@ -1927,7 +1935,7 @@ export default function EditorPanel(props: {
                 <div
                   data-notice="speech-model"
                   tabIndex={-1}
-                  className="outline-none empty:hidden"
+                  className="rounded-xl outline-none empty:hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                   inert={noticeOutOfView("speech-model")}
                 >
                   <SpeechModelPrompt

@@ -471,6 +471,133 @@ describe("EditorPanel", () => {
       await userEvent.keyboard("{Enter}");
       expect(commands.historyDismiss).toHaveBeenCalledTimes(1);
     });
+
+    // S7V-108: the question goes at once now, and must not take the Editor's keys with it.
+    it("hands focus on when a notice's own button takes it away", async () => {
+      withCleanup({ versions: 51, bytes: 1024 * 1024 });
+      const ready = state.edit as Extract<ProjectEditState, { _tag: "ready" }>;
+      const notice = "That change was not kept; the edit is back to its last saved version.";
+      state.edit = { _tag: "ready", snapshot: { ...ready.snapshot, notice } };
+      commands.historyDismiss.mockReset();
+      commands.historyDismiss.mockResolvedValueOnce({ _tag: "Success", value: {} });
+      await using screen = await renderPanel(TALL_PX);
+      // The refusal is dismissed by keyboard: focus moves to the old-versions question.
+      (await screen.getByRole("button", { name: "Dismiss" }).findElement()).focus();
+      await userEvent.keyboard("{Enter}");
+      const question = banner(screen).element().closest("[data-notice]");
+      await expect.poll(() => document.activeElement).toBe(question);
+      // "Not now" by keyboard; the server's snapshot takes the question away. Focus stays in the
+      // Editor, where its keys work, not on the page.
+      (await screen.getByRole("button", { name: "Not now" }).findElement()).focus();
+      await userEvent.keyboard("{Enter}");
+      withCleanup();
+      await screen.rerender(panel());
+      await expect
+        .poll(() => document.activeElement?.closest("[data-editor-keys]") ?? null)
+        .not.toBeNull();
+      expect(document.activeElement?.closest("[data-notice]")).toBeNull();
+      // Focus that later falls to the page is left there when a notice arrives. Any focus move
+      // is a frame later: fake the timers and run that frame.
+      (document.activeElement as HTMLElement).blur();
+      using _timers = fakeTimers();
+      const current = state.edit as Extract<ProjectEditState, { _tag: "ready" }>;
+      state.edit = {
+        _tag: "ready",
+        snapshot: { ...current.snapshot, revision: current.snapshot.revision + 1, notice },
+      };
+      await screen.rerender(panel());
+      await expect.element(screen.getByText(notice)).toBeVisible();
+      await act(() => vi.runOnlyPendingTimers());
+      expect(document.activeElement).toBe(document.body);
+    });
+
+    it("hands focus on after Remove all, and leaves focus that is elsewhere alone", async () => {
+      withCleanup({ versions: 51, bytes: 1024 * 1024 });
+      const freed = { removedVersions: 50, removedSteps: 50, freedBytes: 1024 * 1024 };
+      commands.historyClean.mockReset();
+      commands.historyClean.mockResolvedValueOnce({ _tag: "Success", value: freed });
+      // The server publishes the snapshot before it replies: the question goes while the
+      // confirmation is still open.
+      let reply: (value: unknown) => void = () => {};
+      commands.historyClean.mockReturnValueOnce(new Promise((resolve) => (reply = resolve)));
+      await using screen = await renderPanel(TALL_PX);
+      // Another popup opened and closed first: closing this one must not send focus back to its
+      // button once the question has gone.
+      await screen.getByRole("button", { name: "Export for editors" }).click();
+      await expect
+        .element(screen.getByRole("dialog", { name: "Export for editors" }))
+        .toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await expect
+        .element(screen.getByRole("dialog", { name: "Export for editors" }))
+        .not.toBeInTheDocument();
+      (await screen.getByRole("button", { name: "Remove all old versions" }).findElement()).focus();
+      await userEvent.keyboard("{Enter}");
+      const confirm = screen.getByRole("button", { name: "Remove all", exact: true });
+      await expect.element(confirm).toBeEnabled();
+      (await confirm.findElement()).focus();
+      await userEvent.keyboard("{Enter}");
+      withCleanup();
+      await screen.rerender(panel());
+      await act(async () => reply({ _tag: "Success", value: freed }));
+      await expect.element(screen.getByRole("alertdialog")).not.toBeInTheDocument();
+      // No notice is left: focus goes to the player.
+      const player = document.querySelector('[data-testid=editor-player-area] [tabindex="0"]');
+      await expect.poll(() => document.activeElement).toBe(player);
+      // Asked again, then taken away by the chat while focus is on Export: it stays there.
+      withCleanup({ versions: 51, bytes: 1024 * 1024 });
+      await screen.rerender(panel());
+      const exportButton = (await screen
+        .getByRole("button", { name: "Export" })
+        .findElement()) as HTMLElement;
+      exportButton.focus();
+      using _timers = fakeTimers();
+      withCleanup();
+      await screen.rerender(panel());
+      await act(() => vi.runOnlyPendingTimers());
+      expect(document.activeElement).toBe(exportButton);
+      // Only the question's own buttons hand focus on: with focus on the page, it stays there.
+      withCleanup({ versions: 51, bytes: 1024 * 1024 });
+      await screen.rerender(panel());
+      await expect.element(banner(screen)).toBeVisible();
+      exportButton.blur();
+      withCleanup();
+      await screen.rerender(panel());
+      await act(() => vi.runOnlyPendingTimers());
+      expect(document.activeElement).toBe(document.body);
+    });
+
+    it("returns focus to Remove all when the question stays after a clean", async () => {
+      // Kept tagged and exported versions can leave the question up after either clean.
+      withCleanup({ versions: 120, bytes: 1024 * 1024 });
+      const freed = { removedVersions: 40, removedSteps: 40, freedBytes: 1024 * 1024 };
+      commands.historyClean.mockReset();
+      commands.historyClean.mockResolvedValue({ _tag: "Success", value: freed });
+      await using screen = await renderPanel(TALL_PX);
+      const removeAll = screen.getByRole("button", { name: "Remove all old versions" });
+      const confirmation = screen.getByRole("alertdialog");
+      // "Keep recent" leaves it up; then the confirmation is opened and closed with Escape.
+      (await screen.getByRole("button", { name: "Keep recent" }).findElement()).focus();
+      await userEvent.keyboard("{Enter}");
+      withCleanup({ versions: 80, bytes: 1024 * 1024 });
+      await screen.rerender(panel());
+      (await removeAll.findElement()).focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(confirmation).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(confirmation).not.toBeInTheDocument();
+      await expect.poll(() => document.activeElement).toBe(removeAll.element());
+      // "Remove all" succeeds and the question stays: focus is back on its button too.
+      await userEvent.keyboard("{Enter}");
+      const confirm = screen.getByRole("button", { name: "Remove all", exact: true });
+      await expect.element(confirm).toBeEnabled();
+      (await confirm.findElement()).focus();
+      await userEvent.keyboard("{Enter}");
+      withCleanup({ versions: 60, bytes: 1024 * 1024 });
+      await screen.rerender(panel());
+      await expect.element(confirmation).not.toBeInTheDocument();
+      await expect.poll(() => document.activeElement).toBe(removeAll.element());
+    });
   });
 
   it("plays the edit with Export in the header", async () => {

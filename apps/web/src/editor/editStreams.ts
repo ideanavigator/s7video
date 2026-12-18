@@ -4,18 +4,29 @@
 import type { EditSnapshot, EngineJob, EngineJobsEvent, ExportStatus } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 
+/** Whether two snapshots at one revision show the same besides the edit, which the revision fixes. */
+const showsTheSame = (a: EditSnapshot, b: EditSnapshot) =>
+  a.canUndo === b.canUndo &&
+  a.canRedo === b.canRedo &&
+  a.version === b.version &&
+  a.cleanup?.versions === b.cleanup?.versions &&
+  a.cleanup?.bytes === b.cleanup?.bytes;
+
 /**
- * Drops a snapshot older than one already shown, so a late reply never rolls the edit back. A
- * refusal notice (S7V-054) comes at the revision already shown, since the edit is put back.
+ * Drops a snapshot older than the one shown, so a late reply never rolls the edit back. At the
+ * shown revision it passes a refusal notice (S7V-054), and a change the revision does not count,
+ * such as "Not now" on the old-versions question (S7V-108); an identical repeat is dropped.
  */
 export function acceptNewerSnapshot(
-  shownRevision: number,
+  shown: EditSnapshot | null,
   snapshot: EditSnapshot,
-): readonly [number, ReadonlyArray<EditSnapshot>] {
-  const newer =
-    snapshot.revision > shownRevision ||
-    (snapshot.notice !== undefined && snapshot.revision === shownRevision);
-  return newer ? [snapshot.revision, [snapshot]] : [shownRevision, []];
+): readonly [EditSnapshot | null, ReadonlyArray<EditSnapshot>] {
+  const passes =
+    shown === null ||
+    snapshot.revision > shown.revision ||
+    (snapshot.revision === shown.revision &&
+      (snapshot.notice !== undefined || !showsTheSame(snapshot, shown)));
+  return passes ? [snapshot, [snapshot]] : [shown, []];
 }
 
 /** Folds the jobs stream into the current jobs by id. */
