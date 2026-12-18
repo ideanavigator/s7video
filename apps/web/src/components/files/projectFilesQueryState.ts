@@ -76,7 +76,10 @@ export function getProjectFileQueryAtom(
     input: {
       cwd,
       relativePath: relativePath ?? EMPTY_PROJECT_FILE_PATH,
-      ...(relativePath === T3_PROJECT_FILE_NAME ? { allowMissing: true } : {}),
+      // s7video (S7V-102): Notes opens README.md, which a hand-made or older project may lack.
+      ...(relativePath === T3_PROJECT_FILE_NAME || relativePath === "README.md"
+        ? { allowMissing: true }
+        : {}),
     },
   });
 }

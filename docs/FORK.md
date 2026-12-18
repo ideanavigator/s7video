@@ -642,6 +642,27 @@ The Editor is the main view of a video project (S7V-076). These upstream files h
   `captions/previews/<32 hex>/preview-<16 hex>.png` (S7V-109). `ChatMarkdown.tsx` itself is
   unchanged.
 
+## Video projects hide the coding UI (S7V-102)
+
+A video project keeps every coding feature; it only stops showing them around the chat. Each
+control is gated by project kind (`useIsVideoProject`), so a code project, and the Developer
+setting's T3 sidebar, look exactly as before. Git still runs underneath for checkpoints, versions
+and undo. Notes is new code in `apps/web/src/components/notes/` and
+`apps/web/src/components/videoProjectSurfaces.ts`; the new-project notes file
+(`ManagedProjectFolders.ts`) is plain text.
+
+### Kept, with reasons
+
+| Item                                                                                                             | Where it is gated                                                                                      | Why it is kept                                                                      |
+| ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
+| The thread details card and its toggle (git block, "Open in" editor picker, project scripts, run context, usage) | `ChatView.tsx` renders neither in a video project; `ThreadDetailsPanel.tsx` is unchanged               | Code projects use them; a video project's history is its versions.                  |
+| Workspace, branch and checkout chips, the "Full access" chip                                                     | `ChatView.tsx` (`showCodingContextStrip`, `permissionsShownInStrip`)                                   | Same. Access still applies; the agent still asks before risky commands.             |
+| Terminal drawer toggle                                                                                           | `ChatView.tsx` (`showTerminalControl`)                                                                 | The terminal opens from "More tools" and its shortcut still works (PO, 2026-11-18). |
+| Terminal, Files, Diff, Browser, pull requests, Device, Side chat in the add menu and empty panel                 | `RightPanelTabs.tsx` folds them under "More tools" (`splitVideoProjectSurfaces`)                       | One click away, keys unchanged. Editor and Notes come first.                        |
+| Sidebar branch label, its tooltip row and the branch-mismatch badge                                              | `sidebar/SidebarThreadRow.tsx`                                                                         | The thread still has its branch; the row just doesn't show it.                      |
+| Provider status text                                                                                             | `chat/ProviderStatusBanner.tsx` shows one plain line with a Settings button                            | Code projects keep the provider's own words.                                        |
+| Composer placeholder and `/` menu order                                                                          | `composerPlaceholder.ts`, `chat/ChatComposer.tsx`, `chat/useComposerMenuItems.ts` (`videoSkillsFirst`) | Every command stays; video skills are listed first.                                 |
+
 ## Edit, export and transcription wiring (S7V-024 to S7V-028, S7V-046)
 
 The services are new code (`edit/`, `export/`, `transcript/`, `engine/`). The upstream files only

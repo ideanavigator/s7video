@@ -194,6 +194,9 @@ from; the per-ticket entries and how this file is compiled are in
   several rows and Media lists your clips, comment rows say what happened in plain words, comment
   tags follow the video's order, and rare problems with long camcorder clips and caption fixes
   are gone. (S7V-121)
+- Video projects look like a video editor: no branch, commit, "Open in" or terminal buttons around
+  the chat, Editor and the new Notes first in the panel menu, and the coding tools one click away
+  under "More tools". Code projects are unchanged. (S7V-102)
 
 ### Removed
 

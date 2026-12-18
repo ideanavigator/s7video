@@ -152,6 +152,11 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().openEditor(activeThreadRef, activeProject.id);
   };
   const addEditorSurfaceStable = useStableCallback(addEditorSurface);
+  const addNotesSurface = () => {
+    if (!activeThreadRef || !activeProject) return;
+    useRightPanelStore.getState().open(activeThreadRef, "notes");
+  };
+  const addNotesSurfaceStable = useStableCallback(addNotesSurface);
   const addPullRequestsSurface = () => {
     if (!activeThreadRef || !pullRequestsSurfaceAvailable) return;
     useRightPanelStore.getState().open(activeThreadRef, "pull-requests");
@@ -352,6 +357,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     addDiffSurfaceStable,
     addEditorSurfaceStable,
     addFilesSurfaceStable,
+    addNotesSurfaceStable,
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
     closePreviewPanelStable,
