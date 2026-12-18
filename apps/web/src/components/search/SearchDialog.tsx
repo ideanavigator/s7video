@@ -504,7 +504,10 @@ function SearchContent(props: { readonly onNavigate: () => void; readonly onRese
         : projectFilter
           ? `No media in ${projectFilter.displayName} yet.`
           : "No media in your projects yet."
-    : `No ${NOUN[filter]} match “${trimmed}”.`;
+    : // Until every message search answers, nothing is said not to match.
+      searchingMessages
+      ? "Searching chats…"
+      : `No ${NOUN[filter]} match “${trimmed}”.`;
 
   const changeFilter = (next: SearchFilter) => {
     setFilter(next);
@@ -558,8 +561,6 @@ function SearchContent(props: { readonly onNavigate: () => void; readonly onRese
       <div className="flex items-center gap-2 px-3 pt-1 pb-2">
         <ToggleGroup
           aria-label="Show"
-          variant="outline"
-          size="xs"
           value={[filter]}
           onValueChange={(values) => {
             const next = values.at(-1);
@@ -582,7 +583,7 @@ function SearchContent(props: { readonly onNavigate: () => void; readonly onRese
       ) : resultGroups.length === 0 ? (
         <div className="flex flex-col items-center gap-3 py-10 text-center text-sm text-muted-foreground">
           <p data-testid="search-empty">{emptyMessage}</p>
-          {projectFilter !== null ? (
+          {projectFilter !== null && !searchingMessages ? (
             <Button size="sm" variant="outline" onClick={() => changeProjectFilter(ALL_PROJECTS)}>
               Search all projects
             </Button>

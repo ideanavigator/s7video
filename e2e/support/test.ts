@@ -168,6 +168,21 @@ export async function newThread(page: Page): Promise<void> {
   await expect(page.getByText(REPLAY_REPLY)).toHaveCount(0);
 }
 
+/**
+ * Runs a T3 Code command palette entry by its full name. In the editor shell (S7V-152) Search
+ * takes the sidebar's Search row and ⌘K, so the palette is reached from New video project, which
+ * opens it on its add-project step; Backspace goes back to its commands.
+ */
+export async function runPaletteCommand(page: Page, entry: string): Promise<void> {
+  await page.getByRole("button", { name: "New video project" }).first().click();
+  const palette = page.getByTestId("command-palette");
+  await expect(palette).toBeVisible();
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type(entry);
+  await palette.getByText(entry, { exact: true }).first().click();
+  await expect(palette).toBeHidden();
+}
+
 export function composer(page: Page): Locator {
   return page.getByTestId("composer-editor");
 }

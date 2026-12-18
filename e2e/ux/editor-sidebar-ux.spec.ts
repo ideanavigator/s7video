@@ -10,6 +10,7 @@ import {
   expect,
   openApp,
   runFromSearch,
+  runPaletteCommand,
   sendMockedTurn,
   screenshot,
   test,
@@ -33,7 +34,7 @@ const recentRows = (page: Page) => sidebar(page).locator("[data-recent-chat]");
 const breadcrumb = (page: Page) => page.getByRole("navigation", { name: "Chat breadcrumb" });
 
 async function chatIn(page: Page, project: string, message: string): Promise<void> {
-  await runFromSearch(page, `New thread in ${project}`);
+  await runPaletteCommand(page, `New thread in ${project}`);
   await expect(composer(page)).toBeVisible();
   await expect(
     breadcrumb(page).getByRole("link", { name: `Open project ${project}` }),
@@ -52,7 +53,7 @@ test.describe("editor sidebar UX", () => {
     await chatIn(setup.page, "E2E project", "Remove the silences");
     await chatIn(setup.page, "Founder interview", "Captions in brand font");
     await chatIn(setup.page, "Product teaser", "9:16 cut for Reels");
-    await runFromSearch(setup.page, "Pin project");
+    await runPaletteCommand(setup.page, "Pin project");
     await expect(
       sidebar(setup.page).getByRole("treeitem", { name: "Product teaser, project" }),
     ).toBeVisible();
