@@ -102,7 +102,10 @@ function isReplayedFrame(frame: LogicalFrame): boolean {
   return typeof update?.sessionUpdate === "string" && REPLAYED_UPDATES.has(update.sessionUpdate);
 }
 
-/** Marks a recorded `tool_call` the agent runs for real, through the app's MCP tools. */
+/**
+ * Marks a recorded `tool_call` the agent runs for real, through the app's MCP tools. Such frames
+ * are in codex-acp's MCP form: `rawInput` holds `server`, `tool` and `arguments`.
+ */
 const LIVE_CALL = "t3DevReplayLiveCall";
 
 function liveCallOf(
@@ -111,9 +114,10 @@ function liveCallOf(
   if (frame.kind !== "notification" || frame.method !== "session/update") return undefined;
   const update = (frame.params as { update?: Record<string, unknown> } | undefined)?.update;
   const meta = update?._meta as Record<string, unknown> | undefined;
+  const input = update?.rawInput as { tool?: unknown } | undefined;
   if (update?.sessionUpdate !== "tool_call" || meta?.[LIVE_CALL] !== true) return undefined;
-  return typeof meta.toolName === "string" && typeof update.toolCallId === "string"
-    ? { id: update.toolCallId, tool: meta.toolName }
+  return typeof input?.tool === "string" && typeof update.toolCallId === "string"
+    ? { id: update.toolCallId, tool: input.tool }
     : undefined;
 }
 
@@ -236,8 +240,8 @@ function workspaceClip(workspace: string): string | undefined {
 }
 
 /**
- * Fills a live call's input: `<workspace-clip>`, and `<result:ID.field>` from an earlier call's
- * result in the same turn (ID as recorded).
+ * Fills a live call's input: `<workspace-clip>`, and `<result:ID.path.to.field>` from an earlier
+ * call's result in the same session (ID as recorded).
  */
 export function callInput(
   value: unknown,
@@ -250,7 +254,14 @@ export function callInput(
     if (value === "<workspace-clip>") return live.clip ?? value;
     const reference = /^<result:([^.>]+)\.([^>]+)>$/.exec(value);
     if (reference === null) return value;
-    return live.results.get(reference[1]!)?.[reference[2]!] ?? value;
+    let found: unknown = live.results.get(reference[1]!);
+    for (const key of reference[2]!.split(".")) {
+      found =
+        typeof found === "object" && found !== null
+          ? (found as Record<string, unknown>)[key]
+          : undefined;
+    }
+    return found ?? value;
   }
   if (Array.isArray(value)) return value.map((entry) => callInput(entry, live));
   if (typeof value !== "object" || value === null) return value;
@@ -313,6 +324,8 @@ function runAgent(): void {
       promptCount: number;
       cancel: (() => void) | undefined;
       mcp: ReplayMcpServer | undefined;
+      /** Live calls' results by recorded id, so a later turn can name an earlier one's. */
+      results: Map<string, Record<string, unknown>>;
     }
   >();
   const pendingAgentRequests = new Map<string, (result: unknown) => void>();
@@ -345,10 +358,7 @@ function runAgent(): void {
     const session = sessions.get(sessionId)!;
     // Random, so a session loaded after a restart cannot reuse earlier tool rows.
     const live = { sessionId, workspace: session.cwd, turnKey: NodeCrypto.randomUUID() };
-    const calls = {
-      clip: workspaceClip(session.cwd),
-      results: new Map<string, Record<string, unknown>>(),
-    };
+    const calls = { clip: workspaceClip(session.cwd), results: session.results };
     for (const recorded of turn.frames) {
       const frame = materialize(recorded.frame, live) as LogicalFrame;
       const call = liveCallOf(recorded.frame);
@@ -356,13 +366,19 @@ function runAgent(): void {
         await sleep(recorded.afterMs ?? FRAME_DELAY_MS, signal);
         if (signal.aborted) return;
         const update = (frame.params as { update: Record<string, unknown> }).update;
-        const input = callInput(update.rawInput, calls);
+        const rawInput = update.rawInput as Record<string, unknown>;
+        const input = callInput(rawInput.arguments ?? {}, calls);
         const { [LIVE_CALL]: _live, ...meta } = update._meta as Record<string, unknown>;
         send({
           method: "session/update",
           params: {
             sessionId,
-            update: { ...update, rawInput: input, status: "in_progress", _meta: meta },
+            update: {
+              ...update,
+              rawInput: { ...rawInput, arguments: input },
+              status: "in_progress",
+              _meta: meta,
+            },
           },
         });
         const result =
@@ -370,6 +386,11 @@ function runAgent(): void {
             ? { isError: true, content: [{ type: "text", text: "No video tools in this chat." }] }
             : await callTool(session.mcp, call.tool, input, signal);
         if (signal.aborted) return;
+        if (result.isError === true) {
+          process.stderr.write(
+            `dev replay agent: ${call.tool} failed: ${JSON.stringify(result.content ?? result)}\n`,
+          );
+        }
         if (result.structuredContent !== undefined)
           calls.results.set(call.id, result.structuredContent);
         const text = result.content?.find((part) => part.type === "text")?.text;
@@ -467,6 +488,7 @@ function runAgent(): void {
           promptCount: 0,
           cancel: undefined,
           mcp: replayMcpServer(params.mcpServers),
+          results: new Map(),
         });
         return {
           ...(message.method === "session/new" ? { sessionId } : {}),

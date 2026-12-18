@@ -52,6 +52,11 @@ export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
   // Network access and authorized clients belong to the environment serving this app.
   "/settings/access",
   "/settings/about",
+  // The editor's pages (S7V-103): Editing reuses General's and Chat's rows; the speech model and
+  // the projects folder belong to this computer.
+  "/settings/editing",
+  "/settings/speech-model",
+  "/settings/folders",
 ]);
 
 interface SettingsScopeMenuProps {

@@ -105,7 +105,7 @@ describe("dev replay agent", () => {
     expect(updates).not.toContain("available_commands_update");
   });
 
-  it("runs video-showcase's tool calls through the app's MCP tools, feeding results forward (S7V-103)", async () => {
+  it("runs video-showcase's tool calls through the app's MCP tools, feeding results to later calls (S7V-103)", async () => {
     const workspace = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "dev-replay-video-"));
     NodeFS.writeFileSync(NodePath.join(workspace, "b-take.mp4"), "");
     NodeFS.writeFileSync(NodePath.join(workspace, "a-take.webm"), "");
@@ -118,7 +118,7 @@ describe("dev replay agent", () => {
       };
       const result = tool === "video_canvas"
         ? { isError: true, content: [{ type: "text", text: "No canvas today." }] }
-        : { structuredContent: answers[tool] ?? { tool, command, input: JSON.parse(input), endpoint: process.env.T3_ACP_MCP_ENDPOINT } };
+        : { structuredContent: answers[tool] ?? { tool, command, input: JSON.parse(input), endpoint: process.env.T3_ACP_MCP_ENDPOINT, itemIds: ["item-7"] } };
       process.stdout.write(JSON.stringify(result));
     `;
     const mcpServers = [
@@ -137,6 +137,8 @@ describe("dev replay agent", () => {
           params: { sessionId, modelId: "video-showcase" },
         }),
         (sessionId) => ({ method: "session/prompt", params: { sessionId } }),
+        // The second turn trims the clip the first one placed.
+        (sessionId) => ({ method: "session/prompt", params: { sessionId } }),
       ]);
       const updates = received.flatMap((message) =>
         message.params?.update === undefined
@@ -152,8 +154,12 @@ describe("dev replay agent", () => {
 
       expect(started("import")).toMatchObject({
         status: "in_progress",
-        rawInput: { path: NodePath.join(workspace, "a-take.webm") },
-        _meta: { serverId: "t3-code", toolName: "video_import" },
+        rawInput: {
+          server: "t3-code",
+          tool: "video_import",
+          arguments: { path: NodePath.join(workspace, "a-take.webm") },
+        },
+        _meta: { is_mcp_tool_call: true },
       });
       expect(started("import")?._meta).not.toHaveProperty("t3DevReplayLiveCall");
       expect(ended("assemble")).toMatchObject({
@@ -164,6 +170,10 @@ describe("dev replay agent", () => {
           input: { items: [{ mediaId: "clip-1", in: 0, duration: 240 }] },
           endpoint: "http://127.0.0.1:1/mcp",
         },
+      });
+      expect(ended("trim")).toMatchObject({
+        status: "completed",
+        rawOutput: { input: { ops: [{ op: "trim", itemId: "item-7", edge: "end" }] } },
       });
       expect(ended("canvas")).toMatchObject({
         status: "failed",

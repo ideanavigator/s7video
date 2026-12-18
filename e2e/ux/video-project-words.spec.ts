@@ -28,8 +28,10 @@ useFreshHome();
 
 const SIZES = Object.keys(WINDOW_SIZES) as WindowSize[];
 const PROJECT = "Charger reel";
-const PROMPT = "Put my clip on the timeline and cut the long pauses";
+const PROMPT = "Put my clip on the timeline and make it vertical";
 const REPLY = "This turn is a video replay.";
+const SECOND_PROMPT = "Trim the end";
+const SECOND_REPLY = "This second turn is a video replay too.";
 
 const sidebar = (page: Page) => page.getByRole("navigation", { name: "Projects and chats" });
 const recentRows = (page: Page) => sidebar(page).locator("[data-recent-chat]");
@@ -56,22 +58,25 @@ function synthesizeClip(): string {
   ).trim();
 }
 
-/** The folder the app made for a new project: the only one holding a `project.json` by that name. */
-function projectFolder(home: string, title: string): string {
-  const found: string[] = [];
-  const walk = (folder: string, depth: number) => {
-    if (depth > 4) return;
-    for (const entry of NodeFS.readdirSync(folder, { withFileTypes: true })) {
-      if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
-      const path = NodePath.join(folder, entry.name);
-      if (entry.name === title && NodeFS.existsSync(NodePath.join(path, "project.json"))) {
-        found.push(path);
-      } else walk(path, depth + 1);
-    }
-  };
-  walk(home, 0);
-  expect(found, `one "${title}" project folder in the test home`).toHaveLength(1);
-  return found[0]!;
+/** The folder the app made for the new project: the one in `projects/` besides the main one. */
+function projectFolder(home: string): string {
+  const root = NodePath.join(home, "projects");
+  const made = NodeFS.readdirSync(root, { withFileTypes: true }).filter(
+    (entry) => entry.isDirectory() && entry.name !== "e2e-project",
+  );
+  expect(
+    made.map((entry) => entry.name),
+    "one new project folder",
+  ).toHaveLength(1);
+  return NodePath.join(root, made[0]!.name);
+}
+
+/** Opens a collapsed "Made N changes to your video" group, if the expanded turn shows one. */
+async function expandVideoWork(page: Page): Promise<void> {
+  const group = page.getByRole("button", { name: /^Made \d+ changes? to your video/ });
+  if ((await group.count()) > 0 && (await group.last().getAttribute("aria-expanded")) === "false") {
+    await group.last().click();
+  }
 }
 
 test.describe("video project words UX", () => {
@@ -94,36 +99,44 @@ test.describe("video project words UX", () => {
 
     NodeFS.copyFileSync(
       synthesizeClip(),
-      NodePath.join(projectFolder(server.home, PROJECT), "showcase.mp4"),
+      NodePath.join(projectFolder(server.home), "showcase.mp4"),
     );
 
     await page.locator('[data-chat-provider-model-picker="true"]').first().click();
-    await page.getByText("Video showcase", { exact: true }).first().click();
+    await page.getByRole("option", { name: /^Video showcase\b/ }).click();
+    await page.keyboard.press("Escape");
+    await expect(page.locator('[data-chat-provider-model-picker="true"]').first()).toContainText(
+      "Video showcase",
+    );
     await composer(page).click();
     await page.keyboard.type(PROMPT);
     await page.keyboard.press("Enter");
     await expect(page.getByText(REPLY)).toBeVisible({ timeout: 180_000 });
+    await composer(page).click();
+    await page.keyboard.type(SECOND_PROMPT);
+    await page.keyboard.press("Enter");
+    await expect(page.getByText(SECOND_REPLY)).toBeVisible({ timeout: 120_000 });
 
-    // AC-3: the turn's row names what changed, not how long it worked or which files moved.
-    const timeline = page.locator("[data-timeline-root]").first();
+    // AC-3: each turn's row names what changed (and the length change), not time or files.
+    const timeline = page.getByRole("region", { name: "Conversation" });
+    await expect(
+      timeline.getByRole("button", { name: /^Imported showcase\.mp4, then added 1 clip part/ }),
+    ).toBeVisible();
+    const trimFold = timeline.getByRole("button", { name: / · 3 s shorter$/ });
+    await expect(trimFold).toBeVisible();
     await expect(timeline.getByText(/Worked for/)).toHaveCount(0);
     await expect(timeline.getByText(/changed files?/)).toHaveCount(0);
-    await expect(timeline.getByText(/\d+ s shorter/).first()).toBeVisible();
 
-    // AC-4: each tool row that made a version links to it in Versions.
-    await timeline
-      .getByText(/Made \d+ changes? to your video/)
-      .first()
-      .click();
-    const marks = timeline.getByRole("button", { name: /^Open v\d+ in Versions$/ });
-    await expect(marks.first()).toBeVisible();
-    const last = marks.last();
-    const label = (await last.getAttribute("aria-label")) ?? "";
-    const version = /v(\d+)/.exec(label)?.[1];
-    await last.click();
+    // AC-4: the tool row that made v2 links to it in Versions.
+    await trimFold.click();
+    await expandVideoWork(page);
+    const mark = timeline.getByRole("button", { name: "Open v2 in Versions" });
+    await expect(mark).toBeVisible();
+    await expect(timeline.getByRole("button", { name: "Open v1 in Versions" })).toHaveCount(0);
+    await mark.click();
     const versions = page.getByRole("list", { name: "Versions" });
     await expect(versions).toBeVisible();
-    await expect(versions.locator(`[data-version="${version}"]`)).toBeInViewport();
+    await expect(versions.locator('[data-version="2"]')).toBeInViewport();
 
     // AC-5: the chat is named from the prompt.
     await expect(recentRows(page).first()).not.toContainText("showcase.mp4");
@@ -141,9 +154,10 @@ test.describe("video project words UX", () => {
         await recentRows(view).first().click();
         await expect(view.getByText(REPLY)).toBeVisible();
         await view
-          .getByText(/Made \d+ changes? to your video/)
-          .first()
+          .getByRole("region", { name: "Conversation" })
+          .getByRole("button", { name: / · 3 s shorter$/ })
           .click();
+        await expandVideoWork(view);
         await shot(view, "work-log");
 
         await openSettings(view);
@@ -165,6 +179,15 @@ test.describe("video project words UX", () => {
           "false",
         );
         await shot(view, "settings-developer-closed");
+        for (const [page, name] of [
+          ["Assistant", "settings-assistant"],
+          ["Speech model", "settings-speech-model"],
+          ["Storage", "settings-storage"],
+          ["Appearance", "settings-appearance"],
+        ] as const) {
+          await openSettings(view, page);
+          await shot(view, name);
+        }
 
         await settings.getByRole("button", { name: "Developer" }).click();
         await settings.getByRole("switch", { name: "Show developer settings" }).click();
@@ -177,7 +200,8 @@ test.describe("video project words UX", () => {
 
         // AC-6: the switch is remembered across a reload, then put back for the next run.
         await view.reload();
-        await openSettings(view);
+        // The reload reopens Settings at its page, behind the app's splash screen.
+        await expect(settings).toBeVisible({ timeout: 60_000 });
         await settings.getByRole("button", { name: "Developer" }).click();
         const showDeveloper = settings.getByRole("switch", { name: "Show developer settings" });
         await expect(showDeveloper).toBeChecked();

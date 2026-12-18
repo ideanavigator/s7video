@@ -89,7 +89,7 @@ import {
 } from "./MessagesTimeline.logic";
 import { type ThreadFindMatch } from "./threadFind";
 import { useThreadFindNavigation } from "./useThreadFindNavigation";
-import { TooltipScrollDismissArea } from "../ui/tooltip";
+import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "../ui/tooltip";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
@@ -1642,6 +1642,7 @@ function WorkHistorySkeleton() {
 
 function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-fold" }> }) {
   const ctx = use(TimelineRowCtx);
+  const [truncated, setTruncated] = useState(false);
   const { loading, error, toggle } = useDeferredWorkLoading(row, () =>
     ctx.onToggleTurnFold(row.runId),
   );
@@ -1655,13 +1656,25 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
           data-scroll-anchor-ignore
           onClick={toggle}
           aria-busy={loading}
-          className="flex cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+          className="flex min-w-0 cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
         >
-          <span>
-            {row.label}
-            {error ? ` · ${error}` : ""}
-          </span>
-          <MorphIcon className="size-3.5" icon={row.expanded ? ChevronDown : ChevronRight} />
+          {/* A video turn's title can be long: one line, whole in a tooltip when cut (S7V-103). */}
+          <Tooltip>
+            <TooltipTrigger
+              render={<span className="truncate" />}
+              onPointerEnter={(event) =>
+                setTruncated(event.currentTarget.scrollWidth > event.currentTarget.clientWidth)
+              }
+            >
+              {row.label}
+              {error ? ` · ${error}` : ""}
+            </TooltipTrigger>
+            {truncated ? <TooltipPopup side="top">{row.label}</TooltipPopup> : null}
+          </Tooltip>
+          <MorphIcon
+            className="size-3.5 shrink-0"
+            icon={row.expanded ? ChevronDown : ChevronRight}
+          />
         </button>
         <TimelineRowTimestamp
           createdAt={row.createdAt}
