@@ -114,6 +114,16 @@ for (const theme of THEMES) {
       await examples.getByRole("button", { name: "Cut the pauses", exact: true }).click();
       await expect(composer(app)).toHaveText("Cut the pauses");
       await expect(composer(app)).toBeFocused();
+      // The caret lands after the words, and a second chip replaces the first one's words.
+      await app.keyboard.type(" and add music");
+      await expect(composer(app)).toHaveText("Cut the pauses and add music");
+      await examples
+        .getByRole("button", { name: "Put my video on the timeline", exact: true })
+        .click();
+      await examples.getByRole("button", { name: "Add captions", exact: true }).click();
+      await expect(composer(app)).toHaveText("Add captions");
+      await app.keyboard.type(" in yellow");
+      await expect(composer(app)).toHaveText("Add captions in yellow");
       await expect(app.getByText(REPLAY_REPLY)).toHaveCount(0);
 
       // Before any clip: empty states that name a thing to say, and no speech-model notice.
