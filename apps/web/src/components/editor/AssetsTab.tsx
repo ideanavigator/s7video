@@ -30,6 +30,7 @@ import { toastManager } from "../ui/toast";
 import { BROWSER_ADD_MEDIA_HINT } from "./addMediaHint";
 import { formatBytes, ImportDialog, type ImportRequest } from "./ImportDialog";
 import { explanationOf } from "./mediaErrorExplanation";
+import { mediaFileName, useMediaImportByPath } from "./mediaImportByPath";
 import { formatMediaLength, spokenMediaLength } from "./mediaTimecode";
 
 const ROW_HEIGHT = 60;
@@ -286,8 +287,7 @@ const isNotMedia = (file: File) => {
 /** Import, relink and remove for one project; the dialog state lives here. */
 export function useAssetsActions(projectRef: ScopedProjectRef) {
   const { environmentId, projectId } = projectRef;
-  const plan = useAtomCommand(mediaEnvironment.plan, { reportFailure: false });
-  const importMedia = useAtomCommand(mediaEnvironment.importMedia, { reportFailure: false });
+  const byPath = useMediaImportByPath(environmentId);
   const relink = useAtomCommand(mediaEnvironment.relink, { reportFailure: false });
   const readEdit = useAtomCommand(mediaEnvironment.readEdit, { reportFailure: false });
   const applyEdit = useAtomCommand(mediaEnvironment.applyEdit, { reportFailure: false });
@@ -295,12 +295,12 @@ export function useAssetsActions(projectRef: ScopedProjectRef) {
 
   const offerImport = async (paths: ReadonlyArray<string>) => {
     if (paths.length === 0) return;
-    const planned = await plan({ environmentId, input: { projectId, sourcePaths: paths } });
-    if (planned._tag === "Failure") {
+    const planned = await byPath.plan(projectId, paths);
+    if (planned._tag === "failed") {
       toastManager.add({
         type: "error",
         title: "Couldn't add media",
-        description: explanationOf(planned),
+        description: planned.message,
       });
       return;
     }
@@ -310,15 +310,13 @@ export function useAssetsActions(projectRef: ScopedProjectRef) {
   const confirmImport = async (mode: MediaImportMode) => {
     const paths = request?.paths ?? [];
     setRequest(null);
-    for (const sourcePath of paths) {
-      const result = await importMedia({ environmentId, input: { projectId, sourcePath, mode } });
-      if (result._tag === "Failure") {
-        toastManager.add({
-          type: "error",
-          title: `Couldn't add ${sourcePath.split(/[\\/]/u).at(-1)}`,
-          description: explanationOf(result),
-        });
-      }
+    const { failed } = await byPath.importAll(projectId, paths, mode);
+    for (const { sourcePath, message } of failed) {
+      toastManager.add({
+        type: "error",
+        title: `Couldn't add ${mediaFileName(sourcePath)}`,
+        description: message,
+      });
     }
   };
 

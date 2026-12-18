@@ -5,7 +5,7 @@ import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 
 import { mediaEnvironment } from "../../state/media";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { explanationOf } from "../editor/mediaErrorExplanation";
+import { useMediaImportByPath } from "../editor/mediaImportByPath";
 import { toastManager } from "../ui/toast";
 
 type DroppedKind = "video" | "audio" | "other";
@@ -27,8 +27,7 @@ export function useChatMediaImport(
   projectId: ProjectId | null,
   onFirstMedia?: (projectId: ProjectId) => void,
 ) {
-  const plan = useAtomCommand(mediaEnvironment.plan, { reportFailure: false });
-  const importMedia = useAtomCommand(mediaEnvironment.importMedia, { reportFailure: false });
+  const byPath = useMediaImportByPath(environmentId);
   const readEdit = useAtomCommand(mediaEnvironment.readEdit, { reportFailure: false });
 
   const hasNoMedia = async (projectId: ProjectId) => {
@@ -43,8 +42,8 @@ export function useChatMediaImport(
     sourcePath: string,
     mode: MediaImportMode,
   ): Promise<boolean> => {
-    const result = await importMedia({ environmentId, input: { projectId, sourcePath, mode } });
-    if (result._tag === "Success") return true;
+    const result = await byPath.importOne(projectId, sourcePath, mode);
+    if (result._tag === "done") return true;
     const close = () => toastManager.close(id);
     const id = toastManager.add({
       type: "error",
@@ -52,8 +51,8 @@ export function useChatMediaImport(
       // Audio stays attached for the agent; video does not, so say which.
       description:
         droppedMediaKind(file) === "audio"
-          ? `${explanationOf(result)} It's still attached to your message.`
-          : explanationOf(result),
+          ? `${result.message} It's still attached to your message.`
+          : result.message,
       // Stays until closed: a failed video is not in the message either.
       timeout: 0,
       actionProps: {
@@ -86,9 +85,9 @@ export function useChatMediaImport(
     if (projectId === null || media.length === 0 || paths.some((path) => path === "")) {
       return [...files];
     }
-    const planned = await plan({ environmentId, input: { projectId, sourcePaths: paths } });
+    const planned = await byPath.plan(projectId, paths);
     // Not a video project, or a server on another machine that cannot see these paths.
-    if (planned._tag === "Failure") return [...files];
+    if (planned._tag === "failed") return [...files];
     const firstMedia = await hasNoMedia(projectId);
     let added = 0;
     for (const [index, file] of media.entries()) {

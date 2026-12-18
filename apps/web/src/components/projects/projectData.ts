@@ -5,7 +5,7 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { getThreadSortTimestamp } from "@t3tools/client-runtime/state/thread-sort";
-import type { ScopedProjectRef } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ScopedProjectRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 
 import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
@@ -18,10 +18,8 @@ import {
   useQuietThreadShells,
 } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
-import { mediaEnvironment } from "../../state/media";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { type Loadable, useVideoProjectSummaries } from "../../state/videoProjects";
-import { explanationOf } from "../editor/mediaErrorExplanation";
+import { mediaFileName, useMediaImportByPath } from "../editor/mediaImportByPath";
 import { projectKeyOf, selectChats } from "../sidebar/EditorSidebar.logic";
 import { toastManager } from "../ui/toast";
 import { buildProjectCards, type ProjectCard } from "./projects.logic";
@@ -123,43 +121,32 @@ export function useOpenProjectEditor() {
   };
 }
 
-const fileName = (path: string) => path.split(/[\\/]/u).at(-1) ?? path;
-
 /**
  * Brings footage into a project's Media by path (desktop only). A file that can't be added says
  * why and leaves the project as it is; the editor can add it again in the chat.
  */
-export function useImportFootage() {
-  const plan = useAtomCommand(mediaEnvironment.plan, { reportFailure: false });
-  const importMedia = useAtomCommand(mediaEnvironment.importMedia, { reportFailure: false });
-  return async (projectRef: ScopedProjectRef, paths: ReadonlyArray<string>) => {
+export function useImportFootage(environmentId: EnvironmentId) {
+  const byPath = useMediaImportByPath(environmentId);
+  return async (projectId: ProjectId, paths: ReadonlyArray<string>) => {
     if (paths.length === 0) return;
-    const planned = await plan({
-      environmentId: projectRef.environmentId,
-      input: { projectId: projectRef.projectId, sourcePaths: [...paths] },
-    });
-    if (planned._tag === "Failure") {
+    const planned = await byPath.plan(projectId, paths);
+    if (planned._tag === "failed") {
       toastManager.add({
         type: "error",
         title: "Couldn't add your footage",
-        description: `${explanationOf(planned)} Your project is ready; add the footage in the chat.`,
+        description: `${planned.message} Your project is ready; add the footage in the chat.`,
         timeout: 0,
       });
       return;
     }
-    for (const sourcePath of paths) {
-      const result = await importMedia({
-        environmentId: projectRef.environmentId,
-        input: { projectId: projectRef.projectId, sourcePath, mode: planned.value.suggestedMode },
+    const { failed } = await byPath.importAll(projectId, paths, planned.value.suggestedMode);
+    for (const { sourcePath, message } of failed) {
+      toastManager.add({
+        type: "error",
+        title: `Couldn't add ${mediaFileName(sourcePath)} to Media`,
+        description: `${message} Your project is ready; add the file in the chat.`,
+        timeout: 0,
       });
-      if (result._tag === "Failure") {
-        toastManager.add({
-          type: "error",
-          title: `Couldn't add ${fileName(sourcePath)} to Media`,
-          description: `${explanationOf(result)} Your project is ready; add the file in the chat.`,
-          timeout: 0,
-        });
-      }
     }
   };
 }
