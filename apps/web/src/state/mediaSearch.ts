@@ -72,7 +72,12 @@ export function useMediaSearch(input: {
   let scope: Record<string, ProjectId[]> | null = null;
   if (within !== null) {
     const byEnvironment: Record<string, ProjectId[]> = {};
-    for (const ref of within) (byEnvironment[ref.environmentId] ??= []).push(ref.projectId);
+    for (const ref of within) {
+      byEnvironment[ref.environmentId] = [
+        ...(byEnvironment[ref.environmentId] ?? []),
+        ref.projectId,
+      ];
+    }
     scope = byEnvironment;
   }
   const environmentIds = [...input.environmentIds]
