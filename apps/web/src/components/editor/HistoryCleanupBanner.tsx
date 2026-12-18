@@ -43,6 +43,7 @@ export function HistoryCleanupBanner(props: {
   const cleanup = props.snapshot?.cleanup;
   // Set by this question's own buttons: when it goes, focus it held moves on (S7V-108).
   const handOn = useRef(false);
+  const removeAllButton = useRef<HTMLButtonElement>(null);
   const asking = cleanup !== undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus, outside React, on from the question the user's answer took away
   useEffect(() => {
@@ -132,6 +133,7 @@ export function HistoryCleanupBanner(props: {
             <Button
               size="compact"
               variant="outline"
+              ref={removeAllButton}
               disabled={busy}
               onClick={() => void openRemoveAll()}
             >
@@ -149,8 +151,15 @@ export function HistoryCleanupBanner(props: {
           if (!open && !busy) setConfirm(null);
         }}
       >
-        {/* After "Remove all" the question may already be gone: its hand-off places focus. */}
-        <AlertDialogPopup finalFocus={() => !handOn.current}>
+        {/*
+          Back to the button that opened it, never an earlier popup's; with the question gone,
+          its hand-off places focus.
+        */}
+        <AlertDialogPopup
+          finalFocus={() =>
+            removeAllButton.current?.isConnected === true ? removeAllButton.current : false
+          }
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>Remove all old versions?</AlertDialogTitle>
             <AlertDialogDescription>

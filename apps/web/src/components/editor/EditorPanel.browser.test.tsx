@@ -566,6 +566,38 @@ describe("EditorPanel", () => {
       await act(() => vi.runOnlyPendingTimers());
       expect(document.activeElement).toBe(document.body);
     });
+
+    it("returns focus to Remove all when the question stays after a clean", async () => {
+      // Kept tagged and exported versions can leave the question up after either clean.
+      withCleanup({ versions: 120, bytes: 1024 * 1024 });
+      const freed = { removedVersions: 40, removedSteps: 40, freedBytes: 1024 * 1024 };
+      commands.historyClean.mockReset();
+      commands.historyClean.mockResolvedValue({ _tag: "Success", value: freed });
+      await using screen = await renderPanel(TALL_PX);
+      const removeAll = screen.getByRole("button", { name: "Remove all old versions" });
+      const confirmation = screen.getByRole("alertdialog");
+      // "Keep recent" leaves it up; then the confirmation is opened and closed with Escape.
+      (await screen.getByRole("button", { name: "Keep recent" }).findElement()).focus();
+      await userEvent.keyboard("{Enter}");
+      withCleanup({ versions: 80, bytes: 1024 * 1024 });
+      await screen.rerender(panel());
+      (await removeAll.findElement()).focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(confirmation).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(confirmation).not.toBeInTheDocument();
+      await expect.poll(() => document.activeElement).toBe(removeAll.element());
+      // "Remove all" succeeds and the question stays: focus is back on its button too.
+      await userEvent.keyboard("{Enter}");
+      const confirm = screen.getByRole("button", { name: "Remove all", exact: true });
+      await expect.element(confirm).toBeEnabled();
+      (await confirm.findElement()).focus();
+      await userEvent.keyboard("{Enter}");
+      withCleanup({ versions: 60, bytes: 1024 * 1024 });
+      await screen.rerender(panel());
+      await expect.element(confirmation).not.toBeInTheDocument();
+      await expect.poll(() => document.activeElement).toBe(removeAll.element());
+    });
   });
 
   it("plays the edit with Export in the header", async () => {
