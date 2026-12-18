@@ -449,6 +449,33 @@ describe("history cleanup", () => {
     ),
   );
 
+  // S7V-108: the Editor's snapshot fold must let this same-revision snapshot through.
+  it.effect("publishes not now to subscribers at the same revision", () =>
+    withProject((project) =>
+      Effect.gen(function* () {
+        const { edits, projectId } = project;
+        yield* makeChanges(project, 55);
+        const seen: Array<EditSnapshot> = [];
+        const first = yield* Deferred.make<void>();
+        const fiber = yield* edits.subscribe(projectId).pipe(
+          Stream.take(2),
+          Stream.runForEach((snapshot) =>
+            Effect.sync(() => seen.push(snapshot)).pipe(
+              Effect.andThen(Deferred.succeed(first, undefined)),
+            ),
+          ),
+          Effect.forkChild,
+        );
+        yield* Deferred.await(first);
+        assert.isDefined(seen[0]!.cleanup);
+        yield* edits.dismissCleanup(projectId);
+        yield* Fiber.join(fiber);
+        assert.strictEqual(seen[1]!.revision, seen[0]!.revision);
+        assert.isUndefined(seen[1]!.cleanup);
+      }),
+    ),
+  );
+
   it.effect("cleanup never touches edit, project or media files", () =>
     withProject((project) =>
       Effect.gen(function* () {

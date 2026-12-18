@@ -292,6 +292,8 @@ from; the per-ticket entries and how this file is compiled are in
 - In a video project the assistant edits your video only through the editing tools, so every
   change is a version you can undo, and it says in one sentence what any other command did. It
   keeps its full power to run commands. (S7V-096)
+- "Not now" on the old-versions message hides it straight away, instead of after a reload.
+  (S7V-108)
 
 ### Security
 

@@ -35,22 +35,59 @@ const snapshot = (revision: number): EditSnapshot => ({
 });
 
 describe("editStore applies subscribed revisions in order", () => {
-  it("passes newer revisions and ignores stale ones", () => {
-    let shown = -1;
-    const passed: number[] = [];
-    for (const revision of [0, 2, 1, 2, 3]) {
-      const [next, emitted] = acceptNewerSnapshot(shown, snapshot(revision));
+  const fold = (snapshots: ReadonlyArray<EditSnapshot>) => {
+    let shown: EditSnapshot | null = null;
+    const passed: EditSnapshot[] = [];
+    for (const entry of snapshots) {
+      const [next, emitted] = acceptNewerSnapshot(shown, entry);
       shown = next;
-      passed.push(...emitted.map((entry) => entry.revision));
+      passed.push(...emitted);
     }
-    expect(passed).toEqual([0, 2, 3]);
-    expect(shown).toBe(3);
+    return { shown, passed };
+  };
+
+  it("passes newer revisions and ignores stale ones", () => {
+    const { shown, passed } = fold([0, 2, 1, 2, 3].map(snapshot));
+    expect(passed.map((entry) => entry.revision)).toEqual([0, 2, 3]);
+    expect(shown?.revision).toBe(3);
   });
 
   it("passes a refusal notice at the shown revision, but not an older one", () => {
     const notice = (revision: number) => ({ ...snapshot(revision), notice: "Not kept." });
-    expect(acceptNewerSnapshot(3, notice(3))).toEqual([3, [notice(3)]]);
-    expect(acceptNewerSnapshot(3, notice(2))).toEqual([3, []]);
+    expect(acceptNewerSnapshot(snapshot(3), notice(3))).toEqual([notice(3), [notice(3)]]);
+    expect(acceptNewerSnapshot(snapshot(3), notice(2))).toEqual([snapshot(3), []]);
+  });
+
+  // S7V-108: "Not now" on the old-versions question changes the snapshot, not the revision.
+  it("passes a same-revision snapshot that changes the old-versions question", () => {
+    const asking = { ...snapshot(4), cleanup: { versions: 62, bytes: 18_000_000 } };
+    const dismissed = snapshot(4);
+    expect(fold([asking, dismissed]).passed).toEqual([asking, dismissed]);
+    // Asked again (the count changed) at the same revision.
+    const again = { ...asking, cleanup: { versions: 112, bytes: 18_000_000 } };
+    expect(fold([asking, again]).passed).toEqual([asking, again]);
+  });
+
+  it("passes a same-revision snapshot that changes undo, redo or the version number", () => {
+    const base = { ...snapshot(4), version: 9 };
+    for (const changed of [
+      { ...base, canUndo: false },
+      { ...base, canRedo: true },
+      { ...base, version: 10 },
+    ]) {
+      expect(fold([base, changed]).passed).toEqual([base, changed]);
+    }
+  });
+
+  it("drops a same-revision repeat that changes nothing shown", () => {
+    const asking = { ...snapshot(4), cleanup: { versions: 62, bytes: 18_000_000 } };
+    expect(fold([asking, { ...asking }]).passed).toEqual([asking]);
+  });
+
+  it("still drops an older snapshot, even one that changes the question", () => {
+    const shown = snapshot(5);
+    const older = { ...snapshot(4), cleanup: { versions: 62, bytes: 18_000_000 } };
+    expect(acceptNewerSnapshot(shown, older)).toEqual([shown, []]);
   });
 });
 
