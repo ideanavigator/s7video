@@ -54,15 +54,21 @@ const SIGN_IN_THREAD_ID = ThreadId.make("editor-setup-claude-sign-in");
 
 type Phase =
   | { readonly _tag: "idle" }
-  /** The command is on its way into a new hidden terminal; `attached` once it's typed. */
+  /**
+   * The command is on its way into a new hidden terminal; `attached` once it's typed. Once Claude
+   * has asked for a code, the field stays for the rest of the run.
+   */
   | {
       readonly _tag: "running";
       readonly run: ClaudeRun;
       readonly terminalId: string;
       readonly attached: boolean;
-      readonly codesSent: number;
+      readonly codePromptSeen: boolean;
+      readonly codeSent: boolean;
     }
   | { readonly _tag: "finishing"; readonly run: ClaudeRun }
+  /** The refresh said Claude is signed in; the pushed status the card renders from follows. */
+  | { readonly _tag: "signedIn" }
   | { readonly _tag: "failed"; readonly run: ClaudeRun | "start"; readonly details: string };
 
 const FAILED: Record<ClaudeRun | "start", string> = {
@@ -89,8 +95,10 @@ export function ClaudeCard(props: {
   const [phase, setPhase] = useState<Phase>({ _tag: "idle" });
   const [code, setCode] = useState("");
   const started = useRef(false);
-  // The terminal to close if the editor leaves the step mid-run.
-  const openTerminalId = useRef<string | null>(null);
+  // Cancel, Try again and leaving the step move the token on; a run that finds it moved after an
+  // await closes its own terminal and stops, so no hidden session outlives the run that wanted it.
+  const runToken = useRef(0);
+  const ownTerminalId = useRef<string | null>(null);
 
   const attachInput =
     phase._tag === "running" && phase.attached && serverConfig !== null
@@ -105,7 +113,7 @@ export function ClaudeCard(props: {
   const output = attachInput === null ? "" : terminalOutputText(session.output);
 
   const close = (terminalId: string) => {
-    if (openTerminalId.current === terminalId) openTerminalId.current = null;
+    if (ownTerminalId.current === terminalId) ownTerminalId.current = null;
     if (!readEnvironmentScope(environmentId, AuthTerminalOperateScope)) return;
     void closeTerminal({
       environmentId,
@@ -113,64 +121,90 @@ export function ClaudeCard(props: {
     });
   };
 
-  const start = async (run: ClaudeRun) => {
+  /** Ends the current run, if any: later awaits in it see a new token and stop. */
+  const stop = () => {
+    runToken.current += 1;
+    if (ownTerminalId.current !== null) close(ownTerminalId.current);
+    return runToken.current;
+  };
+
+  const start = async (run: ClaudeRun, claude: ServerProvider | undefined) => {
+    const token = stop();
+    const current = () => runToken.current === token;
     if (serverConfig === null || !readEnvironmentScope(environmentId, AuthTerminalOperateScope)) {
       setPhase({ _tag: "failed", run: "start", details: "" });
       return;
     }
     const os = serverConfig.environment.platform.os;
     const command =
-      run === "signIn" && provider !== undefined
+      run === "signIn" && claude !== undefined
         ? claudeSubscriptionLogin(
-            resolveOnboardingProviderLoginCommand(provider, serverConfig.settings, os),
+            resolveOnboardingProviderLoginCommand(claude, serverConfig.settings, os),
           )
         : resolveOnboardingProviderInstallCommand("claudeAgent", os);
     const terminalId = `editor-setup-claude-${randomUUID()}`;
+    ownTerminalId.current = terminalId;
     started.current = false;
     setCode("");
-    setPhase({ _tag: "running", run, terminalId, attached: false, codesSent: 0 });
-    const opened = await openTerminal({
-      environmentId,
-      input: {
-        threadId: SIGN_IN_THREAD_ID,
-        terminalId,
-        cwd: serverConfig.cwd,
-        ...(provider === undefined ? {} : { providerInstanceId: provider.instanceId }),
-      },
+    setPhase({
+      _tag: "running",
+      run,
+      terminalId,
+      attached: false,
+      codePromptSeen: false,
+      codeSent: false,
     });
+    const target = {
+      threadId: SIGN_IN_THREAD_ID,
+      terminalId,
+      cwd: serverConfig.cwd,
+      ...(claude === undefined ? {} : { providerInstanceId: claude.instanceId }),
+    };
+    const opened = await openTerminal({ environmentId, input: target });
+    if (!current()) {
+      // The close sent when the run was stopped may have reached the server before the open did.
+      if (opened._tag === "Success") close(terminalId);
+      return;
+    }
     if (opened._tag !== "Success") {
+      ownTerminalId.current = null;
       setPhase({ _tag: "failed", run: "start", details: "" });
       return;
     }
-    openTerminalId.current = terminalId;
     const wrote = await writeTerminal({
       environmentId,
       input: { threadId: SIGN_IN_THREAD_ID, terminalId, data: hiddenRunInput(command) },
     });
+    if (!current()) return;
     if (wrote._tag !== "Success") {
       close(terminalId);
       setPhase({ _tag: "failed", run: "start", details: "" });
       return;
     }
-    setPhase((current) =>
-      current._tag === "running" && current.terminalId === terminalId
-        ? { ...current, attached: true }
-        : current,
+    setPhase((now) =>
+      now._tag === "running" && now.terminalId === terminalId ? { ...now, attached: true } : now,
     );
   };
 
-  /** The hidden shell ended: read Claude's status again and say how it went. */
+  /**
+   * The hidden shell ended: ask for Claude's status and say how it went. The refresh answers with
+   * the new status; the pushed copy the card renders from comes a little later.
+   */
   const finish = async (run: ClaudeRun, terminalId: string, details: string) => {
+    const token = runToken.current;
     close(terminalId);
     setPhase({ _tag: "finishing", run });
-    await refreshProviders({ environmentId, input: {} });
-    const now = selectOnboardingProvidersByDriver(
-      appAtomRegistry.get(serverEnvironment.providersValueAtom(environmentId)),
-    ).get(CLAUDE);
+    const refreshed = await refreshProviders({ environmentId, input: {} });
+    if (runToken.current !== token) return;
+    const providers =
+      refreshed._tag === "Success"
+        ? refreshed.value.providers
+        : appAtomRegistry.get(serverEnvironment.providersValueAtom(environmentId));
+    const now = selectOnboardingProvidersByDriver(providers).get(CLAUDE);
     if (getOnboardingProviderState(now) === "ready") {
-      setPhase({ _tag: "idle" });
+      setPhase({ _tag: "signedIn" });
     } else if (run === "install" && now?.installed === true) {
-      await start("signIn");
+      await start("signIn", now);
     } else {
       setPhase({ _tag: "failed", run, details });
     }
@@ -186,19 +220,26 @@ export function ClaudeCard(props: {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Only a status change can end the run; output and phase are read as they are then.
   }, [session.status]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes a sign-in still running in a hidden terminal when the card goes away
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends a sign-in still running in a hidden terminal when the card goes away
   useEffect(
     () => () => {
-      if (openTerminalId.current !== null) close(openTerminalId.current);
+      stop();
     },
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Runs once on unmount; the ref holds the terminal open at that time.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Runs once on unmount; the refs hold the run at that time.
     [],
   );
 
+  // Claude asked for a code: keep the field for the rest of the run, whatever later output does.
+  if (phase._tag === "running" && !phase.codePromptSeen && codePromptCount(output) > 0) {
+    setPhase({ ...phase, codePromptSeen: true });
+  }
+
   const state = getOnboardingProviderState(provider);
-  const ready = state === "ready";
+  const ready = state === "ready" || phase._tag === "signedIn";
   const running = phase._tag === "running" || phase._tag === "finishing";
-  const waitingForCode = phase._tag === "running" && codePromptCount(output) > phase.codesSent;
+  const askingForCode = phase._tag === "running" && phase.codePromptSeen;
+  const waitingForCode = askingForCode && !phase.codeSent;
+  const checkingCode = askingForCode && phase.codeSent;
   const details =
     phase._tag === "running" ? plainRunText(output) : phase._tag === "failed" ? phase.details : "";
 
@@ -210,9 +251,9 @@ export function ClaudeCard(props: {
         ? "Installing Claude… this takes about a minute."
         : waitingForCode
           ? "Your browser shows a code. Paste it here to finish signing in."
-          : phase._tag === "running"
+          : phase._tag === "running" && !checkingCode
             ? "Opening your browser to sign in to Claude…"
-            : phase._tag === "finishing"
+            : phase._tag === "finishing" || checkingCode
               ? "Checking your sign-in…"
               : phase._tag === "failed"
                 ? FAILED[phase.run]
@@ -231,7 +272,7 @@ export function ClaudeCard(props: {
       },
     });
     setCode("");
-    setPhase({ ...phase, codesSent: codePromptCount(output) });
+    setPhase({ ...phase, codeSent: true });
   };
 
   return (
@@ -253,32 +294,31 @@ export function ClaudeCard(props: {
             <CheckIcon aria-hidden className="size-3.5" />
             Ready
           </span>
-        ) : phase._tag === "running" ? (
+        ) : phase._tag === "running" || phase._tag === "finishing" ? (
           <Button
             size="sm"
             variant="ghost-muted"
             onClick={() => {
-              close(phase.terminalId);
+              stop();
               setPhase({ _tag: "idle" });
             }}
           >
             Cancel
           </Button>
-        ) : phase._tag === "finishing" || (state === "checking" && phase._tag === "idle") ? null : (
+        ) : state === "checking" && phase._tag === "idle" ? null : (
           <Button
             size="sm"
-            variant="outline"
             disabled={!props.canSignIn}
             onClick={() => {
               if (provider !== undefined && !provider.enabled) props.onEnable();
-              void start(claudeRunFor(provider));
+              void start(claudeRunFor(provider), provider);
             }}
           >
             {phase._tag === "failed" ? "Try again" : "Continue with Claude"}
           </Button>
         )}
       </div>
-      {waitingForCode && !ready ? (
+      {askingForCode && !ready ? (
         <form
           className="mt-3 flex gap-2"
           onSubmit={(event) => {
@@ -291,7 +331,13 @@ export function ClaudeCard(props: {
             placeholder="Paste the code"
             value={code}
             autoFocus
-            onValueChange={setCode}
+            onValueChange={(value) => {
+              setCode(value);
+              // A second code, if the first was wrong, goes back to waiting for it.
+              if (phase._tag === "running" && phase.codeSent) {
+                setPhase({ ...phase, codeSent: false });
+              }
+            }}
           />
           <Button type="submit" size="sm" disabled={code.trim().length === 0}>
             Finish sign-in
@@ -302,7 +348,8 @@ export function ClaudeCard(props: {
         <Collapsible className="mt-2">
           <CollapsibleTrigger className="group flex items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
             <ChevronRightIcon aria-hidden className="size-3 group-data-panel-open:rotate-90" />
-            Show details
+            <span className="group-data-panel-open:hidden">Show details</span>
+            <span className="hidden group-data-panel-open:inline">Hide details</span>
           </CollapsibleTrigger>
           <CollapsiblePanel>
             <pre
