@@ -73,15 +73,32 @@ const install = (phase: ProviderInstallState["phase"], message: string | null = 
     message,
   }) as ProviderInstallState;
 
-const auth = (phase: ProviderAuthState["phase"], authorizationUrl: string | null = null) =>
+const auth = (
+  phase: ProviderAuthState["phase"],
+  authorizationUrl: string | null = null,
+  message: string | null = null,
+) =>
   ({
     instanceId: CODEX,
     phase,
     flowId: null,
     authorizationUrl,
     expiresAt: null,
-    message: null,
+    message,
   }) as ProviderAuthState;
+
+/** Sentences the server sends, word for word (`CodexInstallation.ts`, `providerAuthFlow.ts`, `CodexChatGptAuth.ts`). */
+const SERVER_INSTALL_FAILURES = [
+  "The Codex download was interrupted. Check your internet connection, then retry installation.",
+  "Could not install Codex. Check disk space and directory access, then try again.",
+  "The Codex download timed out. Retry installation.",
+  "Could not unpack or start the downloaded Codex package.",
+];
+const SERVER_SIGN_IN_FAILURES = [
+  "Could not start the local sign-in callback. Try again.",
+  "Signed in with ChatGPT, but token sharing is disabled. Sign in again and enable token sharing, or use another provider.",
+  "ChatGPT sign-in was declined. Sign in again when you are ready.",
+];
 
 function environment() {
   const streams = {
@@ -162,15 +179,40 @@ describe("Set-up's ChatGPT card", () => {
       expectPlainWords();
     }
 
-    Queue.offerUnsafe(
-      streams.install!,
-      install("failed", "The download stopped. Check your connection and try again."),
-    );
     const alert = chatGptCard().getByRole("alert");
-    await expect.poll(() => alert.query()?.textContent).toContain("The download stopped.");
-    // Set-up's own error colour, which reads at 4.5:1 or better in both themes.
-    expect(alert.element().className).toContain("text-destructive-foreground");
+    for (const message of SERVER_INSTALL_FAILURES) {
+      Queue.offerUnsafe(streams.install!, install("failed", message));
+      await expect
+        .poll(() => alert.query()?.textContent)
+        .toBe("ChatGPT couldn't be set up. Check your connection and try again.");
+      // Set-up's own error colour, which reads at 4.5:1 or better in both themes.
+      expect(alert.element().className).toContain("text-destructive-foreground");
+      expectPlainWords();
+      Queue.offerUnsafe(streams.install!, install("idle"));
+      await expect.poll(() => alert.query()).toBeNull();
+    }
+  });
+
+  it("should say sign-in didn't finish instead of the server's sentence", async () => {
+    const { fake, streams } = environment();
+    using _environment = fake;
+    await using _app = await openAssistantStep();
+    await expect.poll(() => streams.auth).not.toBeNull();
+
+    Queue.offerUnsafe(streams.auth!, auth("verifying", null, "Checking provider sign-in."));
+    await expect.element(chatGptCard().getByText("Checking your sign-in…")).toBeVisible();
     expectPlainWords();
+
+    for (const message of SERVER_SIGN_IN_FAILURES) {
+      Queue.offerUnsafe(streams.auth!, auth("failed", null, message));
+      await expect
+        .element(chatGptCard().getByText("Sign-in didn't finish. Try again.", { exact: true }))
+        .toBeVisible();
+      expect(chatGptCard().element().textContent).not.toContain(message);
+      expectPlainWords();
+      Queue.offerUnsafe(streams.auth!, auth("idle"));
+      await expect.element(chatGptCard().getByText("Sign in once in your browser.")).toBeVisible();
+    }
   });
 
   it("should explain the paste-the-address fallback without coding words", async () => {
@@ -188,9 +230,9 @@ describe("Set-up's ChatGPT card", () => {
         ),
       )
       .toBeVisible();
-    await expect
-      .element(chatGptCard().getByRole("textbox", { name: "Address from your browser" }))
-      .toBeVisible();
+    const field = chatGptCard().getByRole("textbox", { name: "Address from your browser" });
+    await expect.element(field).toBeVisible();
+    expect(field.element().getAttribute("placeholder")).toBe("Paste the address");
     expectPlainWords();
   });
 });

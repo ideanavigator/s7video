@@ -346,7 +346,7 @@ export function ClaudeCard(props: {
       ) : null}
       {details.length > 0 && !ready ? (
         <Collapsible className="mt-2">
-          <CollapsibleTrigger className="group flex items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+          <CollapsibleTrigger className="group -mx-1.5 flex min-h-7 items-center gap-1 rounded-sm px-1.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
             <ChevronRightIcon aria-hidden className="size-3 group-data-panel-open:rotate-90" />
             <span className="group-data-panel-open:hidden">Show details</span>
             <span className="hidden group-data-panel-open:inline">Hide details</span>

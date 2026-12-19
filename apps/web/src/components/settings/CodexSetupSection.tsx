@@ -449,7 +449,9 @@ function ManagedCodexSetup({
   ) {
     setError(
       handoffQuery.data?.phase === "auth"
-        ? (handoffQuery.data.state.message ?? "ChatGPT sign-in could not finish. Try again.")
+        ? editorWording
+          ? EDITOR_SIGN_IN_FAILED
+          : (handoffQuery.data.state.message ?? "ChatGPT sign-in could not finish. Try again.")
         : "ChatGPT sign-in on the primary environment was interrupted. Try again.",
     );
     setHandoff(null);
@@ -488,6 +490,7 @@ function ManagedCodexSetup({
       }
     } catch {
       setError(words.handBackFailed);
+      if (editorWording) setCallbackHelpOpen(true);
     }
   };
 
@@ -634,6 +637,8 @@ function ManagedCodexSetup({
   ) : authActive || auth?.phase === "failed" || auth?.phase === "cancelled" ? (
     auth?.phase === "waiting" && requestedAccountEmail ? (
       `Continue as ${requestedAccountEmail} on OpenAI.`
+    ) : editorWording ? (
+      editorSignInLine(auth?.phase, finishingSignIn)
     ) : (
       (auth?.message ?? "Finish signing in in your browser.")
     )
@@ -726,7 +731,7 @@ function ManagedCodexSetup({
               aria-label={words.pasteLabel}
               type="password"
               autoComplete="off"
-              placeholder="Paste the URL from the sign-in tab"
+              placeholder={words.pastePlaceholder}
               value={callbackUrl}
               maxLength={16_384}
               disabled={pending || readOnly}
@@ -802,7 +807,9 @@ function ManagedCodexSetup({
   );
 
   const logoutWarning =
-    auth?.phase === "idle" && auth.message?.startsWith("Signed out locally.") ? auth.message : null;
+    !editorWording && auth?.phase === "idle" && auth.message?.startsWith("Signed out locally.")
+      ? auth.message
+      : null;
 
   if (presentation === "onboarding") {
     const setupError =
@@ -811,7 +818,9 @@ function ManagedCodexSetup({
       (authQuery.error || installQuery.error
         ? words.statusUnreadable
         : installation?.phase === "failed"
-          ? installation.message
+          ? editorWording
+            ? EDITOR_INSTALL_FAILED
+            : installation.message
           : null);
     return (
       <>
@@ -1148,18 +1157,31 @@ const T3_WORDS = {
   checking: "Checking Codex.",
   pasteHelp: `If sign-in doesn't return to ${BRAND.app.productName}, paste the URL from the final localhost page.`,
   pasteLabel: "ChatGPT sign-in redirect URL",
+  pastePlaceholder: "Paste the URL from the sign-in tab",
   statusUnreadable: "Could not read setup status. Reconnect and try again.",
 };
 const EDITOR_WORDS: typeof T3_WORDS = {
   setupFailed: "ChatGPT couldn't be set up. Try again.",
-  handBackFailed:
-    "Couldn't finish signing in. Try again, or paste the address from your browser below.",
+  handBackFailed: "Couldn't finish signing in. Try again, or paste the address from your browser.",
   installing: "Getting ChatGPT ready… this takes about a minute.",
   checking: "Getting ChatGPT ready… this takes about a minute.",
   pasteHelp: `If your browser doesn't come back to ${BRAND.app.productName}, copy the address of the last page it showed and paste it here.`,
   pasteLabel: "Address from your browser",
+  pastePlaceholder: "Paste the address",
   statusUnreadable: "Couldn't check your sign-in. Try again.",
 };
+
+/** The server's install and sign-in sentences name Codex and its parts, so set-up says these. */
+const EDITOR_INSTALL_FAILED = "ChatGPT couldn't be set up. Check your connection and try again.";
+const EDITOR_SIGN_IN_FAILED = "Sign-in didn't finish. Try again.";
+const editorSignInLine = (phase: string | undefined, finishing: boolean) =>
+  phase === "failed"
+    ? EDITOR_SIGN_IN_FAILED
+    : phase === "cancelled"
+      ? idleDescription(true)
+      : finishing || phase === "verifying" || phase === "succeeded"
+        ? "Checking your sign-in…"
+        : "Finish signing in in your browser.";
 
 const idleDescription = (editorWording: boolean | undefined) =>
   editorWording ? "Sign in once in your browser." : "Code with your ChatGPT subscription.";

@@ -20,7 +20,7 @@ export const SAMPLE_PROJECT_NAME = "Sample talk";
  * page gives it (author Lane Rasberry, videography by Rabbit Hole Productions, LLC).
  */
 export const SAMPLE_CLIP_CREDIT =
-  "A talk by Jiaxu Zhao. Video by Lane Rasberry, filmed by Rabbit Hole Productions, LLC. Wikimedia Commons, CC BY 4.0.";
+  "A talk by Jiaxu Zhao. Video by Lane Rasberry, filmed by Rabbit Hole Productions, LLC. Wikimedia Commons, CC\u00a0BY\u00a04.0.";
 
 /** Where this copy of the app keeps the sample, or null when it has none. */
 export function useSampleClipPath(environmentId: EnvironmentId): string | null {

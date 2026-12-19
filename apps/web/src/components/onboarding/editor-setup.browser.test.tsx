@@ -73,7 +73,7 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-const SAMPLE_PATH = "/Applications/Editor.app/Contents/Resources/sample/sample-interview.mp4";
+const SAMPLE_PATH = "/Applications/Editor.app/Contents/Resources/sample/sample-talk.mp4";
 const PROJECTS_ROOT = "/Users/editor/Videos/Projects";
 const BRAND_LIBRARY = "brand-kit-9f8e7d" as LibraryId;
 const NEW_PROJECT = fakeProject("project-sample", SAMPLE_PROJECT_NAME, { colour: 2 });
@@ -284,6 +284,22 @@ describe("Editor set-up", () => {
       .toHaveTextContent("No library");
   });
 
+  it("should make a saved role's chip the group's Tab stop", async () => {
+    using _environment = install().environment;
+    freshSettings({ editorRole: "marketer" });
+    const { screen } = await mountApp("/welcome");
+    await using _app = screen;
+    const chips = setup().getByRole("group", { name: "What best describes you? Optional" });
+    await expect
+      .element(chips.getByRole("button", { name: "Marketer", exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
+    expect(
+      [...chips.element().querySelectorAll("button")]
+        .filter((chip) => chip.tabIndex === 0)
+        .map((chip) => chip.textContent),
+    ).toEqual(["Marketer"]);
+  });
+
   it("should keep the command-line agents inside Advanced", async () => {
     using _environment = install().environment;
     freshSettings();
@@ -306,6 +322,10 @@ describe("Editor set-up", () => {
       .getByRole("button", { name: /Advanced: use a command-line agent/ })
       .click();
     await expect.element(setup().getByText("Codex", { exact: true })).toBeVisible();
+    // A 28 px target, like the Advanced line above it.
+    const useCli = setup().getByRole("button", { name: "Use existing CLI" });
+    await expect.element(useCli).toBeVisible();
+    expect(useCli.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(28);
   });
 
   it("should make a library with the chosen files and preset it for the first video", async () => {
@@ -342,13 +362,23 @@ describe("Editor set-up", () => {
     // Remove is a 28 px target.
     const remove = setup().getByRole("button", { name: "Remove Inter.otf" });
     expect(remove.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(28);
+    await remove.hover();
+    await expect.element(page.getByText("Remove Inter.otf")).toBeVisible();
     await remove.click();
     await expect.element(chips.getByText("Inter.otf")).not.toBeInTheDocument();
+    // Focus goes to the next file's Remove, and from the last file to the one before.
+    const removeLast = setup().getByRole("button", { name: "Remove lower-third.mogrt" });
+    expect(document.activeElement).toBe(removeLast.element());
+    await userEvent.keyboard("{Enter}");
+    await expect.element(chips.getByText("lower-third.mogrt")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(
+      setup().getByRole("button", { name: "Remove acme-logo.svg" }).element(),
+    );
 
     await setup().getByRole("button", { name: "Create library" }).click();
     await expect.element(setup().getByText("Start your first video")).toBeVisible();
     expect(calls.libraryCreate).toEqual(["Brand kit"]);
-    expect(calls.addFiles).toEqual([["/Brand/acme-logo.svg", "/Brand/lower-third.mogrt"]]);
+    expect(calls.addFiles).toEqual([["/Brand/acme-logo.svg"]]);
     await expect
       .element(setup().getByRole("combobox", { name: "Library" }))
       .toHaveTextContent("Brand kit");
@@ -440,10 +470,19 @@ describe("Editor set-up", () => {
       .element(setup().getByRole("button", { name: /Drop your footage/ }))
       .toHaveAttribute("aria-pressed", "true");
     // Picked footage can be cleared, and picked again.
-    await setup().getByRole("button", { name: "Clear footage" }).click();
+    const clear = setup().getByRole("button", { name: "Clear footage" });
+    await clear.hover();
+    await expect.element(page.getByText("Clear footage")).toBeVisible();
+    await clear.click();
     await expect
       .element(setup().getByRole("button", { name: /Drop your footage/ }))
       .toHaveAttribute("aria-pressed", "false");
+    // Focus stays on the footage card rather than falling to the page.
+    expect(document.activeElement).toBe(
+      setup()
+        .getByRole("button", { name: /Drop your footage/ })
+        .element(),
+    );
     // The sample's name leaves with the sample; footage takes its place.
     await setup()
       .getByRole("button", { name: /Try a sample clip/ })

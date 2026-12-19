@@ -198,7 +198,7 @@ export function AssistantStep(props: {
                   action={
                     codexCliChosen ? null : (
                       <Button
-                        size="xs"
+                        size="sm"
                         variant="ghost-muted"
                         onClick={() => enable(CODEX, codexInstanceId, { setupMode: "existing" })}
                       >

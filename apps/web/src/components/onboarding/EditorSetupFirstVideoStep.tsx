@@ -8,7 +8,7 @@
  */
 import { type EnvironmentId, VIDEO_PROJECT_NAME_MAX } from "@t3tools/contracts";
 import { FilmIcon, PlayIcon, XIcon } from "lucide-react";
-import { type DragEvent, type ReactNode, useId, useRef, useState } from "react";
+import { type DragEvent, type ReactNode, type Ref, useId, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { useLibraries } from "../../state/videoProjects";
@@ -28,6 +28,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Spinner } from "../ui/spinner";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { type SetupLibrary, SetupStepHeading } from "./EditorSetupParts";
 
 type Source =
@@ -60,6 +61,7 @@ export function FirstVideoStep(props: {
   const [dragging, setDragging] = useState(false);
   const nameInput = useRef<HTMLInputElement>(null);
   const newLibraryInput = useRef<HTMLInputElement>(null);
+  const footageCard = useRef<HTMLButtonElement>(null);
   const canAddFiles = footagePicking.available();
   const libraryList = libraries._tag === "ready" ? libraries.value : [];
   const choice: LibraryChoice =
@@ -147,6 +149,7 @@ export function FirstVideoStep(props: {
       </SetupStepHeading>
       <div className="mt-5 grid grid-cols-2 gap-3">
         <SourceCard
+          ref={footageCard}
           pressed={source._tag === "footage"}
           disabled={busy || !canAddFiles}
           icon={<FilmIcon aria-hidden className="size-5" />}
@@ -168,15 +171,25 @@ export function FirstVideoStep(props: {
           dragging={dragging}
           clear={
             footage.length > 0 && !busy ? (
-              <Button
-                type="button"
-                size="icon-sm"
-                variant="ghost"
-                aria-label="Clear footage"
-                onClick={() => setSource({ _tag: "none" })}
-              >
-                <XIcon />
-              </Button>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label="Clear footage"
+                      onClick={() => {
+                        footageCard.current?.focus();
+                        setSource({ _tag: "none" });
+                      }}
+                    />
+                  }
+                >
+                  <XIcon />
+                </TooltipTrigger>
+                <TooltipPopup>Clear footage</TooltipPopup>
+              </Tooltip>
             ) : null
           }
         />
@@ -281,7 +294,10 @@ export function FirstVideoStep(props: {
   );
 }
 
-function SourceCard(props: {
+function SourceCard({
+  ref,
+  ...props
+}: {
   readonly pressed: boolean;
   readonly disabled: boolean;
   readonly icon: ReactNode;
@@ -294,10 +310,12 @@ function SourceCard(props: {
   readonly dragging?: boolean;
   /** A button that un-picks what the card holds, beside it rather than inside it. */
   readonly clear?: ReactNode;
+  readonly ref?: Ref<HTMLButtonElement>;
 }) {
   return (
     <div className="relative">
       <button
+        ref={ref}
         type="button"
         aria-pressed={props.pressed}
         disabled={props.disabled}

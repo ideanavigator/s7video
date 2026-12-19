@@ -199,7 +199,12 @@ function WelcomeStep(props: { readonly onContinue: () => void }) {
           }
         >
           {ROLES.map((option) => (
-            <Toggle key={option.value} value={option.value}>
+            <Toggle
+              key={option.value}
+              value={option.value}
+              // Base UI's mark for the item that starts as the group's Tab stop, as its Tabs use.
+              data-composite-item-active={role === option.value ? "" : undefined}
+            >
               {role === option.value ? <CheckIcon aria-hidden /> : null}
               {option.label}
             </Toggle>

@@ -271,7 +271,9 @@ describe("Set-up's Claude card", () => {
     await expect.element(claudeCard().getByText("Sign-in didn't finish. Try again.")).toBeVisible();
     // The output stays out of the way until asked for, as plain text.
     expect(claudeCard().getByText("Login interrupted.").query()).toBeNull();
-    await claudeCard().getByRole("button", { name: "Show details" }).click();
+    const showDetails = claudeCard().getByRole("button", { name: "Show details" });
+    expect(showDetails.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(28);
+    await showDetails.click();
     await expect.element(claudeCard().getByText("Login interrupted.")).toBeVisible();
     await expect.element(claudeCard().getByRole("button", { name: "Hide details" })).toBeVisible();
     expectNoTerminal();

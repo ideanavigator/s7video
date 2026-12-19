@@ -29,6 +29,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Spinner } from "../ui/spinner";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { toastManager } from "../ui/toast";
 import { type SetupLibrary, SetupStepHeading } from "./EditorSetupParts";
 
@@ -74,7 +75,16 @@ export function LibraryStep(props: {
   const [name, setName] = useState("");
   const [nameError, setNameError] = useState(false);
   const nameInput = useRef<HTMLInputElement>(null);
+  const dropZone = useRef<HTMLButtonElement>(null);
+  const fileList = useRef<HTMLUListElement>(null);
   const [paths, setPaths] = useState<ReadonlyArray<string>>([]);
+  // Focus goes to the next file's Remove, else the one before, else the drop zone.
+  const remove = (path: string) => {
+    const buttons = [...(fileList.current?.querySelectorAll("button") ?? [])];
+    const index = paths.indexOf(path);
+    (buttons[index + 1] ?? buttons[index - 1] ?? dropZone.current)?.focus();
+    setPaths((current) => current.filter((entry) => entry !== path));
+  };
   const [dragging, setDragging] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -200,6 +210,7 @@ export function LibraryStep(props: {
         </div>
       </div>
       <button
+        ref={dropZone}
         type="button"
         className="mt-4 flex w-full flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-input px-4 py-5 text-center text-sm outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:hover:bg-transparent data-[dragging=true]:bg-accent"
         data-dragging={dragging}
@@ -221,7 +232,7 @@ export function LibraryStep(props: {
         </span>
       </button>
       {paths.length > 0 ? (
-        <ul aria-label="Files to add" className="mt-3 flex flex-wrap gap-2">
+        <ul ref={fileList} aria-label="Files to add" className="mt-3 flex flex-wrap gap-2">
           {paths.map((path) => {
             const Icon = iconFor(path);
             const fileName = mediaFileName(path);
@@ -232,16 +243,23 @@ export function LibraryStep(props: {
               >
                 <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
                 <span className="min-w-0 truncate">{fileName}</span>
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant="ghost-muted"
-                  aria-label={`Remove ${fileName}`}
-                  disabled={busy}
-                  onClick={() => setPaths((current) => current.filter((entry) => entry !== path))}
-                >
-                  <XIcon />
-                </Button>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        type="button"
+                        size="icon-sm"
+                        variant="ghost-muted"
+                        aria-label={`Remove ${fileName}`}
+                        disabled={busy}
+                        onClick={() => remove(path)}
+                      />
+                    }
+                  >
+                    <XIcon />
+                  </TooltipTrigger>
+                  <TooltipPopup>Remove {fileName}</TooltipPopup>
+                </Tooltip>
               </li>
             );
           })}
