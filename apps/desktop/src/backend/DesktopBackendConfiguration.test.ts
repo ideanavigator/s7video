@@ -133,6 +133,8 @@ describe("DesktopBackendConfiguration", () => {
         assert.equal(first.env.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING, "1");
         // Packaged built-in skills sit outside app.asar, where agent CLIs can read them (S7V-048).
         assert.equal(first.env.S7VIDEO_SKILLS_DIR, "/missing/resources/skills");
+        // So does the set-up's sample clip, which the engine reads (S7V-147).
+        assert.equal(first.env.S7VIDEO_SAMPLE_DIR, "/missing/resources/sample");
         // The packaged server runs the bundled engine on its own Python, never uv (S7V-112), with
         // the bundled LGPL FFmpeg helper (S7V-016).
         assert.equal(first.env.S7VIDEO_PACKAGED, "1");

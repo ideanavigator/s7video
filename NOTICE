@@ -44,6 +44,15 @@ Bundled font
   Licensed under the SIL Open Font License, Version 1.1
   (packages/engine/assets/fonts/OFL.txt)
 
+Bundled sample clip
+
+  apps/desktop/resources/sample/sample-talk.mp4, the "Try a sample clip" video in set-up.
+  "WikiConference North America - 2025 - Jiaxu Zhao - Wikipedia's Arbitration Committee" by Lane
+  Rasberry (Bluerasberry), videography by Rabbit Hole Productions, LLC, via Wikimedia Commons
+  (https://commons.wikimedia.org/wiki/File:WikiConference_North_America_-_2025_-_Jiaxu_Zhao_-_Wikipedia%27s_Arbitration_Committee.webm),
+  licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+  Changes: cropped from 1894x1080 to 16:9 and re-encoded to H.264 1280x720 with AAC audio.
+
 Engine Python packages (packages/engine/uv.lock)
 
   OpenTimelineIO 0.18.1 (opentimelineio), used by "Export for editors"

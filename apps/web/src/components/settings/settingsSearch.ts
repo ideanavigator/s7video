@@ -568,6 +568,24 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/general",
     searchTerms: ["notification sound alert completion input approval desktop"],
   },
+  // s7video's set-up (S7V-147): "Your role" on Editing, "Run set-up again" on General, which the
+  // editor build lists under Developer. Neither exists in a code-only build.
+  {
+    id: "your-role",
+    title: "Your role",
+    to: "/settings/editing",
+    editorOnly: true,
+    searchTerms: [
+      "what best describes you editor marketer creative team developer example requests",
+    ],
+  },
+  {
+    id: "run-setup-again",
+    title: "Run set-up again",
+    to: "/settings/general",
+    editorOnly: true,
+    searchTerms: ["welcome onboarding first launch start assistant library sample clip"],
+  },
   {
     id: "in-app-notifications",
     title: "In-app notifications",

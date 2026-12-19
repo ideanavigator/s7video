@@ -24,13 +24,14 @@ const WEIGHT_EXTENSIONS = new Set([
 ]);
 export const WEIGHTS_SIZE_LIMIT = 5 * 1024 * 1024;
 
-// UI sounds the app ships; each is CC0-1.0 and annotated in REUSE.toml. Nothing else may be added
-// here without the same licence record.
+// UI sounds the app ships (CC0-1.0) and the set-up's sample clip (CC-BY-4.0, S7V-147), each
+// annotated in REUSE.toml. Nothing else may be added here without the same licence record.
 export const ALLOWED_MEDIA: ReadonlySet<string> = new Set([
   "apps/web/src/assets/notification-completion.mp3",
   "apps/web/src/assets/notification-input.mp3",
   "apps/web/src/assets/snap-shot-click.mp3",
   "apps/web/src/assets/snap-shot-whoosh.mp3",
+  "apps/desktop/resources/sample/sample-talk.mp4",
 ]);
 
 export interface TrackedFile {

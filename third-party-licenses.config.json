@@ -162,6 +162,23 @@
       ]
     },
     {
+      "bundles": ["desktop"],
+      "license": "CC-BY-4.0",
+      "name": "Sample clip: Wikipedia's Arbitration Committee, by Lane Rasberry",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:WikiConference_North_America_-_2025_-_Jiaxu_Zhao_-_Wikipedia%27s_Arbitration_Committee.webm",
+      "generatedNotices": [
+        {
+          "licenseId": "CC-BY-4.0",
+          "copyrights": [
+            "Copyright (c) 2025 Lane Rasberry (Bluerasberry); videography by Rabbit Hole Productions, LLC"
+          ],
+          "preamble": [
+            "The set-up's sample clip, sample-talk.mp4, is \"WikiConference North America - 2025 - Jiaxu Zhao - Wikipedia's Arbitration Committee\" by Lane Rasberry (Bluerasberry), videography by Rabbit Hole Productions, LLC, via Wikimedia Commons, licensed under CC BY 4.0:\nhttps://commons.wikimedia.org/wiki/File:WikiConference_North_America_-_2025_-_Jiaxu_Zhao_-_Wikipedia%27s_Arbitration_Committee.webm\n\nChanges: cropped from 1894x1080 to 16:9 and re-encoded to H.264 1280x720 with AAC audio."
+          ]
+        }
+      ]
+    },
+    {
       "bundles": ["device-tools"],
       "includeInBundles": ["web"],
       "license": "MIT",

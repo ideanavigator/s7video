@@ -67,6 +67,10 @@ export const SidebarThreadSortOrder = Schema.Literals(["updated_at", "created_at
 export type SidebarThreadSortOrder = typeof SidebarThreadSortOrder.Type;
 const DEFAULT_SIDEBAR_THREAD_SORT_ORDER: SidebarThreadSortOrder = "updated_at";
 
+/** "What best describes you?" in set-up (S7V-147). */
+export const EditorRole = Schema.Literals(["editor", "marketer", "creative-team", "developer"]);
+export type EditorRole = typeof EditorRole.Type;
+
 export const SidebarProjectGroupingMode = Schema.Literals([
   "repository",
   "repository_path",
@@ -478,6 +482,8 @@ export const ClientSettingsSchema = Schema.Struct({
   boringSidebarEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   // The Developer setting (S7V-103): T3 Code's sidebar and chat header in the s7video build (S7V-148).
   showDeveloperSettings: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  // "What best describes you?" from set-up (S7V-147); null until picked. Sets defaults only.
+  editorRole: Schema.NullOr(EditorRole).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   boringSidebarMultilineRows: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
@@ -1813,6 +1819,7 @@ export const ClientSettingsPatch = Schema.Struct({
   showSkillsInSlashMenu: Schema.optionalKey(Schema.Boolean),
   boringSidebarEnabled: Schema.optionalKey(Schema.Boolean),
   showDeveloperSettings: Schema.optionalKey(Schema.Boolean),
+  editorRole: Schema.optionalKey(Schema.NullOr(EditorRole)),
   boringSidebarMultilineRows: Schema.optionalKey(Schema.Boolean),
   threadDetailsUsageEnabled: Schema.optionalKey(Schema.Boolean),
   threadDetailsItems: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),

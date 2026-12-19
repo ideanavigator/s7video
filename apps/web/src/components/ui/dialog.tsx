@@ -11,6 +11,7 @@ import {
   DIALOG_POPUP_CLASS,
 } from "~/components/ui/dialog-styles";
 import { ScrollArea } from "~/components/ui/scroll-area";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
 const ControlledOpenContext = createContext<boolean | undefined>(undefined);
 
@@ -87,12 +88,24 @@ function DialogPopup({
   showCloseButton = true,
   bottomStickOnMobile = true,
   variant = "default",
+  closeTooltip,
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean;
   bottomStickOnMobile?: boolean;
   variant?: "default" | "media";
+  /** Says what closing does, on hover and focus of the close button. */
+  closeTooltip?: string;
 }) {
+  const closeButton = (
+    <DialogPrimitive.Close
+      aria-label="Close"
+      className="absolute end-2 top-2"
+      render={<Button size="icon" variant="ghost" />}
+    >
+      <XIcon />
+    </DialogPrimitive.Close>
+  );
   return (
     <DialogPortal>
       {/* Media opens from inside other overlays (a composer chip, a popover), so it sits above them. */}
@@ -117,15 +130,15 @@ function DialogPopup({
           {...props}
         >
           {children}
-          {showCloseButton && (
-            <DialogPrimitive.Close
-              aria-label="Close"
-              className="absolute end-2 top-2"
-              render={<Button size="icon" variant="ghost" />}
-            >
-              <XIcon />
-            </DialogPrimitive.Close>
-          )}
+          {showCloseButton &&
+            (closeTooltip === undefined ? (
+              closeButton
+            ) : (
+              <Tooltip>
+                <TooltipTrigger render={closeButton} />
+                <TooltipPopup>{closeTooltip}</TooltipPopup>
+              </Tooltip>
+            ))}
         </DialogPrimitive.Popup>
       </DialogViewport>
     </DialogPortal>
