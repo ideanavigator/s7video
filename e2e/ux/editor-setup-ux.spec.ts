@@ -127,7 +127,7 @@ test.describe("editor set-up UX", () => {
       .getByRole("button", { name: /Try a sample clip/ })
       .click();
     await expect(setup(page).getByRole("textbox", { name: "Video name" })).toHaveValue(
-      "Sample interview",
+      "Sample talk",
     );
 
     // AC-5: the chat opens, then the sample shows in Media within 10 s.
@@ -148,7 +148,7 @@ test.describe("editor set-up UX", () => {
     // Set-up is done: the app opens on Projects, with the sample's card.
     await page.goto(`${server.baseUrl}/projects`);
     await expect(page.getByRole("heading", { name: "Projects", level: 1 })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Sample interview" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Sample talk" })).toBeVisible();
     await expect(setup(page)).toBeHidden();
     await context.close();
   });

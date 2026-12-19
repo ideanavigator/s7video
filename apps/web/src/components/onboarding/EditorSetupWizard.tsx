@@ -8,7 +8,7 @@
  */
 import type { EditorRole } from "@t3tools/contracts";
 import { BRAND } from "@t3tools/shared/brand";
-import { ArrowRightIcon, MessageSquareIcon, PlayIcon, ScissorsIcon } from "lucide-react";
+import { ArrowRightIcon, CheckIcon, MessageSquareIcon, PlayIcon, ScissorsIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
 import {
@@ -22,7 +22,7 @@ import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
-import { Toggle } from "../ui/toggle";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { WizardHeader, WizardPanel, WizardPopup, WizardSteps } from "../ui/wizard";
 import { AssistantStep } from "./EditorSetupAssistantStep";
 import { type SetupLibrary, SetupStepHeading } from "./EditorSetupParts";
@@ -55,11 +55,11 @@ export function EditorSetupWizard(props: {
     if (finishing.current !== null) return finishing.current;
     const done = completeOnboarding()
       .then(async () => {
-        // Picking Developer brings T3 Code's tools back once set-up is over (AC-10).
-        if (getClientSettings().editorRole === "developer") {
-          await updateClientSettings({ showDeveloperSettings: true });
-        }
+        const developer = getClientSettings().editorRole === "developer";
         await props.onDone();
+        // Picking Developer brings T3 Code's tools back once set-up is over (AC-10). Set-up is
+        // closed first, so the route never shows T3 Code's own wizard on the way out.
+        if (developer) await updateClientSettings({ showDeveloperSettings: true });
         return true;
       })
       .catch(() => {
@@ -86,7 +86,7 @@ export function EditorSetupWizard(props: {
         if (event.reason === "close-press" && !busy) void finish();
       }}
     >
-      <WizardPopup size="wide" bottomStickOnMobile={false}>
+      <WizardPopup size="wide" bottomStickOnMobile={false} closeTooltip="Close set-up">
         <WizardHeader title={`Set up ${BRAND.app.productName}`}>
           <WizardSteps
             steps={EDITOR_SETUP_STEPS}
@@ -180,26 +180,36 @@ function WelcomeStep(props: { readonly onContinue: () => void }) {
           </li>
         ))}
       </ol>
-      <div className="mt-5" role="group" aria-labelledby="editor-setup-role">
+      <div className="mt-5">
         <p id="editor-setup-role" className="text-sm font-medium text-foreground">
           What best describes you?{" "}
           <span className="font-normal text-muted-foreground">Optional</span>
         </p>
-        <div className="mt-2 flex flex-wrap gap-2">
+        {/* One Tab stop, arrow keys between the chips, and a picked chip can be un-picked. */}
+        <ToggleGroup
+          aria-labelledby="editor-setup-role"
+          className="mt-2"
+          variant="choice"
+          size="sm"
+          value={role === null ? [] : [role]}
+          onValueChange={(values) =>
+            void updateClientSettings({
+              editorRole: ROLES.find((r) => r.value === values[0])?.value ?? null,
+            })
+          }
+        >
           {ROLES.map((option) => (
-            <Toggle
-              key={option.value}
-              variant="outline"
-              size="sm"
-              pressed={role === option.value}
-              onPressedChange={(pressed) =>
-                void updateClientSettings({ editorRole: pressed ? option.value : null })
-              }
-            >
+            <Toggle key={option.value} value={option.value}>
+              {role === option.value ? <CheckIcon aria-hidden /> : null}
               {option.label}
             </Toggle>
           ))}
-        </div>
+        </ToggleGroup>
+        {role === "developer" ? (
+          <p className="mt-2 text-xs text-muted-foreground">
+            Also turns on the coding tools. You can turn them off in Settings → Developer.
+          </p>
+        ) : null}
       </div>
       <div className="mt-6 flex flex-col-reverse gap-4 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-xs text-muted-foreground">

@@ -16,7 +16,7 @@ import {
   UploadIcon,
   XIcon,
 } from "lucide-react";
-import { type DragEvent, useId, useState } from "react";
+import { type DragEvent, useId, useRef, useState } from "react";
 
 import { libraryEnvironment } from "../../state/libraries";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -73,6 +73,7 @@ export function LibraryStep(props: {
   const addFiles = useAtomCommand(libraryEnvironment.addFiles, { reportFailure: false });
   const [name, setName] = useState("");
   const [nameError, setNameError] = useState(false);
+  const nameInput = useRef<HTMLInputElement>(null);
   const [paths, setPaths] = useState<ReadonlyArray<string>>([]);
   const [dragging, setDragging] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
@@ -83,7 +84,7 @@ export function LibraryStep(props: {
   if (props.library !== null) {
     return (
       <>
-        <SetupStepHeading title="Your first library is ready">
+        <SetupStepHeading title="Your first library is ready" focusOnOpen>
           {props.library.name} is ready. You can add more to it any time in Libraries.
         </SetupStepHeading>
         <div className="mt-6 flex items-center justify-between gap-3">
@@ -116,6 +117,7 @@ export function LibraryStep(props: {
     const trimmed = name.trim();
     if (trimmed.length === 0) {
       setNameError(true);
+      nameInput.current?.focus();
       return;
     }
     setFailure(null);
@@ -176,6 +178,7 @@ export function LibraryStep(props: {
         </Label>
         <div className="flex flex-col gap-1.5">
           <Input
+            ref={nameInput}
             id={`${id}-name`}
             autoFocus
             value={name}
@@ -231,7 +234,7 @@ export function LibraryStep(props: {
                 <span className="min-w-0 truncate">{fileName}</span>
                 <Button
                   type="button"
-                  size="icon-xs"
+                  size="icon-sm"
                   variant="ghost-muted"
                   aria-label={`Remove ${fileName}`}
                   disabled={busy}

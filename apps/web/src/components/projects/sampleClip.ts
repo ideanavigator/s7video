@@ -13,11 +13,14 @@ import { useMediaImportByPath } from "../editor/mediaImportByPath";
 import { toastManager } from "../ui/toast";
 import { useCreateVideoProject } from "./useCreateVideoProject";
 
-export const SAMPLE_PROJECT_NAME = "Sample interview";
+export const SAMPLE_PROJECT_NAME = "Sample talk";
 
-/** Shown wherever the sample is offered: its CC BY 4.0 licence asks for the credit. */
+/**
+ * Shown wherever the sample is offered: its CC BY 4.0 licence asks for the credit, as the Commons
+ * page gives it (author Lane Rasberry, videography by Rabbit Hole Productions, LLC).
+ */
 export const SAMPLE_CLIP_CREDIT =
-  "A talk by Jiaxu Zhao, filmed by Lane Rasberry (Wikimedia Commons, CC BY 4.0).";
+  "A talk by Jiaxu Zhao. Video by Lane Rasberry, filmed by Rabbit Hole Productions, LLC. Wikimedia Commons, CC BY 4.0.";
 
 /** Where this copy of the app keeps the sample, or null when it has none. */
 export function useSampleClipPath(environmentId: EnvironmentId): string | null {
@@ -25,17 +28,14 @@ export function useSampleClipPath(environmentId: EnvironmentId): string | null {
 }
 
 /**
- * Brings the sample into a project's Media. A failure says why in one sentence and offers Try
- * again; the project stays.
+ * Brings the sample into a project's Media, always as a copy: a project that pointed into the app
+ * would lose its clip when the app moves or updates. A failure says why in one sentence and offers
+ * Try again; the project stays.
  */
 export function useImportSampleClip(environmentId: EnvironmentId) {
   const byPath = useMediaImportByPath(environmentId);
   const importSample = async (projectId: ProjectId, samplePath: string): Promise<boolean> => {
-    const planned = await byPath.plan(projectId, [samplePath]);
-    const imported =
-      planned._tag === "failed"
-        ? planned
-        : await byPath.importOne(projectId, samplePath, planned.value.suggestedMode);
+    const imported = await byPath.importOne(projectId, samplePath, "copy");
     if (imported._tag === "done") return true;
     const toastId = toastManager.add({
       type: "error",

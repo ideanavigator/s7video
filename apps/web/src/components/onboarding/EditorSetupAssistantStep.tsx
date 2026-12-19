@@ -88,6 +88,15 @@ export function AssistantStep(props: {
     (provider) => getOnboardingProviderState(provider) === "ready",
   );
 
+  /**
+   * When a card turns Ready, the button that had focus (its Cancel) goes away; Continue, which
+   * appears at the same time, takes focus rather than leaving it on the page.
+   */
+  const focusContinueIfLost = (button: HTMLButtonElement | null) => {
+    if (button === null) return;
+    if (document.activeElement === null || document.activeElement === document.body) button.focus();
+  };
+
   /** Turns an assistant on, with any extra launch settings. */
   const enable = (
     driver: ProviderDriverKind,
@@ -137,7 +146,7 @@ export function AssistantStep(props: {
 
   return (
     <>
-      <SetupStepHeading title="Who should edit with you?">
+      <SetupStepHeading title="Who should edit with you?" focusOnOpen>
         Use the AI plan you already pay for. You can switch at any time in Settings.
       </SetupStepHeading>
       <div className="mt-5 space-y-2" role="list" aria-label="Assistants">
@@ -172,7 +181,7 @@ export function AssistantStep(props: {
       </div>
 
       <Collapsible className="mt-3">
-        <CollapsibleTrigger className="group flex min-h-7 items-center gap-1 rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+        <CollapsibleTrigger className="group -mx-1.5 flex min-h-7 items-center gap-1 rounded-sm px-1.5 text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
           <ChevronRightIcon aria-hidden className="size-3.5 group-data-panel-open:rotate-90" />
           Advanced: use a command-line agent you've already set up
         </CollapsibleTrigger>
@@ -186,16 +195,18 @@ export function AssistantStep(props: {
                   terminalOpen={terminal?.driver === "codex"}
                   terminalAvailable={serverConfig !== null && canOperateTerminal}
                   onOpenTerminal={() => openSignIn("codex", codex)}
+                  action={
+                    codexCliChosen ? null : (
+                      <Button
+                        size="xs"
+                        variant="ghost-muted"
+                        onClick={() => enable(CODEX, codexInstanceId, { setupMode: "existing" })}
+                      >
+                        Use existing CLI
+                      </Button>
+                    )
+                  }
                 />
-                {codexCliChosen ? null : (
-                  <Button
-                    size="sm"
-                    variant="ghost-muted"
-                    onClick={() => enable(CODEX, codexInstanceId, { setupMode: "existing" })}
-                  >
-                    Use existing CLI
-                  </Button>
-                )}
               </>
             ) : null}
             {claudeAllowed ? (
@@ -227,7 +238,7 @@ export function AssistantStep(props: {
           Back
         </Button>
         {anyReady ? (
-          <Button onClick={props.onContinue}>
+          <Button ref={focusContinueIfLost} onClick={props.onContinue}>
             Continue
             <ArrowRightIcon />
           </Button>

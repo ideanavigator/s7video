@@ -61,7 +61,7 @@ it("empty Projects page should make a project from the sample clip", async () =>
     libraries: [],
   };
   const created: Array<{ readonly name: string; readonly libraryId?: LibraryId | null }> = [];
-  const imported: string[] = [];
+  const imported: Array<{ readonly sourcePath: string; readonly mode: string }> = [];
   let sequence = 1_000;
   using _environment = installFakeEnvironment([], {
     projects: [WEBSITE],
@@ -116,10 +116,11 @@ it("empty Projects page should make a project from the sample clip", async () =>
           });
           return { projectId: SAMPLE_PROJECT.id, libraryId: null };
         }),
+      // A Mac short of space, where a plan would say to use footage where it is.
       [WS_METHODS.mediaImportPlan]: () =>
-        Effect.succeed({ suggestedMode: "copy" as const, totalBytes: 1, freeBytes: 1_000 }),
+        Effect.succeed({ suggestedMode: "reference" as const, totalBytes: 1, freeBytes: 1_000 }),
       [WS_METHODS.mediaImport]: (input: MediaImportInput) => {
-        imported.push(input.sourcePath);
+        imported.push({ sourcePath: input.sourcePath, mode: input.mode });
         return Effect.succeed({ mediaId: "media-sample" });
       },
     }),
@@ -139,7 +140,8 @@ it("empty Projects page should make a project from the sample clip", async () =>
   await expect.element(main.getByText(SAMPLE_CLIP_CREDIT, { exact: false })).toBeVisible();
   await main.getByRole("button", { name: "Try a sample clip" }).click();
 
-  await expect.poll(() => imported).toEqual([SAMPLE_PATH]);
+  // Still a copy: the project never points into the app, which can move or update.
+  await expect.poll(() => imported).toEqual([{ sourcePath: SAMPLE_PATH, mode: "copy" }]);
   expect(created).toEqual([expect.objectContaining({ name: SAMPLE_PROJECT_NAME })]);
   expect(created[0]?.libraryId ?? null).toBeNull();
   await expect

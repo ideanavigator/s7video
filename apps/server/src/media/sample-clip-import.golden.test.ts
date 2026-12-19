@@ -94,7 +94,7 @@ describe.skipIf(!available)("sample-clip-import golden", () => {
         const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
         const edits = yield* EditDocumentService.EditDocumentService;
         const media = yield* MediaLibraryService.MediaLibraryService;
-        const created = yield* folders.createNamedProject({ name: "Sample interview" });
+        const created = yield* folders.createNamedProject({ name: "Sample talk" });
         const empty: EditDocument = {
           version: 1,
           fps: SAMPLE.fps,

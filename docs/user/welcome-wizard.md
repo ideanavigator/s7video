@@ -52,8 +52,10 @@ from the desktop app. **Skip for now** goes on without a library.
 Start your first video project from your own footage or from the sample clip:
 
 - **Drop your footage** takes video and audio files from your Mac (desktop app only).
-- **Try a sample clip** uses a short talk that comes with s7video: 2 minutes 20 seconds, 16:9. It
-  is by Jiaxu Zhao, filmed by Lane Rasberry, from Wikimedia Commons under CC BY 4.0.
+- **Try a sample clip** uses a short talk that comes with s7video: 2 minutes 19 seconds, 16:9. It
+  is a talk by Jiaxu Zhao; the video is by Lane Rasberry, filmed by Rabbit Hole Productions, LLC,
+  from Wikimedia Commons under CC BY 4.0. The project is called "Sample talk", and the clip is
+  always copied into it.
 
 Name the video and pick its library. The library you made in the last step is already picked; you
 can also pick **No library** or make a new one. **See where it's saved** shows the project's folder.

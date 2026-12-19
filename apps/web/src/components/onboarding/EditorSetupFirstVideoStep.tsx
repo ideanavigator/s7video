@@ -7,8 +7,8 @@
  * chat with the Editor, then brings the footage or the sample into Media.
  */
 import { type EnvironmentId, VIDEO_PROJECT_NAME_MAX } from "@t3tools/contracts";
-import { FilmIcon, PlayIcon } from "lucide-react";
-import { type DragEvent, type ReactNode, useId, useState } from "react";
+import { FilmIcon, PlayIcon, XIcon } from "lucide-react";
+import { type DragEvent, type ReactNode, useId, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { useLibraries } from "../../state/videoProjects";
@@ -58,6 +58,8 @@ export function FirstVideoStep(props: {
   const [busy, setBusyState] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const newLibraryInput = useRef<HTMLInputElement>(null);
   const canAddFiles = footagePicking.available();
   const libraryList = libraries._tag === "ready" ? libraries.value : [];
   const choice: LibraryChoice =
@@ -69,8 +71,13 @@ export function FirstVideoStep(props: {
     setBusyState(next);
     props.onBusyChange(next);
   };
+  /** The name the sample filled in goes when the sample does; one the editor typed stays. */
+  const dropSampleName = () => {
+    if (name === SAMPLE_PROJECT_NAME) setName("");
+  };
   const addFootage = (paths: ReadonlyArray<string>) => {
     if (paths.length === 0) return;
+    if (source._tag === "sample") dropSampleName();
     setSource({
       _tag: "footage",
       paths: [...footage, ...paths.filter((path) => !footage.includes(path))],
@@ -84,6 +91,7 @@ export function FirstVideoStep(props: {
   const chooseSample = () => {
     if (source._tag === "sample") {
       setSource({ _tag: "none" });
+      dropSampleName();
       return;
     }
     setSource({ _tag: "sample" });
@@ -97,10 +105,12 @@ export function FirstVideoStep(props: {
     const trimmed = name.trim();
     if (trimmed.length === 0) {
       setNameError(true);
+      nameInput.current?.focus();
       return;
     }
     if (choice._tag === "new" && newLibraryName.trim().length === 0) {
       setLibraryNameError(true);
+      newLibraryInput.current?.focus();
       return;
     }
     setBusy(true);
@@ -132,7 +142,7 @@ export function FirstVideoStep(props: {
         void submit();
       }}
     >
-      <SetupStepHeading title="Start your first video">
+      <SetupStepHeading title="Start your first video" focusOnOpen>
         Bring in your footage, or try a short sample to see how it works.
       </SetupStepHeading>
       <div className="mt-5 grid grid-cols-2 gap-3">
@@ -156,6 +166,19 @@ export function FirstVideoStep(props: {
           onDragLeave={() => setDragging(false)}
           onDrop={(event) => (canAddFiles ? onDrop(event) : event.preventDefault())}
           dragging={dragging}
+          clear={
+            footage.length > 0 && !busy ? (
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Clear footage"
+                onClick={() => setSource({ _tag: "none" })}
+              >
+                <XIcon />
+              </Button>
+            ) : null
+          }
         />
         <SourceCard
           pressed={source._tag === "sample"}
@@ -165,7 +188,7 @@ export function FirstVideoStep(props: {
           detail={
             samplePath === null
               ? "The sample clip isn't in this copy of the app."
-              : "A short talk, 2 min 20 s, 16:9."
+              : "A short talk, 2 min 19 s, 16:9."
           }
           onClick={chooseSample}
         />
@@ -180,6 +203,7 @@ export function FirstVideoStep(props: {
         </Label>
         <div className="flex flex-col gap-1.5">
           <Input
+            ref={nameInput}
             id={`${id}-name`}
             value={name}
             placeholder="e.g. Spring launch film"
@@ -216,6 +240,7 @@ export function FirstVideoStep(props: {
           {choice._tag === "new" ? (
             <>
               <Input
+                ref={newLibraryInput}
                 aria-label="New library name"
                 value={newLibraryName}
                 placeholder="Library name, such as a client or brand"
@@ -267,27 +292,38 @@ function SourceCard(props: {
   readonly onDragLeave?: () => void;
   readonly onDrop?: (event: DragEvent) => void;
   readonly dragging?: boolean;
+  /** A button that un-picks what the card holds, beside it rather than inside it. */
+  readonly clear?: ReactNode;
 }) {
   return (
-    <button
-      type="button"
-      aria-pressed={props.pressed}
-      disabled={props.disabled}
-      className={cn(
-        "flex min-h-16 items-center gap-3 rounded-lg border border-dashed border-input px-4 py-3 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-64 disabled:hover:bg-transparent",
-        props.pressed && "border-solid border-primary bg-primary/5 hover:bg-primary/5",
-        props.dragging && "bg-accent",
-      )}
-      onClick={props.onClick}
-      onDragOver={props.onDragOver}
-      onDragLeave={props.onDragLeave}
-      onDrop={props.onDrop}
-    >
-      <span className="shrink-0 text-muted-foreground">{props.icon}</span>
-      <span className="flex min-w-0 flex-col gap-0.5">
-        <span className="text-sm font-medium text-foreground">{props.title}</span>
-        <span className="line-clamp-2 text-xs text-muted-foreground">{props.detail}</span>
-      </span>
-    </button>
+    <div className="relative">
+      <button
+        type="button"
+        aria-pressed={props.pressed}
+        disabled={props.disabled}
+        className={cn(
+          "group flex size-full min-h-16 items-center gap-3 rounded-lg border border-dashed border-input px-4 py-3 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:hover:bg-transparent",
+          props.pressed && "border-solid border-primary bg-primary/5 hover:bg-primary/5",
+          props.dragging && "bg-accent",
+          props.clear ? "pe-11" : null,
+        )}
+        onClick={props.onClick}
+        onDragOver={props.onDragOver}
+        onDragLeave={props.onDragLeave}
+        onDrop={props.onDrop}
+      >
+        {/* Off, the icon and title dim; the reason it's off stays readable. */}
+        <span className="shrink-0 text-muted-foreground group-disabled:opacity-64">
+          {props.icon}
+        </span>
+        <span className="flex min-w-0 flex-col gap-0.5">
+          <span className="text-sm font-medium text-foreground group-disabled:opacity-64">
+            {props.title}
+          </span>
+          <span className="line-clamp-2 text-xs text-muted-foreground">{props.detail}</span>
+        </span>
+      </button>
+      {props.clear ? <div className="absolute end-2 top-2">{props.clear}</div> : null}
+    </div>
   );
 }

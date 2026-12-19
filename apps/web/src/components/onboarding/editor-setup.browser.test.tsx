@@ -22,7 +22,7 @@ import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -259,10 +259,24 @@ describe("Editor set-up", () => {
     const editor = setup().getByRole("button", { name: "Editor", exact: true });
     await editor.click();
     await expect.element(editor).toHaveAttribute("aria-pressed", "true");
+    // Picked shows by a check, not only by shade or focus.
+    expect(editor.element().querySelector("svg")).not.toBeNull();
+    expect(
+      setup().getByRole("button", { name: "Marketer", exact: true }).element().querySelector("svg"),
+    ).toBeNull();
     expect(getClientSettings().editorRole).toBe("editor");
     // The role is optional: pressing it again clears it.
     await editor.click();
     expect(getClientSettings().editorRole).toBeNull();
+
+    // The four chips are one Tab stop; arrow keys move between them.
+    const chips = setup().getByRole("group", { name: "What best describes you? Optional" });
+    expect(
+      [...chips.element().querySelectorAll("button")].filter((chip) => chip.tabIndex === 0),
+    ).toHaveLength(1);
+    editor.element().focus();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(document.activeElement?.textContent).toBe("Marketer");
 
     await toFirstVideoStep();
     await expect
@@ -277,6 +291,8 @@ describe("Editor set-up", () => {
     await using _app = screen;
     await setup().getByRole("button", { name: "Get started" }).click();
     await expect.element(setup().getByText("ChatGPT", { exact: true })).toBeVisible();
+    // The step opens with focus on its heading, not on nothing.
+    await expect.poll(() => document.activeElement?.textContent).toBe("Who should edit with you?");
     // ChatGPT is signed in here, so its card says so and the step offers Continue.
     await expect.element(setup().getByText("Ready", { exact: true }).first()).toBeVisible();
     await expect
@@ -311,6 +327,10 @@ describe("Editor set-up", () => {
     await setup().getByRole("button", { name: "Create library" }).click();
     await expect.element(setup().getByText("Name the library, or skip this step.")).toBeVisible();
     expect(calls.libraryCreate).toEqual([]);
+    // The cursor goes where the fix is.
+    expect(document.activeElement).toBe(
+      setup().getByRole("textbox", { name: "Library name" }).element(),
+    );
 
     await setup().getByRole("textbox", { name: "Library name" }).fill("Brand kit");
     await setup()
@@ -319,7 +339,10 @@ describe("Editor set-up", () => {
     const chips = setup().getByRole("list", { name: "Files to add" });
     await expect.element(chips.getByText("acme-logo.svg")).toBeVisible();
     await expect.element(chips.getByText("lower-third.mogrt")).toBeVisible();
-    await setup().getByRole("button", { name: "Remove Inter.otf" }).click();
+    // Remove is a 28 px target.
+    const remove = setup().getByRole("button", { name: "Remove Inter.otf" });
+    expect(remove.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(28);
+    await remove.click();
     await expect.element(chips.getByText("Inter.otf")).not.toBeInTheDocument();
 
     await setup().getByRole("button", { name: "Create library" }).click();
@@ -342,10 +365,14 @@ describe("Editor set-up", () => {
     await using _app = screen;
     await toFirstVideoStep();
 
-    // A name is needed before anything is made.
+    await expect.poll(() => document.activeElement?.textContent).toBe("Start your first video");
+    // A name is needed before anything is made, and the cursor goes to it.
     await setup().getByRole("button", { name: "Create video project" }).click();
     await expect.element(setup().getByText("Give the video a name.")).toBeVisible();
     expect(calls.create).toEqual([]);
+    expect(document.activeElement).toBe(
+      setup().getByRole("textbox", { name: "Video name" }).element(),
+    );
 
     const sample = setup().getByRole("button", { name: /Try a sample clip/ });
     await sample.click();
@@ -359,7 +386,8 @@ describe("Editor set-up", () => {
     await expect.poll(() => calls.imports).toEqual([{ sourcePath: SAMPLE_PATH, mode: "copy" }]);
     expect(calls.create).toEqual([expect.objectContaining({ name: SAMPLE_PROJECT_NAME })]);
     expect(calls.create[0]?.libraryId ?? null).toBeNull();
-    expect(calls.plans).toEqual([[SAMPLE_PATH]]);
+    // The sample is always copied in, whatever a plan would suggest, so no plan is asked for.
+    expect(calls.plans).toEqual([]);
     // The project's first chat is open and set-up never opens by itself again.
     await expect.poll(() => getClientSettings().onboardingCompletedAt).not.toBeNull();
     await expect
@@ -411,6 +439,28 @@ describe("Editor set-up", () => {
     await expect
       .element(setup().getByRole("button", { name: /Drop your footage/ }))
       .toHaveAttribute("aria-pressed", "true");
+    // Picked footage can be cleared, and picked again.
+    await setup().getByRole("button", { name: "Clear footage" }).click();
+    await expect
+      .element(setup().getByRole("button", { name: /Drop your footage/ }))
+      .toHaveAttribute("aria-pressed", "false");
+    // The sample's name leaves with the sample; footage takes its place.
+    await setup()
+      .getByRole("button", { name: /Try a sample clip/ })
+      .click();
+    await expect
+      .element(setup().getByRole("textbox", { name: "Video name" }))
+      .toHaveValue(SAMPLE_PROJECT_NAME);
+    await setup()
+      .getByRole("button", { name: /Try a sample clip/ })
+      .click();
+    await expect.element(setup().getByRole("textbox", { name: "Video name" })).toHaveValue("");
+    await setup()
+      .getByRole("button", { name: /Drop your footage/ })
+      .click();
+    await expect
+      .element(setup().getByRole("button", { name: /Drop your footage/ }))
+      .toHaveAttribute("aria-pressed", "true");
     await setup().getByRole("textbox", { name: "Video name" }).fill("Founder cut");
     await setup().getByRole("combobox", { name: "Library" }).click();
     await page.getByRole("option", { name: /^Acme Studio/ }).click();
@@ -448,6 +498,15 @@ describe("Editor set-up", () => {
     expect(calls.create).toHaveLength(1);
   });
 
+  it("should say what the close button does", async () => {
+    using _environment = install().environment;
+    freshSettings();
+    const { screen } = await mountApp("/welcome");
+    await using _app = screen;
+    await setup().getByRole("button", { name: "Close" }).hover();
+    await expect.element(page.getByText("Close set-up", { exact: true })).toBeVisible();
+  });
+
   it("should count closing set-up on the Assistant step as done", async () => {
     using _environment = install().environment;
     freshSettings();
@@ -464,13 +523,28 @@ describe("Editor set-up", () => {
   it("should bring the developer tools back after set-up when the role is Developer", async () => {
     using _environment = install().environment;
     freshSettings();
-    const { screen } = await mountApp("/welcome");
+    const { screen, router } = await mountApp("/welcome");
     await using _app = screen;
     await setup().getByRole("button", { name: "Developer", exact: true }).click();
-    // Not before set-up is over.
+    // It says what else it does, and not before set-up is over.
+    await expect
+      .element(setup().getByText("Also turns on the coding tools.", { exact: false }))
+      .toBeVisible();
     expect(getClientSettings().showDeveloperSettings).toBe(false);
+    // T3 Code's own wizard never shows on the way out.
+    const seen = new Set<string>();
+    const observer = new MutationObserver(() => {
+      const text = document.body.textContent ?? "";
+      for (const t3Step of ["Connect your computers", "Choose an agent", "Import your projects"]) {
+        if (text.includes(t3Step)) seen.add(t3Step);
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
     await setup().getByRole("button", { name: "Close" }).click();
     await expect.poll(() => getClientSettings().showDeveloperSettings).toBe(true);
+    await expect.poll(() => router.state.location.pathname).not.toBe("/welcome");
+    observer.disconnect();
+    expect([...seen]).toEqual([]);
     expect(getClientSettings().editorRole).toBe("developer");
   });
 
