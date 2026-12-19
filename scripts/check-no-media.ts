@@ -31,7 +31,7 @@ export const ALLOWED_MEDIA: ReadonlySet<string> = new Set([
   "apps/web/src/assets/notification-input.mp3",
   "apps/web/src/assets/snap-shot-click.mp3",
   "apps/web/src/assets/snap-shot-whoosh.mp3",
-  "apps/desktop/resources/sample/sample-interview.mp4",
+  "apps/desktop/resources/sample/sample-talk.mp4",
 ]);
 
 export interface TrackedFile {

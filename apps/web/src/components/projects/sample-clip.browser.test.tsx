@@ -52,7 +52,7 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-const SAMPLE_PATH = "/Applications/Editor.app/Contents/Resources/sample/sample-interview.mp4";
+const SAMPLE_PATH = "/Applications/Editor.app/Contents/Resources/sample/sample-talk.mp4";
 const SAMPLE_PROJECT = fakeProject("project-sample", SAMPLE_PROJECT_NAME, { colour: 2 });
 
 it("empty Projects page should make a project from the sample clip", async () => {

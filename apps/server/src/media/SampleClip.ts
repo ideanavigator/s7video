@@ -10,7 +10,7 @@ import * as Path from "effect/Path";
 /** Set by the desktop app to its packaged `Resources/sample`. */
 const SAMPLE_DIR_ENV_VAR = "S7VIDEO_SAMPLE_DIR";
 
-const SAMPLE_CLIP_FILE = "sample-interview.mp4";
+const SAMPLE_CLIP_FILE = "sample-talk.mp4";
 
 /** The sample clip's absolute path, or undefined when this copy of the app has none. */
 export const resolveSampleClipPath = Effect.fn("SampleClip.resolvePath")(function* (

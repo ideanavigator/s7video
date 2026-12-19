@@ -37,7 +37,7 @@ Attribution text:
 
 ## Bundled sample clip
 
-`apps/desktop/resources/sample/sample-interview.mp4` is the one video the app ships: set-up's and
+`apps/desktop/resources/sample/sample-talk.mp4` is the one video the app ships: set-up's and
 the empty Projects page's **Try a sample clip** (S7V-147). It is `talking-head-01` above, under the
 same CC-BY-4.0 licence and attribution, made smaller once with the developer's FFmpeg 7.1.1:
 
@@ -45,7 +45,7 @@ same CC-BY-4.0 licence and attribution, made smaller once with the developer's F
 ffmpeg -i talking-head-01.webm -map 0:v:0 -map 0:a:0 \
   -vf "crop=1894:1066,scale=1280:720:flags=lanczos,setsar=1" \
   -c:v libx264 -preset slow -crf 23 -profile:v high -pix_fmt yuv420p \
-  -c:a aac -b:a 128k -ac 2 -ar 48000 -movflags +faststart -map_metadata -1 sample-interview.mp4
+  -c:a aac -b:a 128k -ac 2 -ar 48000 -movflags +faststart -map_metadata -1 sample-talk.mp4
 ```
 
 | Field   | Value                                                                                                  |

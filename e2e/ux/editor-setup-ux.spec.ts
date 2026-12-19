@@ -104,7 +104,7 @@ test.describe("editor set-up UX", () => {
         await setup(page)
           .getByRole("button", { name: /Try a sample clip/ })
           .click();
-        await expect(setup(page).getByText(/CC BY 4\.0/)).toBeVisible();
+        await expect(setup(page).getByText(/CC\u00a0BY\u00a04\.0/)).toBeVisible();
         await shot(page, "editor-setup-4-first-video");
         // The dialog fits the window: nothing to scroll to reach Create video project.
         await expect(
@@ -138,7 +138,7 @@ test.describe("editor set-up UX", () => {
     await expect(
       page
         .getByRole("tabpanel")
-        .getByText(/sample-interview/)
+        .getByText(/sample-talk/)
         .first(),
     ).toBeVisible({
       timeout: SAMPLE_READY_MS,

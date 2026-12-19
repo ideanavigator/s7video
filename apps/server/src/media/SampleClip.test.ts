@@ -10,10 +10,7 @@ import { resolveSampleClipPath } from "./SampleClip.ts";
 
 const sourceTreeSample = Effect.gen(function* () {
   const path = yield* Path.Path;
-  return path.resolve(
-    import.meta.dirname,
-    "../../../desktop/resources/sample/sample-interview.mp4",
-  );
+  return path.resolve(import.meta.dirname, "../../../desktop/resources/sample/sample-talk.mp4");
 });
 
 describe("resolveSampleClipPath (S7V-147)", () => {
@@ -22,7 +19,7 @@ describe("resolveSampleClipPath (S7V-147)", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const resources = yield* fileSystem.makeTempDirectoryScoped({ prefix: "s7v-sample-" });
-      const file = path.join(resources, "sample-interview.mp4");
+      const file = path.join(resources, "sample-talk.mp4");
       yield* fileSystem.writeFileString(file, "");
       expect(yield* resolveSampleClipPath({ S7VIDEO_SAMPLE_DIR: resources })).toBe(file);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
