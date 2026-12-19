@@ -33,6 +33,9 @@ import type { MediaLibraryState } from "../../state/media";
 const state = vi.hoisted(() => ({
   edit: { _tag: "loading" } as ProjectEditState,
   library: { _tag: "loading" } as MediaLibraryState,
+  /** What the Media tab's own subscription reads, when it lags the Editor's (S7V-152 R8). */
+  mediaTabLibrary: null as MediaLibraryState | null,
+  mediaTabListeners: new Set<() => void>(),
   export: { job: null, status: null } as ProjectExport,
   urlRevisions: [] as Array<string | null | undefined>,
   urlVariants: [] as Array<string | undefined>,
@@ -108,10 +111,22 @@ vi.mock(import("../../editor/exportFiles"), async (importOriginal) => ({
     path === null ? null : state.exportFile.size,
   useExportFileCheck: () => async () => state.exportFile.check,
 }));
-vi.mock(import("../../state/media"), () => ({
-  useMediaLibrary: () => state.library,
-  mediaEnvironment: { plan: { label: "environment-data:media:import-plan" } } as never,
-}));
+vi.mock(import("../../state/media"), async () => {
+  const { useSyncExternalStore } = await import("react");
+  const subscribe = (listener: () => void) => {
+    state.mediaTabListeners.add(listener);
+    return () => void state.mediaTabListeners.delete(listener);
+  };
+  return {
+    // The Media tab subscribes on its own, so it can still be loading after the Editor has the
+    // library; its caller is told apart by the stack, and follows `mediaTabLibrary`.
+    useMediaLibrary: () => {
+      if (!new Error().stack?.includes("AssetsTab.tsx")) return state.library;
+      return useSyncExternalStore(subscribe, () => state.mediaTabLibrary) ?? state.library;
+    },
+    mediaEnvironment: { plan: { label: "environment-data:media:import-plan" } } as never,
+  };
+});
 vi.mock(import("../../state/use-atom-command"), () => ({
   useAtomCommand: ((command: { label: string } | undefined) =>
     command?.label.endsWith("export:start")
@@ -189,6 +204,11 @@ const asset = (id: string, overrides: Partial<MediaAsset> = {}): MediaAsset => (
   proxy: { status: "none" },
   ...overrides,
 });
+
+const setMediaTabLibrary = (library: MediaLibraryState | null) => {
+  state.mediaTabLibrary = library;
+  for (const listener of state.mediaTabListeners) listener();
+};
 
 const setState = (items: ReadonlyArray<MediaAsset>, cut: boolean) => {
   state.library = { _tag: "ready", snapshot: { projectId, fps: FPS, items, importing: [] } };
@@ -400,6 +420,53 @@ describe("EditorPanel", () => {
         }
       }
     });
+
+    it.each([
+      { input: "keydown", what: "key" },
+      { input: "pointerdown", what: "click" },
+    ] as const)(
+      "leaves focus where a $what made before the Media list drew put it",
+      async ({ input }) => {
+        using _player = keepPlayerStore();
+        using _timers = fakeTimers();
+        setState(clips(), true);
+        // The Editor has the project's media; the Media tab's list is still loading.
+        setMediaTabLibrary({ _tag: "loading" });
+        const field = document.createElement("input");
+        document.body.append(field);
+        try {
+          field.focus();
+          requestEditorMedia({ projectKey, mediaId: "clip-5" });
+          await using screen = await renderPanel(TALL_PX);
+          await expect
+            .element(screen.getByRole("tab", { name: "Media" }))
+            .toHaveAttribute("aria-selected", "true");
+          const row = () =>
+            document.querySelector('#editor-tabpanel-media [data-media-id="clip-5"]');
+          expect(row()).toBeNull();
+          field.dispatchEvent(
+            input === "keydown"
+              ? new KeyboardEvent("keydown", { key: "a", bubbles: true })
+              : new PointerEvent("pointerdown", { bubbles: true }),
+          );
+          expect(useEditorMediaRequestStore.getState().request).toBeNull();
+          // The list draws its rows.
+          await act(() => setMediaTabLibrary(null));
+          await vi.waitFor(() => expect(row()?.getClientRects().length ?? 0).toBeGreaterThan(0));
+          // Past the list's own 2 s limit, a step at a time so the page can draw between steps.
+          let advanced = 0;
+          await vi.waitFor(() => {
+            vi.advanceTimersByTime(200);
+            advanced += 200;
+            expect(advanced).toBeGreaterThan(2500);
+          });
+          expect(document.activeElement).toBe(field);
+        } finally {
+          setMediaTabLibrary(null);
+          field.remove();
+        }
+      },
+    );
 
     it("drops a request no Editor showed once its time is up", async () => {
       using _timers = fakeTimers();

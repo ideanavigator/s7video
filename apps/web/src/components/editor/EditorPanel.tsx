@@ -2282,9 +2282,10 @@ export default function EditorPanel(props: {
           >
             <AssetsTab
               projectRef={projectRef}
-              reveal={shownRequest}
-              // Kept until its row has focus: an Editor that mounts and goes before drawing its
-              // rows, as on a chat's first open, leaves it for the one that stays.
+              // Only while the request is live: once the user's key or click (or its time) has
+              // ended it, a list that draws later must not take focus. Kept until its row has
+              // focus, so an Editor that goes before drawing its rows leaves it for the next.
+              reveal={shownRequest !== null && shownRequest === mediaRequest ? shownRequest : null}
               onRevealed={() => {
                 if (shownRequest !== null) takeEditorMediaRequest(shownRequest);
               }}
