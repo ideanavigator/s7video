@@ -9,6 +9,7 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 import type * as Persistence from "../platform/persistence.ts";
 import {
   createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "./runtime.ts";
 
@@ -19,6 +20,13 @@ export function createMediaEnvironmentAtoms<R, E>(
     library: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:media:library",
       tag: WS_METHODS.mediaSubscribe,
+    }),
+    /** Search's Media filter (S7V-152); kept briefly so flipping filters does not re-read. */
+    search: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:media:search",
+      tag: WS_METHODS.mediaSearch,
+      staleTimeMs: 5_000,
+      idleTtlMs: 30_000,
     }),
     plan: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:media:import-plan",

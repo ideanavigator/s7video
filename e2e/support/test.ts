@@ -28,13 +28,7 @@ import {
   withoutQuery,
 } from "./networkLog.ts";
 import { BROWSER_NETWORK_LOG, E2E_ENV, SCREENSHOT_DIR, TEST_RESULTS } from "./paths.ts";
-import {
-  type E2eServer,
-  type ExtraProject,
-  MAIN_PROJECT,
-  type RunningServer,
-  startServer,
-} from "./server.ts";
+import { type E2eServer, type RunningServer, startServer } from "./server.ts";
 
 export { expect };
 export type { E2eServer };
@@ -143,29 +137,67 @@ function projectsHeading(page: Page): Locator {
   return page.getByRole("heading", { name: "Projects", level: 1 });
 }
 
-/** Runs a command palette entry by its full name, from the editor sidebar's Search. */
-export async function runFromSearch(page: Page, entry: string): Promise<void> {
-  await page
-    .getByRole("navigation", { name: "Projects and chats" })
-    .getByRole("button", { name: /^Search/ })
-    .click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog).toBeVisible();
-  await page.keyboard.type(entry);
-  await dialog.getByText(entry, { exact: true }).first().click();
-  await expect(dialog).toBeHidden();
-}
-
 /**
- * Starts an empty thread in the current project, as New thread (or New chat in) does. From the
- * editor shell's Projects page, it starts one in the synthetic project.
+ * Starts an empty chat as an editor does: the chat header's "New chat in <project>", or, with no
+ * chat open (the Projects page, which lists video projects only), the New chat shortcut, which
+ * starts one in the first project, the synthetic code project.
  */
 export async function newThread(page: Page): Promise<void> {
   // A home without threads already shows a new draft; the click then keeps the same URL.
   if (await newThreadButton(page).isVisible()) await newThreadButton(page).click();
-  else await runFromSearch(page, `New thread in ${MAIN_PROJECT.title}`);
+  else await page.keyboard.press("ControlOrMeta+Shift+N");
   await expect(composer(page)).toBeVisible();
   await expect(page.getByText(REPLAY_REPLY)).toHaveCount(0);
+}
+
+/**
+ * Opens the project sidebar if it is folded: a small window folds it while a video project's
+ * Editor is open (S7V-105). Retried, since the fold can land just after the chat shows.
+ */
+export async function showSidebar(page: Page): Promise<void> {
+  const sidebar = page.locator('[data-slot="sidebar"]').first();
+  const home = page
+    .getByRole("navigation", { name: "Projects and chats" })
+    .getByRole("link", { name: "Projects" });
+  await expect(async () => {
+    if ((await sidebar.getAttribute("data-state")) === "collapsed") {
+      await page.getByRole("button", { name: "Toggle main sidebar" }).first().click();
+    }
+    await expect(sidebar).toHaveAttribute("data-state", "expanded", { timeout: 1_000 });
+    await expect(home).toBeInViewport({ timeout: 1_000 });
+  }).toPass();
+}
+
+/**
+ * Creates a video project with the sidebar's New video project dialog (S7V-149). It opens the
+ * project's first chat, empty, with the Editor beside it.
+ */
+export async function newVideoProject(page: Page, name: string): Promise<void> {
+  await showSidebar(page);
+  await page
+    .getByRole("navigation", { name: "Projects and chats" })
+    .getByRole("button", { name: "New video project" })
+    .first()
+    .click();
+  const dialog = page.getByRole("dialog", { name: "New video project" });
+  await dialog.getByRole("textbox", { name: "Name" }).fill(name);
+  await dialog.getByRole("button", { name: "Create project" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(composer(page)).toBeVisible();
+  await expect(page.getByText(REPLAY_REPLY)).toHaveCount(0);
+}
+
+/** Pins a video project with its card's pin button on the Projects page. */
+export async function pinProject(page: Page, name: string): Promise<void> {
+  await page
+    .getByRole("navigation", { name: "Projects and chats" })
+    .getByRole("link", { name: "Projects" })
+    .click();
+  await expect(projectsHeading(page)).toBeVisible();
+  const card = page.locator("[data-project-card]").filter({ hasText: name });
+  await card.hover();
+  await card.getByRole("button", { name: `Pin ${name}` }).click();
+  await expect(card.getByRole("button", { name: `Unpin ${name}` })).toBeVisible();
 }
 
 export function composer(page: Page): Locator {
@@ -283,20 +315,18 @@ let freshHomes = 0;
 
 /**
  * Gives the tests of this file (or `describe` block) their own server on a new throwaway home, for
- * first-run and empty states, with any extra synthetic `projects`. Call it at the top of the file;
+ * first-run and empty states. Call it at the top of the file;
  * the server starts before the first test and stops after the last. Costs one server start (about
  * 20 s).
  */
-export function useFreshHome(
-  options: { readonly projects?: ReadonlyArray<ExtraProject> } = {},
-): void {
+export function useFreshHome(): void {
   let fresh: RunningServer | undefined;
   freshHomes += 1;
   const label = `fresh-${freshHomes}`;
   // oxlint-disable-next-line no-empty-pattern -- Playwright hooks must destructure their first argument.
   test.beforeAll(async ({}, testInfo) => {
     testInfo.setTimeout(240_000);
-    fresh = await startServer(`${label}-${NodePath.basename(testInfo.file, ".spec.ts")}`, options);
+    fresh = await startServer(`${label}-${NodePath.basename(testInfo.file, ".spec.ts")}`);
   });
   test.afterAll(async () => {
     await fresh?.stop();

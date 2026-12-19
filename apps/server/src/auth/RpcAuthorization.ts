@@ -162,6 +162,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.commentsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.commentsStill]: AuthOrchestrationReadScope,
   [WS_METHODS.mediaList]: AuthOrchestrationReadScope,
+  [WS_METHODS.mediaSearch]: AuthOrchestrationReadScope,
   [WS_METHODS.mediaSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.libraryList]: AuthOrchestrationReadScope,
   [WS_METHODS.libraryGet]: AuthOrchestrationReadScope,

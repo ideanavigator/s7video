@@ -104,6 +104,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { BROWSER_ADD_MEDIA_HINT, emptyMediaHint } from "./addMediaHint";
 import { EditorChatTarget } from "./EditorPhraseChip";
 import { AssetsTab, useAssetsActions } from "./AssetsTab";
+import { takeEditorMediaRequest, useEditorMediaRequestStore } from "./editorMediaRequest";
 import { CaptionOverlay } from "./CaptionOverlay";
 import { EditPlayer } from "./EditPlayer";
 import { ExportForEditorsDialog } from "./ExportForEditorsDialog";
@@ -1099,6 +1100,31 @@ export default function EditorPanel(props: {
     });
     return () => window.cancelAnimationFrame(frame);
   }, [projectKey, versionRequest, shownRequestNonce]);
+  // A clip Search opened (S7V-152): the Media tab with its row focused and the clip in the player.
+  const mediaRequest = useEditorMediaRequestStore((state) =>
+    state.request?.projectKey === projectKey ? state.request : null,
+  );
+  const requestedMediaId =
+    mediaRequest !== null &&
+    library._tag === "ready" &&
+    library.snapshot.items.some((item) => item.id === mediaRequest.mediaId)
+      ? mediaRequest.mediaId
+      : null;
+  const [shownRequest, setShownRequest] = useState<typeof mediaRequest>(null);
+  if (requestedMediaId !== null && shownRequest !== mediaRequest) {
+    setShownRequest(mediaRequest);
+    setTab("media");
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- answers Search's request (an outside store): drops one for a clip the project lacks, else loads the clip in the player store
+  useEffect(() => {
+    if (mediaRequest === null || library._tag === "loading") return;
+    if (requestedMediaId === null) {
+      takeEditorMediaRequest(mediaRequest);
+      return;
+    }
+    rememberPlayerFrame(projectKey, 0);
+    setSource(projectKey, { kind: "clip", mediaId: requestedMediaId });
+  }, [mediaRequest, requestedMediaId, library._tag, projectKey, setSource]);
   const [panelSize, setPanelSize] = useState<PanelSize | null>(null);
   const panelElement = useRef<HTMLDivElement | null>(null);
   // The panel's tab above hands the keys back (S7V-123): to the note while a comment is written,
@@ -2256,6 +2282,13 @@ export default function EditorPanel(props: {
           >
             <AssetsTab
               projectRef={projectRef}
+              // Only while the request is live: once the user's key or click (or its time) has
+              // ended it, a list that draws later must not take focus. Kept until its row has
+              // focus, so an Editor that goes before drawing its rows leaves it for the next.
+              reveal={shownRequest !== null && shownRequest === mediaRequest ? shownRequest : null}
+              onRevealed={() => {
+                if (shownRequest !== null) takeEditorMediaRequest(shownRequest);
+              }}
               onOpenMedia={(mediaId) => {
                 rememberPlayerFrame(projectKey, 0);
                 setSource(projectKey, { kind: "clip", mediaId });

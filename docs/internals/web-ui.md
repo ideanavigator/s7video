@@ -117,7 +117,16 @@ header words come back unchanged; the editor shell swaps them in `AppSidebarLayo
 `ChatHeader.tsx` and does not edit `Sidebar.tsx`, so upstream merges stay cheap. Two T3 Code
 behaviours are not in the editor sidebar: settle-and-advance (a settled chat stays open) and
 older settled threads the server leaves out of the shell (Recents lists loaded chats only;
-Search, S7V-152, is to cover the rest). In the editor shell, `/` and `/projects` are the Projects
+Search pages them in). Search (S7V-152, `components/search/`) is a separate dialog, not a mode
+of `CommandPalette.tsx`: while it is mounted, ⌘K and the sidebar's Search row open it, and when
+it is not (code-only builds, or the Developer setting on), ⌘K opens T3 Code's palette as before.
+It marks itself `data-command-palette` so global shortcuts stand down while it is open. Media
+search reads each project's `edit.json` through `media.search` with `EditDocumentService.peek`:
+`read` would record an outside change or put a broken file back, and `media.list` would start
+proxy and waveform work, in projects nobody opened. A clip is asked of the Editor
+(`editorMediaRequest.ts`) only once Search has opened a chat and its Editor. It ends on the next
+key or click or after 5 s, and counts as shown only once the clip's row is in the list's view.
+In the editor shell, `/` and `/projects` are the Projects
 page and `/projects/<key>` a video project's page (S7V-149); they list video projects only, so a
 code project's page is still the projects list in Settings, as it is with the shell off. Chat
 counts, the project page's chats and Open editor read the same loaded shell as Recents, so settled

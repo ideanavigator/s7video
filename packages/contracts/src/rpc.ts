@@ -391,6 +391,8 @@ import {
   MediaLibrarySnapshot,
   MediaRelinkInput,
   MediaRetryAttachmentInput,
+  MediaSearchInput,
+  MediaSearchResult,
 } from "./media.ts";
 import {
   Library,
@@ -738,6 +740,7 @@ export const WS_METHODS = {
   mediaSubscribe: "media.subscribe",
   mediaRelink: "media.relink",
   mediaRetryAttachment: "media.retryAttachment",
+  mediaSearch: "media.search",
   // Libraries (S7V-150, ADR-009)
   libraryList: "library.list",
   libraryGet: "library.get",
@@ -2336,6 +2339,11 @@ const WsMediaSubscribeRpc = Rpc.make(WS_METHODS.mediaSubscribe, {
   error: MediaRpcError,
   stream: true,
 });
+const WsMediaSearchRpc = Rpc.make(WS_METHODS.mediaSearch, {
+  payload: MediaSearchInput,
+  success: MediaSearchResult,
+  error: MediaRpcError,
+});
 const WsMediaRelinkRpc = Rpc.make(WS_METHODS.mediaRelink, {
   payload: MediaRelinkInput,
   success: MediaImportResult,
@@ -2693,6 +2701,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsMediaSubscribeRpc,
   WsMediaRelinkRpc,
   WsMediaRetryAttachmentRpc,
+  WsMediaSearchRpc,
   WsLibraryListRpc,
   WsLibraryGetRpc,
   WsLibraryCreateRpc,

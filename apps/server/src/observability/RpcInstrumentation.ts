@@ -188,6 +188,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.mediaImportPlan]: "media",
   [WS_METHODS.mediaImport]: "media",
   [WS_METHODS.mediaList]: "media",
+  [WS_METHODS.mediaSearch]: "media",
   [WS_METHODS.mediaSubscribe]: "media",
   [WS_METHODS.mediaRelink]: "media",
   [WS_METHODS.mediaRetryAttachment]: "media",

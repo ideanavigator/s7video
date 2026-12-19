@@ -276,23 +276,15 @@ function serverEnv(logs: Pick<ServerLogs, "networkLog" | "gitTrace">): NodeJS.Pr
   return env;
 }
 
-/** Another synthetic project for a fresh home: its folder under `projects/` and its title. */
-export interface ExtraProject {
-  readonly folder: string;
-  readonly title: string;
-}
-
-export const MAIN_PROJECT: ExtraProject = { folder: "e2e-project", title: "E2E project" };
+/** The synthetic project: its folder under `projects/` and its title. */
+const MAIN_PROJECT = { folder: "e2e-project", title: "E2E project" } as const;
 
 /**
  * A new git repository with one commit and no remote, inside the home, added as an app project
  * (offline, before the server starts). Checkpoints of test turns land in its `.git`.
  */
-function createProject(
-  home: string,
-  logs: Pick<ServerLogs, "networkLog" | "gitTrace">,
-  { folder, title }: ExtraProject = MAIN_PROJECT,
-): string {
+function createProject(home: string, logs: Pick<ServerLogs, "networkLog" | "gitTrace">): string {
+  const { folder, title } = MAIN_PROJECT;
   NodeFS.mkdirSync(NodePath.join(home, "projects", folder), { recursive: true });
   const project = NodeFS.realpathSync(NodePath.join(home, "projects", folder));
   assertInside(project, home);
@@ -326,12 +318,9 @@ function createProject(
 
 /**
  * Starts `dev-runner dev` on a new throwaway home with a per-server sign-in token. `label` names
- * its logs in `test-results/e2e/`; `projects` are added after the main synthetic project.
+ * its logs in `test-results/e2e/`.
  */
-export async function startServer(
-  label: string,
-  options: { readonly projects?: ReadonlyArray<ExtraProject> } = {},
-): Promise<RunningServer> {
+export async function startServer(label: string): Promise<RunningServer> {
   NodeFS.mkdirSync(RUN_DIR, { recursive: true });
   const networkLog = NodePath.join(RUN_DIR, `network-server-${label}.jsonl`);
   const gitTrace = NodePath.join(RUN_DIR, `git-trace-${label}`);
@@ -343,8 +332,6 @@ export async function startServer(
   try {
     seedSettings(home);
     project = createProject(home, { networkLog, gitTrace });
-    for (const extra of options.projects ?? [])
-      createProject(home, { networkLog, gitTrace }, extra);
   } catch (error) {
     removeHome(home);
     throw error;

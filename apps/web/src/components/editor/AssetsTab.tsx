@@ -6,7 +6,7 @@
  * in the Editor panel; nothing here knows about the panel. "Add media" is the panel's, in its tab
  * bar (S7V-122), so the list has the tab's whole room.
  */
-import { LegendList } from "@legendapp/list/react";
+import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import type {
@@ -25,12 +25,21 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
-import { useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { create } from "zustand";
 
 import { useAssetUrlState } from "../../assets/assetUrls";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { mediaEnvironment, type MediaLibraryState, useMediaLibrary } from "../../state/media";
+import { observeResize } from "../../lib/observeResize";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -62,6 +71,13 @@ export interface AssetsListProps {
   readonly couldNotAdd?: ReadonlyArray<CouldNotAdd>;
   readonly onTryAgain?: (entry: CouldNotAdd) => void;
   readonly onDismissCouldNotAdd?: (entry: CouldNotAdd) => void;
+  /**
+   * A row to scroll into view and focus, such as a clip Search opened (S7V-152). A new object
+   * asks again for the same row.
+   */
+  readonly reveal?: { readonly mediaId: string } | null;
+  /** Called once the `reveal` row has focus, or when the list stops trying. */
+  readonly onRevealed?: (() => void) | undefined;
 }
 
 /** A file that failed to add only because the engine was busy, kept so it can be tried again. */
@@ -144,6 +160,7 @@ function AssetRow(props: {
         .filter(Boolean)
         .join(", ")}
       data-state={item.state}
+      data-media-id={item.id}
       className="flex h-[60px] items-center gap-3 rounded-md px-2 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       onDoubleClick={props.onOpen}
       onKeyDown={onKeyDown}
@@ -249,6 +266,89 @@ function CouldNotAddRow(props: {
 
 export function AssetsList(props: AssetsListProps) {
   const [dragging, setDragging] = useState(false);
+  const listRef = useRef<LegendListRef | null>(null);
+  const listElement = useRef<HTMLDivElement | null>(null);
+  // The list's index of the row: clips being added (S7V-105) and ones that could not be added
+  // (S7V-106) come first.
+  const revealItem =
+    props.reveal == null || props.state._tag !== "ready"
+      ? -1
+      : props.state.snapshot.items.findIndex((item) => item.id === props.reveal?.mediaId);
+  const revealIndex =
+    revealItem < 0 || props.state._tag !== "ready"
+      ? -1
+      : props.state.snapshot.importing.length + (props.couldNotAdd ?? NONE).length + revealItem;
+  const revealed = useEffectEvent(() => props.onRevealed?.());
+  const revealedRequest = useRef<AssetsListProps["reveal"]>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the virtual list and moves DOM focus (outside React) to the row asked for
+  useEffect(() => {
+    const reveal = props.reveal;
+    const list = listElement.current;
+    if (reveal == null || revealIndex < 0 || list === null) return;
+    if (revealedRequest.current === reveal) return;
+    // The row may not be drawn yet, or drawn but outside the list's room: the panel can still be
+    // opening, and a virtual list draws a few rows past its edges. Only a row inside the list's
+    // box counts. Try again as the list changes, scrolls or gets room, for up to two seconds, and
+    // stop if the user does something else first.
+    const selector = `[data-media-id="${CSS.escape(reveal.mediaId)}"]`;
+    let frame = 0;
+    const attempt = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const row = list.querySelector<HTMLElement>(selector);
+        if (row === null || row.getClientRects().length === 0) {
+          void Promise.resolve(
+            listRef.current?.scrollIndexIntoView({ index: revealIndex, animated: false }),
+          ).catch(() => undefined);
+          return;
+        }
+        const room = list.getBoundingClientRect();
+        const box = row.getBoundingClientRect();
+        if (room.height === 0) return;
+        if (box.top < room.top - 0.5 || box.bottom > room.bottom + 0.5) {
+          row.scrollIntoView({ block: "nearest" });
+          return;
+        }
+        row.focus({ preventScroll: true });
+        if (document.activeElement !== row) return;
+        revealedRequest.current = reveal;
+        stop();
+        revealed();
+      });
+    };
+    const mutations = new MutationObserver(attempt);
+    // Given up (the user went on, or no row came): done with this request all the same, so a
+    // later change to the list does not scroll to it and take focus. An unmount only stops,
+    // leaving the request to the Editor that replaces this one.
+    const giveUp = () => {
+      revealedRequest.current = reveal;
+      stop();
+      revealed();
+    };
+    const deadline = window.setTimeout(giveUp, 2000);
+    const stop = () => {
+      cancelAnimationFrame(frame);
+      mutations.disconnect();
+      stopResizes();
+      clearTimeout(deadline);
+      list.removeEventListener("scroll", attempt, true);
+      document.removeEventListener("keydown", giveUp, true);
+      document.removeEventListener("pointerdown", giveUp, true);
+    };
+    // Rows move by their style as the list measures them.
+    mutations.observe(list, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["style"],
+    });
+    const stopResizes = observeResize(list, attempt);
+    list.addEventListener("scroll", attempt, true);
+    document.addEventListener("keydown", giveUp, true);
+    document.addEventListener("pointerdown", giveUp, true);
+    attempt();
+    return stop;
+  }, [props.reveal, revealIndex]);
   const acceptsDrop = (event: DragEvent<HTMLDivElement>) =>
     props.canAddFiles && event.dataTransfer.types.includes("Files");
   const onDragOver = (event: DragEvent<HTMLDivElement>) => {
@@ -304,8 +404,14 @@ export function AssetsList(props: AssetsListProps) {
       ...snapshot.items.map((item) => ({ _tag: "asset" as const, item })),
     ];
     return (
-      <div role="list" aria-label="Project media" className="flex min-h-0 flex-1 flex-col">
+      <div
+        ref={listElement}
+        role="list"
+        aria-label="Project media"
+        className="flex min-h-0 flex-1 flex-col"
+      >
         <LegendList<ListRow>
+          ref={listRef}
           data={[...rows]}
           keyExtractor={(row) =>
             row._tag === "importing"
@@ -528,6 +634,8 @@ export function AssetsTab(props: {
   readonly projectRef: ScopedProjectRef;
   /** Enter on a row: the Editor plays that clip. */
   readonly onOpenMedia?: (mediaId: string) => void;
+  readonly reveal?: AssetsListProps["reveal"];
+  readonly onRevealed?: AssetsListProps["onRevealed"];
 }) {
   const state = useMediaLibrary(props.projectRef);
   const actions = useAssetsActions(props.projectRef);
@@ -544,6 +652,8 @@ export function AssetsTab(props: {
         couldNotAdd={actions.couldNotAdd}
         onTryAgain={(entry) => void actions.tryAgain(entry)}
         onDismissCouldNotAdd={actions.dismissCouldNotAdd}
+        reveal={props.reveal ?? null}
+        onRevealed={props.onRevealed}
       />
       <ImportDialog
         request={actions.request}

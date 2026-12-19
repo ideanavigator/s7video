@@ -6,7 +6,10 @@ import {
   EnvironmentId,
   EventId,
   ExecutionEnvironmentDescriptor,
+  isOlderSettledThreadShell,
+  MediaLibraryError,
   MessageId,
+  OrchestrationV2GetShellSnapshotError,
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
@@ -28,6 +31,10 @@ import {
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
   type TerminalMetadataStreamEvent,
+  type MediaSearchInput,
+  type MediaSearchMatch,
+  type OrchestrationV2GetOlderSettledThreadsInput,
+  type OrchestrationV2SearchThreadsInput,
 } from "@t3tools/contracts";
 import type {
   ConnectionAttemptError,
@@ -339,6 +346,65 @@ let terminalMetadataSubscriber: Queue.Queue<TerminalMetadataStreamEvent> | null 
 let threads: ReadonlyArray<FakeThread> = [];
 let projects: ReadonlyArray<OrchestrationProjectShell> = [project];
 let dispatched: OrchestrationV2Command[] = [];
+let searchableMessages: ReadonlyArray<FakeSearchMessage> = [];
+let searchableMedia: ReadonlyArray<MediaSearchMatch> | "fails" = [];
+
+/**
+ * A server that leaves threads settled before `before` out of the shell (`shellOlderSettled`) and
+ * serves them in pages. With `failPages`, page reads fail until `serveOlderSettledPages()`.
+ */
+export interface FakeOlderSettled {
+  readonly before: string;
+  readonly failPages?: boolean;
+}
+let olderSettled: { readonly beforeMs: number; readonly before: string } | null = null;
+let olderSettledPagesFail = false;
+
+/** Lets page reads of older settled threads succeed from now on. */
+export function serveOlderSettledPages(): void {
+  olderSettledPagesFail = false;
+}
+
+const configNow = (): ServerConfig => {
+  const config = currentServerConfig();
+  return olderSettled === null
+    ? config
+    : { ...config, shellOlderSettled: true, shellThreadFamilies: true };
+};
+
+const isOlder = (shell: OrchestrationV2ThreadShell) =>
+  olderSettled !== null && isOlderSettledThreadShell(shell, olderSettled.beforeMs);
+
+/** Older settled shells, newest settle first then by id, as the server pages them. */
+const olderShells = (projectIds: ReadonlyArray<ProjectId> | undefined) =>
+  threads
+    .map(shellOf)
+    .filter(
+      (shell) =>
+        isOlder(shell) && (projectIds === undefined || projectIds.includes(shell.projectId)),
+    )
+    .toSorted(
+      (left, right) =>
+        DateTime.toEpochMillis(right.settledAt!) - DateTime.toEpochMillis(left.settledAt!) ||
+        (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
+    );
+
+const olderCounts = (shells: ReadonlyArray<OrchestrationV2ThreadShell>) => {
+  const counts = new Map<ProjectId, number>();
+  for (const shell of shells) counts.set(shell.projectId, (counts.get(shell.projectId) ?? 0) + 1);
+  return [...counts].map(([projectId, count]) => ({ projectId, count }));
+};
+
+/** A message thread search can find: the fake matches it by case-insensitive substring. */
+export interface FakeSearchMessage {
+  readonly threadId: ThreadId;
+  readonly projectId: ProjectId;
+  readonly source: "user" | "assistant";
+  readonly text: string;
+}
+
+const includesFolded = (text: string, query: string) =>
+  text.toLowerCase().includes(query.trim().toLowerCase());
 let sequence = 1;
 let vcsStatusSubscriber: Queue.Queue<VcsStatusStreamEvent> | null = null;
 let shellSubscriber: Queue.Queue<OrchestrationV2ShellStreamItem> | null = null;
@@ -370,6 +436,71 @@ const handlers: Record<string, (input: never) => unknown> = {
     onDispatch?.(command);
     return Effect.succeed({ sequence });
   },
+  [ORCHESTRATION_V2_WS_METHODS.searchThreads]: (input: OrchestrationV2SearchThreadsInput) => {
+    const matches = searchableMessages
+      .filter((message) => includesFolded(message.text, input.query))
+      .map((message) => ({
+        threadId: message.threadId,
+        projectId: message.projectId,
+        source: message.source,
+        snippet: message.text,
+        messageCreatedAt: null,
+      }));
+    if (input.olderSettledBefore === undefined) return Effect.succeed({ matches });
+    // The rows of older settled threads whose title or messages match, which the shell left out.
+    const hits = new Set(matches.map((match) => match.threadId));
+    return Effect.succeed({
+      matches,
+      snapshotSequence: sequence,
+      threads: olderShells(input.projectIds).filter(
+        (shell) => hits.has(shell.id) || includesFolded(shell.title, input.query),
+      ),
+    });
+  },
+  [ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads]: (
+    input: OrchestrationV2GetOlderSettledThreadsInput,
+  ) => {
+    const cursorMs = Date.parse(input.before.settledAt);
+    const below = olderShells(input.projectIds).filter((shell) => {
+      const settledMs = DateTime.toEpochMillis(shell.settledAt!);
+      return (
+        settledMs < cursorMs ||
+        (settledMs === cursorMs &&
+          input.before.threadId !== undefined &&
+          shell.id > input.before.threadId)
+      );
+    });
+    if (input.limit === 0) {
+      return Effect.succeed({
+        snapshotSequence: sequence,
+        threads: [],
+        counts: olderCounts(below),
+      });
+    }
+    if (olderSettledPagesFail) {
+      return Effect.fail(
+        new OrchestrationV2GetShellSnapshotError({ message: "Could not read older threads." }),
+      );
+    }
+    return Effect.succeed({
+      snapshotSequence: sequence,
+      threads: below.slice(0, input.limit),
+      counts: [],
+    });
+  },
+  [WS_METHODS.mediaSearch]: (input: MediaSearchInput) =>
+    searchableMedia === "fails"
+      ? Effect.fail(
+          new MediaLibraryError({ reason: "unreadable", explanation: "Could not search media." }),
+        )
+      : Effect.succeed({
+          matches: searchableMedia.filter(
+            (media) =>
+              includesFolded(media.label, input.query) &&
+              (input.projectIds === undefined || input.projectIds.includes(media.projectId)),
+          ),
+          truncated: false,
+        }),
   [WS_METHODS.subscribeTerminalMetadata]: () =>
     subscribe<TerminalMetadataStreamEvent>([{ type: "snapshot", terminals: [] }], (queue) => {
       terminalMetadataSubscriber = queue;
@@ -386,8 +517,17 @@ const handlers: Record<string, (input: never) => unknown> = {
             schemaVersion: 1,
             snapshotSequence: sequence,
             projects: [...projects],
-            threads: threads.map(shellOf),
+            threads: threads.map(shellOf).filter((shell) => !isOlder(shell)),
             archivedThreads: [],
+            ...(olderSettled === null
+              ? {}
+              : {
+                  olderSettled: {
+                    before: olderSettled.before,
+                    asOfSequence: sequence,
+                    counts: olderCounts(olderShells(undefined)),
+                  },
+                }),
           },
         },
         { kind: "synchronized" },
@@ -425,7 +565,7 @@ const handlers: Record<string, (input: never) => unknown> = {
       };
     }),
   [WS_METHODS.subscribeServerConfig]: () =>
-    subscribe([{ version: 1 as const, type: "snapshot" as const, config: currentServerConfig() }]),
+    subscribe([{ version: 1 as const, type: "snapshot" as const, config: configNow() }]),
 };
 
 // Unanswered calls stay pending, like a server that has not replied yet.
@@ -441,9 +581,9 @@ const client = new Proxy(handlers, {
 
 const session: EnvironmentConnectionLease["session"] = {
   client: client as unknown as WsRpcProtocolClient,
-  initialConfig: Effect.sync(() => currentServerConfig()),
+  initialConfig: Effect.sync(configNow),
   subscribeServerConfig: () =>
-    subscribe([{ version: 1 as const, type: "snapshot" as const, config: currentServerConfig() }]),
+    subscribe([{ version: 1 as const, type: "snapshot" as const, config: configNow() }]),
   ready: Effect.void,
   probe: Effect.void,
   inboundFrames: Effect.succeed(0),
@@ -487,10 +627,23 @@ export function installFakeEnvironment(
     readonly onDispatch?: (command: OrchestrationV2Command) => void;
     /** Changes the server config; read when the app first connects, so once per test file. */
     readonly serverConfig?: (config: ServerConfig) => ServerConfig;
+    /** Messages that thread search finds; none by default. */
+    readonly messages?: ReadonlyArray<FakeSearchMessage>;
+    /** Clips that media search finds, none by default; "fails" makes every media search fail. */
+    readonly media?: ReadonlyArray<MediaSearchMatch> | "fails";
+    /** Leave older settled threads out of the shell; off by default. */
+    readonly olderSettled?: FakeOlderSettled;
   } = {},
 ): Disposable {
   threads = fixtures;
   projects = options.projects ?? [project];
+  searchableMessages = options.messages ?? [];
+  searchableMedia = options.media ?? [];
+  olderSettled =
+    options.olderSettled === undefined
+      ? null
+      : { before: options.olderSettled.before, beforeMs: Date.parse(options.olderSettled.before) };
+  olderSettledPagesFail = options.olderSettled?.failPages ?? false;
   dispatched = [];
   extraHandlers = options.rpc ?? {};
   onDispatch = options.onDispatch;
@@ -520,6 +673,10 @@ export function installFakeEnvironment(
       extraHandlers = {};
       onDispatch = undefined;
       configChange = undefined;
+      searchableMessages = [];
+      searchableMedia = [];
+      olderSettled = null;
+      olderSettledPagesFail = false;
     },
   };
 }

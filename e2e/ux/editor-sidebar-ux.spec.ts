@@ -9,9 +9,11 @@ import {
   composer,
   expect,
   openApp,
-  runFromSearch,
+  newVideoProject,
+  pinProject,
   sendMockedTurn,
   screenshot,
+  showSidebar,
   test,
   THEMES,
   useFreshHome,
@@ -19,12 +21,7 @@ import {
   type WindowSize,
 } from "../support/test.ts";
 
-useFreshHome({
-  projects: [
-    { folder: "founder-interview", title: "Founder interview" },
-    { folder: "product-teaser", title: "Product teaser" },
-  ],
-});
+useFreshHome();
 
 const SIZES = Object.keys(WINDOW_SIZES) as WindowSize[];
 
@@ -32,9 +29,9 @@ const sidebar = (page: Page) => page.getByRole("navigation", { name: "Projects a
 const recentRows = (page: Page) => sidebar(page).locator("[data-recent-chat]");
 const breadcrumb = (page: Page) => page.getByRole("navigation", { name: "Chat breadcrumb" });
 
-async function chatIn(page: Page, project: string, message: string): Promise<void> {
-  await runFromSearch(page, `New thread in ${project}`);
-  await expect(composer(page)).toBeVisible();
+/** A video project made with the New video project dialog, with a first message in its chat. */
+async function videoProjectChat(page: Page, project: string, message: string): Promise<void> {
+  await newVideoProject(page, project);
   await expect(
     breadcrumb(page).getByRole("link", { name: `Open project ${project}` }),
   ).toBeVisible();
@@ -48,11 +45,15 @@ test.describe("editor sidebar UX", () => {
     network,
   }) => {
     test.setTimeout(240_000);
+    // The app opens a chat in the synthetic code project; the other two are video projects.
     const setup = await openApp(browser, { server, network, size: "large", theme: "light" });
-    await chatIn(setup.page, "E2E project", "Remove the silences");
-    await chatIn(setup.page, "Founder interview", "Captions in brand font");
-    await chatIn(setup.page, "Product teaser", "9:16 cut for Reels");
-    await runFromSearch(setup.page, "Pin project");
+    await expect(
+      breadcrumb(setup.page).getByRole("link", { name: "Open project E2E project" }),
+    ).toBeVisible();
+    await sendMockedTurn(setup.page, "Remove the silences");
+    await videoProjectChat(setup.page, "Founder interview", "Captions in brand font");
+    await videoProjectChat(setup.page, "Product teaser", "9:16 cut for Reels");
+    await pinProject(setup.page, "Product teaser");
     await expect(
       sidebar(setup.page).getByRole("treeitem", { name: "Product teaser, project" }),
     ).toBeVisible();
@@ -87,6 +88,7 @@ test.describe("editor sidebar UX", () => {
         await screenshot(page, "editor-sidebar-chat");
 
         // The project's colour names the project on hover.
+        await showSidebar(page);
         await recentRows(page).nth(2).locator("[data-project-swatch]").hover();
         await expect(
           page.locator("[data-slot=tooltip-popup]").filter({ hasText: "E2E project" }),
@@ -120,14 +122,7 @@ test.describe("editor sidebar UX", () => {
     test.setTimeout(240_000);
     const chat = "Remove the long pauses";
     const setup = await openApp(browser, { server, network, newThread: false });
-    await sidebar(setup.page).getByRole("button", { name: "New video project" }).first().click();
-    const dialog = setup.page.getByRole("dialog", { name: "New video project" });
-    await dialog.getByRole("textbox", { name: "Name" }).fill("Spring launch film");
-    await dialog.getByRole("button", { name: "Create project" }).click();
-    // Creating the project opens its first chat.
-    await expect(dialog).toBeHidden();
-    await expect(composer(setup.page)).toBeVisible();
-    await sendMockedTurn(setup.page, chat);
+    await videoProjectChat(setup.page, "Spring launch film", chat);
     await setup.context.close();
 
     for (const size of SIZES) {

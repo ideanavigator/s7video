@@ -23,6 +23,7 @@ import {
   type ProjectEditState,
   type ProjectExport,
   type ProjectVersionsState,
+  selectPlayerSource,
   subscribePlayerSeek,
   useEditPlayerStore,
   useSpeechModelRequests,
@@ -32,6 +33,9 @@ import type { MediaLibraryState } from "../../state/media";
 const state = vi.hoisted(() => ({
   edit: { _tag: "loading" } as ProjectEditState,
   library: { _tag: "loading" } as MediaLibraryState,
+  /** What the Media tab's own subscription reads, when it lags the Editor's (S7V-152 R8). */
+  mediaTabLibrary: null as MediaLibraryState | null,
+  mediaTabListeners: new Set<() => void>(),
   export: { job: null, status: null } as ProjectExport,
   urlRevisions: [] as Array<string | null | undefined>,
   urlVariants: [] as Array<string | undefined>,
@@ -107,10 +111,22 @@ vi.mock(import("../../editor/exportFiles"), async (importOriginal) => ({
     path === null ? null : state.exportFile.size,
   useExportFileCheck: () => async () => state.exportFile.check,
 }));
-vi.mock(import("../../state/media"), () => ({
-  useMediaLibrary: () => state.library,
-  mediaEnvironment: { plan: { label: "environment-data:media:import-plan" } } as never,
-}));
+vi.mock(import("../../state/media"), async () => {
+  const { useSyncExternalStore } = await import("react");
+  const subscribe = (listener: () => void) => {
+    state.mediaTabListeners.add(listener);
+    return () => void state.mediaTabListeners.delete(listener);
+  };
+  return {
+    // The Media tab subscribes on its own, so it can still be loading after the Editor has the
+    // library; its caller is told apart by the stack, and follows `mediaTabLibrary`.
+    useMediaLibrary: () => {
+      if (!new Error().stack?.includes("AssetsTab.tsx")) return state.library;
+      return useSyncExternalStore(subscribe, () => state.mediaTabLibrary) ?? state.library;
+    },
+    mediaEnvironment: { plan: { label: "environment-data:media:import-plan" } } as never,
+  };
+});
 vi.mock(import("../../state/use-atom-command"), () => ({
   useAtomCommand: ((command: { label: string } | undefined) =>
     command?.label.endsWith("export:start")
@@ -165,6 +181,8 @@ import EditorPanel, {
   PLAYER_SHARE,
 } from "./EditorPanel";
 import { EXPORT_GONE, latestEditorsFilesStorageKey, latestExportStorageKey } from "./ExportResult";
+import { requestEditorMedia, useEditorMediaRequestStore } from "./editorMediaRequest";
+import { createWorkspaceFocusController } from "../../lib/workspaceFocus";
 const SPEECH_MODEL_PROMPT = /^Captions and cutting pauses need the speech model/u;
 
 const FPS = { num: 30, den: 1 };
@@ -186,6 +204,11 @@ const asset = (id: string, overrides: Partial<MediaAsset> = {}): MediaAsset => (
   proxy: { status: "none" },
   ...overrides,
 });
+
+const setMediaTabLibrary = (library: MediaLibraryState | null) => {
+  state.mediaTabLibrary = library;
+  for (const listener of state.mediaTabListeners) listener();
+};
 
 const setState = (items: ReadonlyArray<MediaAsset>, cut: boolean) => {
   state.library = { _tag: "ready", snapshot: { projectId, fps: FPS, items, importing: [] } };
@@ -272,6 +295,207 @@ describe("EditorPanel", () => {
     } finally {
       delete window.desktopBridge;
     }
+  });
+
+  describe("a clip Search opened (S7V-152)", () => {
+    const projectKey = scopedProjectKey({ environmentId: EnvironmentId.make("env-1"), projectId });
+    const clips = () => Array.from({ length: 12 }, (_, index) => asset(`clip-${index}`));
+    const focusedMediaId = () =>
+      document.activeElement?.closest("[data-media-id]")?.getAttribute("data-media-id");
+    const playerSource = () =>
+      selectPlayerSource(useEditPlayerStore.getState().sourceByProjectKey, projectKey);
+    /** Puts the player store back after the test, as the tests below expect the edit playing. */
+    const keepPlayerStore = (): Disposable => {
+      const saved = useEditPlayerStore.getState();
+      return {
+        [Symbol.dispose]: () => {
+          useEditPlayerStore.setState(saved, true);
+          useEditorMediaRequestStore.setState({ request: null });
+        },
+      };
+    };
+
+    it("shows it when the Editor opens: Media tab, its row focused, the clip in the player", async () => {
+      using _player = keepPlayerStore();
+      setState(clips(), true);
+      // Search asks once it has opened the chat, so the Editor may mount after the request.
+      requestEditorMedia({ projectKey, mediaId: "clip-11" });
+      await using screen = await renderPanel(TALL_PX);
+      await expect
+        .element(screen.getByRole("tab", { name: "Media" }))
+        .toHaveAttribute("aria-selected", "true");
+      await expect.poll(focusedMediaId).toBe("clip-11");
+      expect(playerSource()).toEqual({ kind: "clip", mediaId: "clip-11" });
+      await expect.element(screen.getByLabelText("clip-11.mov", { exact: true })).toBeVisible();
+      expect(useEditorMediaRequestStore.getState().request).toBeNull();
+    });
+
+    // In the app, Search opens the Editor as a user action, so the workspace also asks to focus
+    // the panel. On a chat's first open the Editor mounts while its panel is still settling and
+    // is mounted again, with the speech-model notice up; the clip's row must still end with focus.
+    it("keeps focus on its row the first time a chat's Editor opens for it", async () => {
+      using _player = keepPlayerStore();
+      setState(clips(), true);
+      state.speech = {
+        profiles: {
+          default: { sizeBytes: 3_744_329_895, downloadedBytes: 0, ready: false },
+          light: { sizeBytes: 2_287_244_626, downloadedBytes: 0, ready: false },
+        },
+        recommended: "default",
+        consent: "unasked",
+        loadedProfile: null,
+      } as TranscribeModelsStatus;
+      // Since S7V-105 the notice shows once something needs the model.
+      useSpeechModelRequests.getState().request(EnvironmentId.make("env-1"));
+      const workspace = createWorkspaceFocusController(document);
+      try {
+        const area = sized(TALL_PX);
+        Object.assign(area.dataset, { workspaceArea: "panel", workspaceOrder: "4" });
+        workspace.request({ area: "panel" });
+        requestEditorMedia({ projectKey, mediaId: "clip-11" });
+        // The first Editor has no room to draw rows yet, and is replaced before it does.
+        area.style.display = "none";
+        const first = await render(panel(), { container: area, router: false });
+        await expect.poll(playerSource).toEqual({ kind: "clip", mediaId: "clip-11" });
+        await first.unmount();
+        area.style.display = "";
+        await using screen = await render(panel(), { container: area, router: false });
+        // The panel's first control, where the workspace's own request would leave the keys.
+        await expect
+          .element(screen.getByRole("button", { name: /^Download the speech model/ }))
+          .toBeVisible();
+        await expect
+          .element(screen.getByRole("tab", { name: "Media" }))
+          .toHaveAttribute("aria-selected", "true");
+        await expect.poll(focusedMediaId).toBe("clip-11");
+        expect(useEditorMediaRequestStore.getState().request).toBeNull();
+      } finally {
+        workspace.dispose();
+        state.speech = null;
+        useSpeechModelRequests.getState().clear(EnvironmentId.make("env-1"));
+      }
+    });
+
+    it("shows it in an Editor that is already open", async () => {
+      using _player = keepPlayerStore();
+      setState(clips(), true);
+      await using screen = await renderPanel(TALL_PX);
+      await expect
+        .element(screen.getByRole("tab", { name: "Versions" }))
+        .toHaveAttribute("aria-selected", "true");
+      act(() => requestEditorMedia({ projectKey, mediaId: "clip-3" }));
+      await expect
+        .element(screen.getByRole("tab", { name: "Media" }))
+        .toHaveAttribute("aria-selected", "true");
+      await expect.poll(focusedMediaId).toBe("clip-3");
+      expect(playerSource()).toEqual({ kind: "clip", mediaId: "clip-3" });
+    });
+
+    it("drops the request on a key or click made while Media is still loading", async () => {
+      using _player = keepPlayerStore();
+      for (const input of ["keydown", "pointerdown"] as const) {
+        setState(clips(), true);
+        state.library = { _tag: "loading" };
+        const field = document.createElement("input");
+        document.body.append(field);
+        try {
+          field.focus();
+          requestEditorMedia({ projectKey, mediaId: "clip-11" });
+          await using screen = await renderPanel(TALL_PX);
+          // The user goes on before the project's media arrives.
+          field.dispatchEvent(
+            input === "keydown"
+              ? new KeyboardEvent("keydown", { key: "a", bubbles: true })
+              : new PointerEvent("pointerdown", { bubbles: true }),
+          );
+          expect(useEditorMediaRequestStore.getState().request).toBeNull();
+          setState(clips(), true);
+          await screen.rerender(panel());
+          await expect
+            .element(screen.getByRole("tab", { name: "Versions" }))
+            .toHaveAttribute("aria-selected", "true");
+          expect(document.activeElement).toBe(field);
+        } finally {
+          field.remove();
+        }
+      }
+    });
+
+    it.each([
+      { input: "keydown", what: "key" },
+      { input: "pointerdown", what: "click" },
+    ] as const)(
+      "leaves focus where a $what made before the Media list drew put it",
+      async ({ input }) => {
+        using _player = keepPlayerStore();
+        using _timers = fakeTimers();
+        setState(clips(), true);
+        // The Editor has the project's media; the Media tab's list is still loading.
+        setMediaTabLibrary({ _tag: "loading" });
+        const field = document.createElement("input");
+        document.body.append(field);
+        try {
+          field.focus();
+          requestEditorMedia({ projectKey, mediaId: "clip-5" });
+          await using screen = await renderPanel(TALL_PX);
+          await expect
+            .element(screen.getByRole("tab", { name: "Media" }))
+            .toHaveAttribute("aria-selected", "true");
+          const row = () =>
+            document.querySelector('#editor-tabpanel-media [data-media-id="clip-5"]');
+          expect(row()).toBeNull();
+          field.dispatchEvent(
+            input === "keydown"
+              ? new KeyboardEvent("keydown", { key: "a", bubbles: true })
+              : new PointerEvent("pointerdown", { bubbles: true }),
+          );
+          expect(useEditorMediaRequestStore.getState().request).toBeNull();
+          // The list draws its rows.
+          await act(() => setMediaTabLibrary(null));
+          await vi.waitFor(() => expect(row()?.getClientRects().length ?? 0).toBeGreaterThan(0));
+          // Past the list's own 2 s limit, a step at a time so the page can draw between steps.
+          let advanced = 0;
+          await vi.waitFor(() => {
+            vi.advanceTimersByTime(200);
+            advanced += 200;
+            expect(advanced).toBeGreaterThan(2500);
+          });
+          expect(document.activeElement).toBe(field);
+        } finally {
+          setMediaTabLibrary(null);
+          field.remove();
+        }
+      },
+    );
+
+    it("drops a request no Editor showed once its time is up", async () => {
+      using _timers = fakeTimers();
+      requestEditorMedia({ projectKey, mediaId: "clip-11" });
+      vi.advanceTimersByTime(4999);
+      expect(useEditorMediaRequestStore.getState().request?.mediaId).toBe("clip-11");
+      vi.advanceTimersByTime(1);
+      expect(useEditorMediaRequestStore.getState().request).toBeNull();
+    });
+
+    it("drops a request for a clip the project no longer has, and one for another project", async () => {
+      using _player = keepPlayerStore();
+      setState(clips(), true);
+      const other = scopedProjectKey({
+        environmentId: EnvironmentId.make("env-1"),
+        projectId: ProjectId.make("project-2"),
+      });
+      requestEditorMedia({ projectKey: other, mediaId: "clip-3" });
+      await using screen = await renderPanel(TALL_PX);
+      await expect
+        .element(screen.getByRole("tab", { name: "Versions" }))
+        .toHaveAttribute("aria-selected", "true");
+      expect(useEditorMediaRequestStore.getState().request?.projectKey).toBe(other);
+      act(() => requestEditorMedia({ projectKey, mediaId: "removed" }));
+      await expect.poll(() => useEditorMediaRequestStore.getState().request).toBeNull();
+      await expect
+        .element(screen.getByRole("tab", { name: "Versions" }))
+        .toHaveAttribute("aria-selected", "true");
+    });
   });
 
   it("the empty player explains how to add a clip in the browser", async () => {

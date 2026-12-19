@@ -73,6 +73,15 @@ export class EditDocumentService extends Context.Service<
   {
     readonly read: (projectId: ProjectId) => Effect.Effect<EditSnapshot, EditUnavailableError>;
     /**
+     * A project's edit as it is on disk, for lookups such as Search (S7V-152). Unlike
+     * `read` it takes no lock, records no outside change and puts nothing back: None when the
+     * folder is not a video project or its edit.json cannot be used.
+     */
+    readonly peek: (project: {
+      readonly id: ProjectId;
+      readonly workspaceRoot: string;
+    }) => Effect.Effect<Option.Option<EditDocument>>;
+    /**
      * `summary` is the change's line in the version list (S7V-069); without one it is worded from
      * the ops. Changes with the same `reply` fold into one version.
      */
@@ -602,6 +611,17 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const peek: EditDocumentService["Service"]["peek"] = Effect.fn("EditDocumentService.peek")(
+    function* (project) {
+      const root = path.resolve(project.workspaceRoot);
+      if (!(yield* layout.isEditProject(root))) return Option.none();
+      return yield* fileSystem.readFileString(path.join(root, EditProjectLayout.EDIT_FILE)).pipe(
+        Effect.flatMap((text) => parseEdit(project.id, text)),
+        Effect.option,
+      );
+    },
+  );
+
   const apply: EditDocumentService["Service"]["apply"] = Effect.fn("EditDocumentService.apply")(
     function* (projectId, ops, options) {
       yield* Effect.annotateCurrentSpan({ origin: options.origin, ops: ops.length });
@@ -1051,6 +1071,7 @@ const make = Effect.gen(function* () {
 
   return EditDocumentService.of({
     read,
+    peek,
     setLibraryIds,
     setDescription,
     cleanHistory,

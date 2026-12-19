@@ -15,6 +15,7 @@ import { TEST_RESULTS } from "../support/paths.ts";
 import {
   composer,
   expect,
+  newVideoProject,
   REPLAY_REPLY,
   screenshot,
   test,
@@ -32,18 +33,9 @@ async function shot(page: Page, name: string): Promise<void> {
   await screenshot(page, name, { dir: SHOTS });
 }
 
-async function newVideoProject(page: Page, name: string): Promise<void> {
-  const option = page.getByRole("option", { name: "New video project" });
-  await expect(async () => {
-    await page.keyboard.press("ControlOrMeta+k");
-    await expect(option).toBeVisible({ timeout: 1_000 });
-  }).toPass();
-  await option.click();
-  // The New video project dialog (S7V-149).
-  const dialog = page.getByRole("dialog", { name: "New video project" });
-  await dialog.getByRole("textbox", { name: "Name" }).fill(name);
-  await dialog.getByRole("button", { name: "Create project" }).click();
-  await expect(dialog).toBeHidden();
+/** The shared helper, then the heading the new project's empty first chat asks with. */
+async function newVideoProjectAsking(page: Page, name: string): Promise<void> {
+  await newVideoProject(page, name);
   await expect(
     page.getByRole("heading", { name: `What should we make with ${name}?` }),
   ).toBeVisible();
@@ -102,7 +94,7 @@ for (const theme of THEMES) {
       await expect(app.getByRole("group", { name: "Example requests" })).toHaveCount(0);
 
       const name = theme === "dark" ? "Charger reel" : "Beach reel";
-      await newVideoProject(app, name);
+      await newVideoProjectAsking(app, name);
       const examples = app.getByRole("group", { name: "Example requests" });
       for (const example of EXAMPLES) {
         await expect(examples.getByRole("button", { name: example, exact: true })).toBeVisible();
@@ -217,7 +209,7 @@ for (const theme of THEMES) {
 
       test("should keep the pill and the composer clear of every reply", async ({ app }) => {
         // The app opens in the code project; this needs a video project and its Editor.
-        await newVideoProject(app, theme === "dark" ? "Night reel" : "Day reel");
+        await newVideoProjectAsking(app, theme === "dark" ? "Night reel" : "Day reel");
         await composer(app).click();
         await app.keyboard.type("Show me the showcase");
         await app.keyboard.press("Enter");

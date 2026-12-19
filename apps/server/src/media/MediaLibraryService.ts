@@ -34,11 +34,16 @@ import {
   type MediaProxyState,
   type MediaRelinkInput,
   type MediaRetryAttachmentInput,
+  MEDIA_SEARCH_LIMIT,
+  type MediaSearchInput,
+  type MediaSearchMatch,
+  type MediaSearchResult,
   type MediaVariant,
   type ProjectId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
 import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
 import * as Deferred from "effect/Deferred";
@@ -115,6 +120,12 @@ export class MediaLibraryService extends Context.Service<
       input: MediaRelinkInput,
     ) => Effect.Effect<MediaImportResult, MediaLibraryError>;
     readonly list: (projectId: ProjectId) => Effect.Effect<MediaLibrarySnapshot, MediaLibraryError>;
+    /**
+     * Media whose file name holds every word of the query, across video projects that are not
+     * archived (S7V-152). It only reads each `edit.json` (`EditDocumentService.peek`): unlike
+     * `list`, it records nothing and starts no proxy or waveform work.
+     */
+    readonly search: (input: MediaSearchInput) => Effect.Effect<MediaSearchResult>;
     /** The current list, then a new one after every edit, copy or proxy change. */
     readonly subscribe: (
       projectId: ProjectId,
@@ -627,6 +638,41 @@ const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibr
         { discard: true },
       ).pipe(Effect.ignore, Effect.forkIn(serviceScope));
       return snapshot;
+    },
+  );
+
+  const search: MediaLibraryService["Service"]["search"] = Effect.fn("MediaLibraryService.search")(
+    function* (input) {
+      if (input.projectIds?.length === 0) return { matches: [], truncated: false };
+      const words = foldSearchQuery(input.query).split(" ").filter(Boolean);
+      const shells = yield* projects
+        .listShells(input.projectIds === undefined ? undefined : { projectIds: input.projectIds })
+        .pipe(Effect.orElseSucceed(() => []));
+      // One more than the limit tells the caller there were more.
+      const perProject = yield* Effect.forEach(
+        shells.filter((shell) => shell.archivedAt == null),
+        (shell) =>
+          edits.peek(shell).pipe(
+            Effect.map((document) => {
+              const found: MediaSearchMatch[] = [];
+              if (Option.isNone(document)) return found;
+              for (const media of document.value.media) {
+                const label = media.label ?? media.id;
+                const folded = foldSearchQuery(label);
+                if (!words.every((word) => folded.includes(word))) continue;
+                found.push({ projectId: shell.id, mediaId: media.id, label, kind: media.kind });
+                if (found.length > MEDIA_SEARCH_LIMIT) break;
+              }
+              return found;
+            }),
+          ),
+        { concurrency: 4 },
+      );
+      const matches = perProject.flat();
+      return {
+        matches: matches.slice(0, MEDIA_SEARCH_LIMIT),
+        truncated: matches.length > MEDIA_SEARCH_LIMIT,
+      };
     },
   );
 
@@ -1214,6 +1260,7 @@ const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibr
     retryAttachment,
     relink,
     list,
+    search,
     subscribe,
     resolveVariant,
   });

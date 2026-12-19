@@ -46,25 +46,37 @@ export function selectChats<T extends RecentChatInput>(input: {
   readonly projectKeys: ReadonlySet<string>;
   readonly delegatedUnderParent: ReadonlySet<string>;
 }): { readonly pinned: T[]; readonly recents: T[] } {
-  const newestFirst = (left: T, right: T) =>
-    getThreadSortTimestamp(right, "updated_at") - getThreadSortTimestamp(left, "updated_at") ||
-    Date.parse(right.createdAt) - Date.parse(left.createdAt) ||
-    (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
-  const visible = filterSidebarV2VisibleThreads(
-    input.threads,
-    null,
-    input.delegatedUnderParent,
-  ).filter((thread) => thread.deletedAt === null && input.projectKeys.has(projectKeyOf(thread)));
+  const visible = openableChats(input);
   return {
     pinned: visible
       .filter((thread) => thread.pinnedAt != null)
       .toSorted(
         (left, right) =>
           Date.parse(right.pinnedAt ?? "") - Date.parse(left.pinnedAt ?? "") ||
-          newestFirst(left, right),
+          newestChatFirst(left, right),
       ),
-    recents: visible.filter((thread) => thread.pinnedAt == null).toSorted(newestFirst),
+    recents: visible.filter((thread) => thread.pinnedAt == null).toSorted(newestChatFirst),
   };
+}
+
+/** The chats `selectChats` lists, unsorted. */
+export function openableChats<T extends RecentChatInput>(input: {
+  readonly threads: ReadonlyArray<T>;
+  readonly projectKeys: ReadonlySet<string>;
+  readonly delegatedUnderParent: ReadonlySet<string>;
+}): T[] {
+  return filterSidebarV2VisibleThreads(input.threads, null, input.delegatedUnderParent).filter(
+    (thread) => thread.deletedAt === null && input.projectKeys.has(projectKeyOf(thread)),
+  );
+}
+
+/** Newest first by the last message the editor sent, then by creation, then by id. */
+export function newestChatFirst(left: RecentChatInput, right: RecentChatInput): number {
+  return (
+    getThreadSortTimestamp(right, "updated_at") - getThreadSortTimestamp(left, "updated_at") ||
+    Date.parse(right.createdAt) - Date.parse(left.createdAt) ||
+    (left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
+  );
 }
 
 /**
