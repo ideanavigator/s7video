@@ -203,7 +203,10 @@ const groupLabels = () =>
 
 /** Mod+K, the palette key, sent to the window as a person would press it. */
 /** Presses ⌘ (Ctrl off a Mac) with a letter key, as the app's shortcuts read it. */
-function pressMod(letter: string, options: { readonly shift?: boolean } = {}) {
+function pressMod(
+  letter: string,
+  options: { readonly shift?: boolean; readonly alt?: boolean } = {},
+) {
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   window.dispatchEvent(
     new KeyboardEvent("keydown", {
@@ -212,6 +215,7 @@ function pressMod(letter: string, options: { readonly shift?: boolean } = {}) {
       metaKey: mac,
       ctrlKey: !mac,
       shiftKey: options.shift ?? false,
+      altKey: options.alt ?? false,
       bubbles: true,
       cancelable: true,
     }),
@@ -368,7 +372,7 @@ describe("search every chat", () => {
     await expect.element(dialog()).not.toBeInTheDocument();
   });
 
-  it("should keep T3 Code's file picker and project search from opening over it", async () => {
+  it("should keep T3 Code's file picker, project search and theme list from opening over it", async () => {
     using _environment = installChats();
     settings();
     const { screen } = await mountApp(threadPath("chat-notes"));
@@ -376,6 +380,7 @@ describe("search every chat", () => {
     await openFromSidebar();
     pressMod("p");
     pressMod("f", { shift: true });
+    pressMod("a", { alt: true });
     await expect.element(searchInput()).toHaveFocus();
     expect(document.querySelector("[data-testid=command-palette]")).toBeNull();
     // Closed, the keys work as before.

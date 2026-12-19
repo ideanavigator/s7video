@@ -286,9 +286,10 @@ export function AssetsList(props: AssetsListProps) {
     const list = listElement.current;
     if (reveal == null || revealIndex < 0 || list === null) return;
     if (revealedRequest.current === reveal) return;
-    // The row may not be drawn yet: the panel can still be opening, and a virtual list draws far
-    // rows only once scrolled to them. Try again as the list changes or gets room, for up to two
-    // seconds, and stop if the user does something else first.
+    // The row may not be drawn yet, or drawn but outside the list's room: the panel can still be
+    // opening, and a virtual list draws a few rows past its edges. Only a row inside the list's
+    // box counts. Try again as the list changes, scrolls or gets room, for up to two seconds, and
+    // stop if the user does something else first.
     const selector = `[data-media-id="${CSS.escape(reveal.mediaId)}"]`;
     let frame = 0;
     const attempt = () => {
@@ -301,6 +302,13 @@ export function AssetsList(props: AssetsListProps) {
           ).catch(() => undefined);
           return;
         }
+        const room = list.getBoundingClientRect();
+        const box = row.getBoundingClientRect();
+        if (room.height === 0) return;
+        if (box.top < room.top - 0.5 || box.bottom > room.bottom + 0.5) {
+          row.scrollIntoView({ block: "nearest" });
+          return;
+        }
         row.focus({ preventScroll: true });
         if (document.activeElement !== row) return;
         revealedRequest.current = reveal;
@@ -309,9 +317,11 @@ export function AssetsList(props: AssetsListProps) {
       });
     };
     const mutations = new MutationObserver(attempt);
-    // Given up (the user went on, or no row came): done with the request all the same. An unmount
-    // only stops, leaving the request to the Editor that replaces this one.
+    // Given up (the user went on, or no row came): done with this request all the same, so a
+    // later change to the list does not scroll to it and take focus. An unmount only stops,
+    // leaving the request to the Editor that replaces this one.
     const giveUp = () => {
+      revealedRequest.current = reveal;
       stop();
       revealed();
     };
@@ -321,11 +331,19 @@ export function AssetsList(props: AssetsListProps) {
       mutations.disconnect();
       stopResizes();
       clearTimeout(deadline);
+      list.removeEventListener("scroll", attempt, true);
       document.removeEventListener("keydown", giveUp, true);
       document.removeEventListener("pointerdown", giveUp, true);
     };
-    mutations.observe(list, { childList: true, subtree: true });
+    // Rows move by their style as the list measures them.
+    mutations.observe(list, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["style"],
+    });
     const stopResizes = observeResize(list, attempt);
+    list.addEventListener("scroll", attempt, true);
     document.addEventListener("keydown", giveUp, true);
     document.addEventListener("pointerdown", giveUp, true);
     attempt();

@@ -124,7 +124,9 @@ It marks itself `data-command-palette` so global shortcuts stand down while it i
 search reads each project's `edit.json` through `media.search` with `EditDocumentService.peek`:
 `read` would record an outside change or put a broken file back, and `media.list` would start
 proxy and waveform work, in projects nobody opened. A clip is asked of the Editor
-(`editorMediaRequest.ts`) only once Search has opened a chat and its Editor. In the editor shell, `/` and `/projects` are the Projects
+(`editorMediaRequest.ts`) only once Search has opened a chat and its Editor. It ends on the next
+key or click or after 5 s, and counts as shown only once the clip's row is in the list's view.
+In the editor shell, `/` and `/projects` are the Projects
 page and `/projects/<key>` a video project's page (S7V-149); they list video projects only, so a
 code project's page is still the projects list in Settings, as it is with the shell off. Chat
 counts, the project page's chats and Open editor read the same loaded shell as Recents, so settled

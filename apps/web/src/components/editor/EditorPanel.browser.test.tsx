@@ -371,6 +371,45 @@ describe("EditorPanel", () => {
       expect(playerSource()).toEqual({ kind: "clip", mediaId: "clip-3" });
     });
 
+    it("drops the request on a key or click made while Media is still loading", async () => {
+      using _player = keepPlayerStore();
+      for (const input of ["keydown", "pointerdown"] as const) {
+        setState(clips(), true);
+        state.library = { _tag: "loading" };
+        const field = document.createElement("input");
+        document.body.append(field);
+        try {
+          field.focus();
+          requestEditorMedia({ projectKey, mediaId: "clip-11" });
+          await using screen = await renderPanel(TALL_PX);
+          // The user goes on before the project's media arrives.
+          field.dispatchEvent(
+            input === "keydown"
+              ? new KeyboardEvent("keydown", { key: "a", bubbles: true })
+              : new PointerEvent("pointerdown", { bubbles: true }),
+          );
+          expect(useEditorMediaRequestStore.getState().request).toBeNull();
+          setState(clips(), true);
+          await screen.rerender(panel());
+          await expect
+            .element(screen.getByRole("tab", { name: "Versions" }))
+            .toHaveAttribute("aria-selected", "true");
+          expect(document.activeElement).toBe(field);
+        } finally {
+          field.remove();
+        }
+      }
+    });
+
+    it("drops a request no Editor showed once its time is up", async () => {
+      using _timers = fakeTimers();
+      requestEditorMedia({ projectKey, mediaId: "clip-11" });
+      vi.advanceTimersByTime(4999);
+      expect(useEditorMediaRequestStore.getState().request?.mediaId).toBe("clip-11");
+      vi.advanceTimersByTime(1);
+      expect(useEditorMediaRequestStore.getState().request).toBeNull();
+    });
+
     it("drops a request for a clip the project no longer has, and one for another project", async () => {
       using _player = keepPlayerStore();
       setState(clips(), true);
