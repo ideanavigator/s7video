@@ -113,8 +113,8 @@ export const videoProjectEnvironment = {
 export function refreshVideoProjects(environmentId: EnvironmentId): void {
   const atom = changesAtom(environmentId);
   appAtomRegistry.set(atom, appAtomRegistry.get(atom) + 1);
-  // A new project or link changes what a library is used by.
-  appAtomRegistry.refresh(libraryEnvironment.list({ environmentId, input: undefined }));
+  // A new project or link changes what a library is used by: its count and its Used by.
+  libraryEnvironment.noteLinksChanged(appAtomRegistry, environmentId);
 }
 
 /** Reads the summaries again: Projects or a project page opened, or a project's comments changed. */

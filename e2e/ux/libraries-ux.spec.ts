@@ -4,7 +4,8 @@
 // S7V-151 UX: the Libraries page with no libraries, then with a brand library (logo, colours,
 // fonts, a template, music, a sound and a missing file) and one with a long name, in both themes at
 // both window sizes, into test-results/ux/libraries-*.png. The libraries are synthetic files
-// written into the run's throwaway home, as the server keeps them.
+// written into the run's throwaway home, as the server keeps them. S7V-180: a project linked or
+// unlinked while a library is open shows in its Used by and delete confirm without a reload.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
@@ -12,6 +13,7 @@ import * as NodeZlib from "node:zlib";
 import type { Page } from "playwright/test";
 
 import {
+  composer,
   expect,
   openApp,
   screenshot,
@@ -209,6 +211,9 @@ function seedLibraries(home: string): void {
 }
 
 const cards = (page: Page) => page.getByRole("list", { name: "Libraries" });
+const sidebar = (page: Page) => page.getByRole("navigation", { name: "Projects and chats" });
+const usedBy = (page: Page) => page.getByRole("list", { name: "Projects using this library" });
+const NOBODY = "No projects use this library yet.";
 
 async function openLibraries(page: Page): Promise<void> {
   await page
@@ -326,5 +331,69 @@ test.describe("libraries UX", () => {
         await context.close();
       }
     }
+  });
+
+  test("should keep Used by and the delete confirm right after a link changes in the session", async ({
+    browser,
+    server,
+    network,
+  }) => {
+    test.setTimeout(240_000);
+    const { context, page } = await openApp(browser, { server, network, newThread: false });
+    await openLibraries(page);
+    await page.getByRole("button", { name: "New library" }).first().click();
+    const made = page.getByRole("dialog", { name: "New library" });
+    await made.getByLabel("Name").fill("Linked Library");
+    await made.getByRole("button", { name: "Create library" }).click();
+    const row = cards(page).getByRole("button", { name: /^Linked Library/ });
+    await expect(row).toHaveAttribute("aria-current", "true");
+    await expect(page.getByText(NOBODY)).toBeVisible();
+
+    // Link a new project while the library is the one open on the Libraries page.
+    await sidebar(page).getByRole("button", { name: "New video project" }).first().click();
+    const dialog = page.getByRole("dialog", { name: "New video project" });
+    await dialog.getByRole("textbox", { name: "Name" }).fill("Linked reel");
+    await dialog.getByRole("combobox", { name: "Library" }).click();
+    await page.getByRole("option", { name: /^Linked Library/ }).click();
+    await dialog.getByRole("button", { name: "Create project" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(composer(page)).toBeVisible();
+
+    await openLibraries(page);
+    await row.click();
+    await expect(row).toContainText("1 project");
+    await expect(usedBy(page).getByRole("button", { name: "Linked reel" })).toBeVisible();
+    await expect(page.getByText(NOBODY)).toHaveCount(0);
+    await screenshot(page, "libraries-used-by-linked");
+    await page.getByRole("button", { name: "More for Linked Library" }).click();
+    await page.getByRole("menuitem", { name: "Delete library" }).click();
+    const confirm = page.getByRole("dialog", { name: "Delete Linked Library?" });
+    await expect(confirm.getByText("Linked reel")).toBeVisible();
+    await expect(confirm).not.toContainText("No projects use it.");
+    await screenshot(page, "libraries-delete-confirm-linked");
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await expect(confirm).toBeHidden();
+
+    // Unlink the last project on its page; the library is used by nothing again.
+    await usedBy(page).getByRole("button", { name: "Linked reel" }).click();
+    await expect(page.getByRole("heading", { name: "Linked reel", level: 1 })).toBeVisible();
+    const region = page.getByRole("region", { name: "Library" });
+    await region.getByRole("button", { name: "Change library" }).click();
+    await region.getByRole("combobox", { name: "Library" }).click();
+    await page.getByRole("option", { name: "No library" }).click();
+    await expect(region.getByRole("status")).toHaveText(
+      "The change applies to new chats in this project.",
+    );
+    await expect(region).toContainText("No library");
+
+    await openLibraries(page);
+    await row.click();
+    await expect(row).toContainText("0 projects");
+    await expect(page.getByText(NOBODY)).toBeVisible();
+    await page.getByRole("button", { name: "More for Linked Library" }).click();
+    await page.getByRole("menuitem", { name: "Delete library" }).click();
+    await expect(confirm).toContainText("No projects use it.");
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await context.close();
   });
 });

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // Libraries (S7V-150, S7V-151): the list and one library as queries, and the commands that change
 // them. Every change refreshes the list and that library, so cards, counts and sections follow.
+// A project's link lives outside these commands, so its callers say so with `noteLinksChanged`.
 import {
   type EnvironmentId,
   type LibraryAddFilesResult,
@@ -10,7 +11,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import type { Atom, AtomRegistry } from "effect/reactivity";
+import { Atom, type AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
@@ -29,13 +30,20 @@ export interface LibraryAddFilesCommandInput {
 export function createLibraryEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
+  // Bumped when a project links, changes or drops its library. Every library's Used by may change,
+  // and a library read before the bump is read again when it is next shown.
+  const linksChanged = Atom.family((_environmentId: EnvironmentId) =>
+    Atom.make(0).pipe(Atom.keepAlive),
+  );
   const list = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:library:list",
     tag: WS_METHODS.libraryList,
+    refreshTrigger: ({ environmentId }) => linksChanged(environmentId),
   });
   const get = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:library:get",
     tag: WS_METHODS.libraryGet,
+    refreshTrigger: ({ environmentId }) => linksChanged(environmentId),
   });
   const refresh = (
     registry: AtomRegistry.AtomRegistry,
@@ -80,6 +88,8 @@ export function createLibraryEnvironmentAtoms<R, E>(
   return {
     list,
     get,
+    noteLinksChanged: (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
+      registry.update(linksChanged(environmentId), (count) => count + 1),
     create: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:library:create",
       tag: WS_METHODS.libraryCreate,
