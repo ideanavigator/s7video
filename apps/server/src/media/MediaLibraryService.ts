@@ -458,6 +458,20 @@ const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibr
     return known.sha256 === media.fingerprint.sha256;
   });
 
+  /** Whether an import of `file` would give back media already here instead of copying it. */
+  const alreadyInMedia = Effect.fnUntraced(function* (
+    root: string,
+    media: ReadonlyArray<EditMedia>,
+    file: { readonly real: string; readonly size: number },
+  ) {
+    const sameSize = media.filter((entry) => entry.fingerprint.size === file.size);
+    if (sameSize.length === 0) return false;
+    const measured = yield* MediaFiles.fingerprint(file.real).pipe(Effect.option);
+    if (Option.isNone(measured)) return false;
+    const existing = sameSize.find((entry) => entry.fingerprint.sha256 === measured.value.sha256);
+    return existing !== undefined && (yield* isPresent(root, existing));
+  });
+
   const proxyState = Effect.fnUntraced(function* (
     projectId: ProjectId,
     root: string,
@@ -986,20 +1000,29 @@ const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibr
   const plan: MediaLibraryService["Service"]["plan"] = Effect.fn("MediaLibraryService.plan")(
     function* (input) {
       const root = yield* projectRoot(input.projectId);
-      const sizes = yield* Effect.forEach(input.sourcePaths, (source) =>
-        sourceFile(source).pipe(Effect.map((file) => file.size)),
+      const media = yield* readDocument(input.projectId).pipe(
+        Effect.map((snapshot) => snapshot.document.media),
+        Effect.orElseSucceed((): ReadonlyArray<EditMedia> => []),
       );
-      const totalBytes = sizes.reduce((sum, size) => sum + size, 0);
+      const files = yield* Effect.forEach(input.sourcePaths, (source) =>
+        Effect.gen(function* () {
+          const file = yield* sourceFile(source);
+          return { size: file.size, copied: !(yield* alreadyInMedia(root, media, file)) };
+        }),
+      );
+      const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+      // Bytes already in Media are not copied again (S7V-177): the import gives back that media.
+      const copyBytes = files.reduce((sum, file) => sum + (file.copied ? file.size : 0), 0);
       const freeBytes = yield* MediaFiles.freeBytes(path.join(root, ASSETS_DIR)).pipe(
         Effect.catch(() => MediaFiles.freeBytes(root)),
         Effect.orElseSucceed(() => 0),
       );
-      if (freeBytes >= totalBytes + copyFreeMarginBytes) {
+      if (copyBytes === 0 || freeBytes >= copyBytes + copyFreeMarginBytes) {
         return { suggestedMode: "copy", totalBytes, freeBytes } satisfies MediaImportPlan;
       }
       return {
         suggestedMode: "reference",
-        reason: `A copy needs ${gb(totalBytes)} and should leave ${gb(copyFreeMarginBytes)} free, but this Mac has ${gb(freeBytes)} free. s7video will use the file where it is.`,
+        reason: `A copy needs ${gb(copyBytes)} and should leave ${gb(copyFreeMarginBytes)} free, but this Mac has ${gb(freeBytes)} free. s7video will use the file where it is.`,
         totalBytes,
         freeBytes,
       } satisfies MediaImportPlan;

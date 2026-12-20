@@ -17,6 +17,7 @@ import {
   openApp,
   openSettings,
   screenshot,
+  showSidebar,
   test,
   THEMES,
   useFreshHome,
@@ -122,25 +123,30 @@ test.describe("video project words UX", () => {
     await expect(page.getByText(SECOND_REPLY)).toBeVisible({ timeout: 120_000 });
 
     // AC-3: each turn's row names what changed (and the length change), not time or files.
+    // The sent clip went to Media at send (S7V-105), so importing its same-bytes copy gives that
+    // clip back without a new version, and the turn's first change is placing it (S7V-177).
     const timeline = page.getByRole("region", { name: "Conversation" });
     await expect(
-      timeline.getByRole("button", { name: /^Imported showcase\.mp4, then added 1 clip part/ }),
+      timeline.getByRole("button", {
+        name: /^Added 1 clip part to the timeline, then made the video 9:16 \(1080×1920\)/,
+      }),
     ).toBeVisible();
     const trimFold = timeline.getByRole("button", { name: / · 3 s shorter$/ });
     await expect(trimFold).toBeVisible();
     await expect(timeline.getByText(/Worked for/)).toHaveCount(0);
     await expect(timeline.getByText(/changed files?/)).toHaveCount(0);
 
-    // AC-4: the tool row that made v2 links to it in Versions.
+    // AC-4: the tool row that made v3 links to it in Versions. v1 is the sent clip landing in
+    // Media, and turn 1 (v2) stays folded.
     await trimFold.click();
     await expandVideoWork(page);
-    const mark = timeline.getByRole("button", { name: "Open v2 in Versions" });
+    const mark = timeline.getByRole("button", { name: "Open v3 in Versions" });
     await expect(mark).toBeVisible();
-    await expect(timeline.getByRole("button", { name: "Open v1 in Versions" })).toHaveCount(0);
+    await expect(timeline.getByRole("button", { name: "Open v2 in Versions" })).toHaveCount(0);
     await mark.click();
     const versions = page.getByRole("list", { name: "Versions" });
     await expect(versions).toBeVisible();
-    await expect(versions.locator('[data-version="2"]')).toBeInViewport();
+    await expect(versions.locator('[data-version="3"]')).toBeInViewport();
 
     // AC-5: the chat is named from the prompt, not the clip attached to it.
     await expect(recentRows(page).first()).toContainText(PROMPT);
@@ -165,6 +171,8 @@ test.describe("video project words UX", () => {
         await expandVideoWork(view);
         await shot(view, "work-log");
 
+        // The small window folds the sidebar while the Editor is open (S7V-105).
+        await showSidebar(view);
         await openSettings(view);
         const settings = view.getByRole("dialog", { name: "Settings" });
         await expect(
