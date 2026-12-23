@@ -161,6 +161,10 @@ const ALLOWED_PATHS: ReadonlyArray<{ readonly pattern: RegExp; readonly reason: 
     reason: "names T3 Code's folder to refuse it",
   },
   {
+    pattern: /^e2e\/(network-log\.spec|support\/(networkLog|homeGuard))\.ts$/,
+    reason: "the E2E network log denies T3's hosts; its home guard refuses T3 Code's folder",
+  },
+  {
     pattern: /^packages\/shared\/src\/(git|paletteSearch|t3McpToolPresentation)\.ts$/,
     reason: "recognizes upstream t3code/ branch names and T3 Code MCP tool names",
   },
@@ -300,6 +304,30 @@ function relativeLuminance(hex: string): number {
   return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
 }
 
+/** OKLab coordinates of a `#rrggbb` colour (Björn Ottosson's matrices). */
+function oklab(hex: string): readonly [number, number, number] {
+  const [r, g, b] = [1, 3, 5]
+    .map((start) => Number.parseInt(hex.slice(start, start + 2), 16) / 255)
+    .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)) as [
+    number,
+    number,
+    number,
+  ];
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ];
+}
+
+export function oklabDistance(first: string, second: string): number {
+  const [a, b] = [oklab(first), oklab(second)];
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
 export function contrastRatio(first: string, second: string): number {
   const [lighter, darker] = [relativeLuminance(first), relativeLuminance(second)].sort(
     (a, b) => b - a,
@@ -333,9 +361,21 @@ const CONTRAST_PAIRS: ReadonlyArray<readonly [string, string]> = [
   ["accentSurfaceForeground", "accentSurface"],
 ];
 
+/** Backgrounds project swatches sit on: the sidebar, its hovered and chosen rows, cards and the chat header. */
+const PROJECT_SWATCH_BACKGROUNDS = [
+  "sidebar",
+  "sidebarRowHover",
+  "sidebarRowSelected",
+  "surface",
+  "canvas",
+] as const;
+
+/** Closest two project colours may be in OKLab, so 12 px squares stay told apart. */
+const PROJECT_COLOUR_MIN_DISTANCE = 0.12;
+
 export function checkThemeContrast(name: string, theme: BrandTheme): BrandCheckProblem[] {
   const colors = theme.colors as Record<string, string>;
-  return CONTRAST_PAIRS.flatMap(([foreground, background]) => {
+  const text = CONTRAST_PAIRS.flatMap(([foreground, background]) => {
     const ratio = contrastRatio(colors[foreground]!, colors[background]!);
     return ratio >= 4.5
       ? []
@@ -346,6 +386,34 @@ export function checkThemeContrast(name: string, theme: BrandTheme): BrandCheckP
           },
         ];
   });
+  // Non-text contrast (WCAG 2.2 SC 1.4.11) for the project swatches (S7V-148).
+  const swatches = theme.project.flatMap((colour, index) =>
+    PROJECT_SWATCH_BACKGROUNDS.flatMap((background) => {
+      const ratio = contrastRatio(colour, colors[background]!);
+      return ratio >= 3
+        ? []
+        : [
+            {
+              file: name,
+              message: `project[${index}] on ${background} has contrast ${ratio.toFixed(2)}:1; WCAG AA needs 3:1`,
+            },
+          ];
+    }),
+  );
+  const distinct = theme.project.flatMap((colour, index) =>
+    theme.project.slice(index + 1).flatMap((other, offset) => {
+      const distance = oklabDistance(colour, other);
+      return distance >= PROJECT_COLOUR_MIN_DISTANCE
+        ? []
+        : [
+            {
+              file: name,
+              message: `project[${index}] and project[${index + offset + 1}] are ${distance.toFixed(3)} apart in OKLab; project colours need ${PROJECT_COLOUR_MIN_DISTANCE}`,
+            },
+          ];
+    }),
+  );
+  return [...text, ...swatches, ...distinct];
 }
 
 export function checkUrls(config: BrandConfig): BrandCheckProblem[] {

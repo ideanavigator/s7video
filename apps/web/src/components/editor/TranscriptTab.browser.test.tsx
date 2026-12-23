@@ -24,12 +24,14 @@ import {
   publishPlayerFrame,
   subscribePlayerSeek,
   type TranscriptionJobs,
+  useSpeechModelRequests,
 } from "../../editor/editStore";
 import type { TranscriptPlayback } from "../../editor/transcriptModel";
 
 const state = vi.hoisted(() => ({
   transcript: { _tag: "loading" } as MediaTranscriptState,
   jobs: { transcribe: null, download: null } as TranscriptionJobs,
+  speechModel: null as TranscribeModelsStatus | null,
 }));
 
 /** The jobs stream: setting it re-renders its readers. */
@@ -59,6 +61,7 @@ vi.mock(import("../../editor/editStore"), async (importOriginal) => ({
   ...(await importOriginal()),
   useMediaTranscript: () => state.transcript,
   useTranscriptionJobs: () => useSyncExternalStore(jobsStore.subscribe, () => state.jobs),
+  useSpeechModelStatus: () => state.speechModel,
 }));
 const builds = vi.hoisted(() => ({ count: 0 }));
 vi.mock(import("../../editor/transcriptModel"), async (importOriginal) => {
@@ -89,6 +92,7 @@ import {
   LINKED_AUDIO_NOTICE,
   RESTORED_PAUSE_NOTE,
   TRANSCRIPT_CONFLICT_NOTICE,
+  TranscriptAskMark,
   type TranscriptEditing,
   TranscriptTab,
 } from "./TranscriptTab";
@@ -347,7 +351,7 @@ describe("TranscriptTab", () => {
     });
     commands.run.mockResolvedValueOnce({ _tag: "Success", value: {} });
     await using screen = await renderTab(null);
-    await expect.element(screen.getByText("Not transcribed yet")).toBeVisible();
+    await expect.element(screen.getByText("Not transcribed yet.")).toBeVisible();
     await screen.getByRole("button", { name: "Transcribe" }).click();
     await vi.waitFor(() =>
       expect(commands.run).toHaveBeenCalledWith({
@@ -356,6 +360,87 @@ describe("TranscriptTab", () => {
       }),
     );
     expect(page.getByRole("dialog").query()).toBeNull();
+  });
+
+  it("asks for the speech model when a clip without words is opened, not while the tab is hidden (S7V-105)", async () => {
+    state.transcript = { _tag: "ready", transcript: null };
+    state.speechModel = modelsStatus(false, "default");
+    const requested = () => useSpeechModelRequests.getState().requested[environmentId] === true;
+    try {
+      const tab = (open: boolean) => (
+        <TranscriptTab projectRef={projectRef} mediaId="clip-0" playback={null} open={open} />
+      );
+      await using screen = await render(tab(false), { container: sized(), router: false });
+      await expect.element(screen.getByText("Not transcribed yet.")).toBeInTheDocument();
+      expect(requested()).toBe(false);
+      await screen.rerender(tab(true));
+      await expect.poll(requested).toBe(true);
+      // "Not now", then playback crosses into clips whose transcripts load first, one with
+      // words and one without: none of that is an action, so no new ask.
+      useSpeechModelRequests.getState().clear(environmentId);
+      const at = (mediaId: string) => (
+        <TranscriptTab projectRef={projectRef} mediaId={mediaId} playback={null} open />
+      );
+      state.transcript = { _tag: "loading" };
+      await screen.rerender(at("clip-1"));
+      await expect.element(screen.getByLabelText("Loading the transcript")).toBeInTheDocument();
+      ready(SHORT);
+      await screen.rerender(at("clip-1"));
+      await expect.element(screen.getByRole("listbox")).toBeInTheDocument();
+      state.transcript = { _tag: "loading" };
+      await screen.rerender(at("clip-2"));
+      state.transcript = { _tag: "ready", transcript: null };
+      await screen.rerender(at("clip-2"));
+      await expect.element(screen.getByText("Not transcribed yet.")).toBeInTheDocument();
+      expect(requested()).toBe(false);
+      // Closing and opening the tab again is an action.
+      await screen.rerender(tab(false));
+      await screen.rerender(tab(true));
+      await expect.poll(requested).toBe(true);
+    } finally {
+      state.speechModel = null;
+      useSpeechModelRequests.getState().clear(environmentId);
+    }
+  });
+
+  it("doesn't ask again when the Editor swaps one transcript view for another (S7V-105)", async () => {
+    state.transcript = { _tag: "ready", transcript: null };
+    state.speechModel = modelsStatus(false, "default");
+    const requested = () => useSpeechModelRequests.getState().requested[environmentId] === true;
+    const mark = { current: false };
+    // The Editor swaps views when the edit goes from one clip to several: a new mount.
+    const view = (key: string) => (
+      <TranscriptAskMark value={mark}>
+        <TranscriptTab key={key} projectRef={projectRef} mediaId="clip-0" playback={null} open />
+      </TranscriptAskMark>
+    );
+    try {
+      await using screen = await render(view("one-clip"), { container: sized(), router: false });
+      await expect.poll(requested).toBe(true);
+      useSpeechModelRequests.getState().clear(environmentId);
+      await screen.rerender(view("timeline"));
+      await expect.element(screen.getByText("Not transcribed yet.")).toBeInTheDocument();
+      expect(requested()).toBe(false);
+    } finally {
+      state.speechModel = null;
+      useSpeechModelRequests.getState().clear(environmentId);
+    }
+  });
+
+  it("doesn't ask for the speech model when the clip already has words (S7V-105)", async () => {
+    ready(SHORT);
+    state.speechModel = modelsStatus(false, "default");
+    try {
+      await using screen = await render(
+        <TranscriptTab projectRef={projectRef} mediaId="clip-0" playback={null} open />,
+        { container: sized(), router: false },
+      );
+      await expect.element(screen.getByRole("listbox")).toBeInTheDocument();
+      expect(useSpeechModelRequests.getState().requested[environmentId]).not.toBe(true);
+    } finally {
+      state.speechModel = null;
+      useSpeechModelRequests.getState().clear(environmentId);
+    }
   });
 
   it("asks once for the speech model when it is missing, with sizes and the light pre-selected on 8 GB", async () => {
@@ -499,7 +584,7 @@ describe("TranscriptTab", () => {
   it("should handle an empty transcript", async () => {
     ready([]);
     await using screen = await renderTab(wholeClip(300));
-    await expect.element(screen.getByText("No speech found")).toBeVisible();
+    await expect.element(screen.getByText("No speech found.")).toBeVisible();
   });
 
   it("should handle every word removed", async () => {

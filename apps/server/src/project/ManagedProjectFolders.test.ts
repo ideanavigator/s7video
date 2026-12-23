@@ -366,8 +366,8 @@ it.effect("starts a named project as a committed repository, and suffixes a take
         const readme = yield* fileSystem.readFileString(
           path.join(first.workspaceRoot, "README.md"),
         );
-        assert.include(readme, "# Pinball Stats");
-        assert.include(readme, `src="assets/icon.svg"`);
+        // S7V-102: Notes shows this file as plain text: the name only, no HTML, no link, no hint.
+        assert.equal(readme, "Pinball Stats\n");
         const icon = yield* fileSystem.readFileString(
           path.join(first.workspaceRoot, "assets", "icon.svg"),
         );

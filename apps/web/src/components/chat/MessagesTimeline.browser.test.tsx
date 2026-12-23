@@ -519,6 +519,16 @@ describe("MessagesTimeline messages", () => {
     expect(turns).toEqual(turns.toSorted((a, b) => a - b));
   });
 
+  it("shows a video project's own empty state in place of T3's line (S7V-105)", async () => {
+    await using plain = await renderTimeline([]);
+    expect(plain.text()).toContain("Send a message to start the conversation.");
+    await using video = await renderTimeline([], {
+      emptyState: <h1>What should we make with Charger reel?</h1>,
+    });
+    expect(video.text()).toContain("What should we make with Charger reel?");
+    expect(video.text()).not.toContain("Send a message to start the conversation.");
+  });
+
   it("preserves XML-like tags and comparisons in user messages as text", async () => {
     const source = [
       'Without reading a file, do you have <global-agent-instructions scope="workspace">',

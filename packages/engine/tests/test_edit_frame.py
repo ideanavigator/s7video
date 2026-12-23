@@ -22,7 +22,7 @@ from typing import Any
 
 import pytest
 from engine_support import FFMPEG, Wire, make_clip
-from export_support import make_edit, reference_stills, still_pixels
+from export_support import make_edit, reference_stills, still_pixels, transcript_caption_items
 
 from s7engine import ffmpeg, rpc
 from s7engine.jobs import JobContext
@@ -118,7 +118,7 @@ def render(edit: dict[str, Any], frame: int, out: Path, **params: Any) -> dict[s
 
 def assert_frames_match(edit: dict[str, Any], frames: list[int], out: Path, **params: Any) -> dict[int, bytes]:
     """Every frame's still is the export graph's frame, bit for bit; returns the stills' pixels."""
-    wanted = reference_stills(edit, frames, out, transcripts=params.get("transcripts"))
+    wanted = reference_stills(edit, frames, out)
     stills = {frame: still_pixels(Path(render(edit, frame, out, maxSide=edit_frame.MAX_SIDE, **params)["path"])) for frame in frames}
     wrong = [frame for frame in frames if stills[frame] != wanted[frame]]
     assert not wrong, wrong
@@ -257,12 +257,14 @@ def test_edit_frame_matches_export_frame(clip_30: Path, tmp_path: Path) -> None:
     assert still_pixels(Path(render(bare, 25, tmp_path / "bare", maxSide=1920)["path"])) != stills[25]
 
 
-def test_transcript_captions_are_drawn_as_the_export_draws_them(clip_30: Path, tmp_path: Path) -> None:
-    edit = make_edit(source=clip_30, ranges=[(20, 50), (150, 200)], fps=Fraction(30), duration_frames=240, width=W, height=H)
+def test_transcript_track_captions_are_drawn_as_the_export_draws_them(clip_30: Path, tmp_path: Path) -> None:
+    bare = make_edit(source=clip_30, ranges=[(20, 50), (150, 200)], fps=Fraction(30), duration_frames=240, width=W, height=H)
     words = [{"text": text, "startFrame": start, "endFrame": start + 6} for text, start in (("alpha", 22), ("beta", 30), ("gamma", 160))]
-    transcripts = [{"media": "cam", "fps": {"num": 30, "den": 1}, "words": words}]
-    stills = assert_frames_match(edit, [2, 12, 40], tmp_path, transcripts=transcripts)
-    assert stills[2] != still_pixels(Path(render(edit, 2, tmp_path / "bare", maxSide=1920)["path"]))
+    transcript = {"media": "cam", "fps": {"num": 30, "den": 1}, "words": words}
+    items = transcript_caption_items(export.plan_segments(bare, W, H), {"cam": transcript})
+    edit = make_edit(source=clip_30, ranges=[(20, 50), (150, 200)], fps=Fraction(30), duration_frames=240, width=W, height=H, captions=items)
+    stills = assert_frames_match(edit, [2, 12, 40], tmp_path)
+    assert stills[2] != still_pixels(Path(render(bare, 2, tmp_path / "bare", maxSide=1920)["path"]))
 
 
 def test_zoomed_frames_match_the_export(clip_30: Path, tmp_path: Path) -> None:
@@ -807,7 +809,7 @@ def test_a_seeked_run_that_times_out_is_not_run_again(tmp_path: Path, tool_runs:
     monkeypatch.setattr(edit_frame, "run_tool_output", slow)
     with pytest.raises(rpc.RpcError) as raised:
         render(edit, 4, tmp_path)
-    assert (raised.value.code, raised.value.message) == (rpc.MEDIA_ERROR, "ffmpeg took too long")
+    assert (raised.value.code, raised.value.message) == (rpc.TOOL_TIMEOUT, "ffmpeg took too long")
     # One render, inside the picture's own limit; the read from the start was not tried after it.
     assert len(limits) == 1 and 0 < limits[0] <= ffmpeg.QUICK_TOOL_TIMEOUT
     assert list(tmp_path.glob("*.png*")) == []

@@ -63,7 +63,11 @@ export interface ElementInteractionConfig {
   readonly discardPreview: () => void;
   readonly commitMove: (gesture: MoveGesture) => void;
   /** A refused move: the clip went back, and the block shows why for a moment. */
-  readonly refuseMove: (itemIds: ReadonlyArray<string>, result: GroupMoveResult) => void;
+  readonly refuseMove: (
+    itemIds: ReadonlyArray<string>,
+    result: GroupMoveResult,
+    anchorItemId: string,
+  ) => void;
 }
 
 interface PointerDownSnapshot {
@@ -237,7 +241,7 @@ export class ElementInteractionController {
     }
     if (result.refused !== null) {
       this.config.discardPreview();
-      this.config.refuseMove(itemIds, result);
+      this.config.refuseMove(itemIds, result, group.anchor.itemId);
       return;
     }
     const anchorMove = result.moves.find((move) => move.itemId === group.anchor.itemId)!;

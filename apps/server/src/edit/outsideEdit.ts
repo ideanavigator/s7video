@@ -24,7 +24,7 @@ export const newOutsideMedia = (
 };
 
 const OUTSIDE_PROBLEM = {
-  media: "pointed at a file that was not added through Assets or chat",
+  media: "pointed at a file that was not added through Media or chat",
   invalid: "could not be read",
 } as const;
 

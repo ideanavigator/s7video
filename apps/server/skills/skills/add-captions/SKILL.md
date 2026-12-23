@@ -9,6 +9,8 @@ The user asked for captions. They go into the edit, where the user sees them on 
 over the player; they are not a separate video file. The user shapes them by talking to you, so
 show the looks first unless they already said which one, or described one.
 
+If the project has a library, check `video_library_list` for brand colours, logos and music first.
+
 1. If the user named a look or described one ("boxed", "orange words", "at the top"), follow the
    caption-style skill instead: one `video_caption_style` call adds the captions in that look.
 2. Otherwise call `video_caption_style` with no `preset` and no `custom`. It changes nothing and

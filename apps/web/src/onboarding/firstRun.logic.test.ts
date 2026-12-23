@@ -4,6 +4,7 @@ import {
   isFirstRunWorkspaceProvenanceAuthoritative,
   isFreshFirstRunWorkspace,
   resolveFirstRunDecision,
+  resolveSetupFlavour,
   transitionFirstRunGateState,
 } from "./firstRun.logic";
 
@@ -239,5 +240,44 @@ describe("isFreshFirstRunWorkspace", () => {
         ],
       }),
     ).toBe(false);
+  });
+});
+
+describe("resolveSetupFlavour (S7V-147)", () => {
+  const onThisMac = {
+    editorBuild: true,
+    developerSettingOn: false,
+    localAvailable: true,
+    resumeEnvironmentId: undefined,
+    primaryEnvironmentId: "primary",
+    requested: undefined,
+  } as const;
+
+  it("should pick editor set-up for the s7video build with a local environment", () => {
+    expect(resolveSetupFlavour(onThisMac)).toBe("editor");
+    // Coming back from the browser sign-in on this computer resumes the editor's set-up.
+    expect(resolveSetupFlavour({ ...onThisMac, resumeEnvironmentId: "primary" })).toBe("editor");
+  });
+
+  it("should keep T3's wizard for paired or remote environments", () => {
+    expect(resolveSetupFlavour({ ...onThisMac, localAvailable: false })).toBe("t3");
+    expect(resolveSetupFlavour({ ...onThisMac, resumeEnvironmentId: "remote" })).toBe("t3");
+    expect(resolveSetupFlavour({ ...onThisMac, localAvailable: false, requested: "editor" })).toBe(
+      "t3",
+    );
+  });
+
+  it("should keep T3's wizard for a code-only build and behind the Developer setting", () => {
+    expect(resolveSetupFlavour({ ...onThisMac, editorBuild: false })).toBe("t3");
+    expect(resolveSetupFlavour({ ...onThisMac, editorBuild: false, requested: "editor" })).toBe(
+      "t3",
+    );
+    expect(resolveSetupFlavour({ ...onThisMac, developerSettingOn: true })).toBe("t3");
+  });
+
+  it("should open the editor's set-up when Run set-up again asks for it", () => {
+    expect(
+      resolveSetupFlavour({ ...onThisMac, developerSettingOn: true, requested: "editor" }),
+    ).toBe("editor");
   });
 });

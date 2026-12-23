@@ -13,6 +13,7 @@ import {
   EngineJobState,
   InterchangeCaptions,
   InterchangeFormat,
+  LibraryItemKind,
   MediaProbeResult,
   OrchestratorMcpFailure,
 } from "@t3tools/contracts";
@@ -32,6 +33,7 @@ import * as SilenceCutService from "../../../edit/SilenceCutService.ts";
 import * as ZoomService from "../../../edit/ZoomService.ts";
 import * as EngineService from "../../../engine/EngineService.ts";
 import * as ExportService from "../../../export/ExportService.ts";
+import * as LibraryService from "../../../library/LibraryService.ts";
 import * as MediaLibraryService from "../../../media/MediaLibraryService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
@@ -177,7 +179,11 @@ const VideoJobCancelTool = Tool.make("video_job_cancel", {
 const VideoExportTool = Tool.make("video_export", {
   description: "Export video to MP4 only if user asks. Returns a job.",
   parameters: Schema.Struct({ captions: Schema.optional(Schema.Boolean) }),
-  success: Schema.Struct({ jobId: EngineJobId, path: Schema.String }),
+  success: Schema.Struct({
+    jobId: EngineJobId,
+    path: Schema.String,
+    message: Schema.optional(Schema.String),
+  }),
   failure: OrchestratorMcpFailure,
   dependencies: [...dependencies, ExportService.ExportService],
 })
@@ -559,6 +565,65 @@ const VideoCommentResolveTool = Tool.make("video_comment_resolve", {
   .annotate(Tool.Title, "Resolve comment")
   .annotateMerge(videoAnnotations(false));
 
+/**
+ * S7V-150: offered only when the project linked a library as the chat's session opened (PO,
+ * 2026-12-17: no library, no extra bytes); every call reads the current link again.
+ */
+const LIBRARY = Context.make(Tool.Readonly, true).pipe(
+  Context.add(Tool.Destructive, false),
+  Context.add(Tool.Idempotent, true),
+  Context.add(Tool.OpenWorld, false),
+  Context.add(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutLibrary),
+);
+
+const VideoLibraryListTool = Tool.make("video_library_list", {
+  description:
+    "List this video project's brand library: name, colours, fonts, items (id, kind, name, seconds). kind filters.",
+  parameters: Schema.Struct({ kind: Schema.optional(LibraryItemKind) }),
+  success: Schema.Struct({
+    library: Schema.String,
+    colours: Schema.Array(Schema.String),
+    fonts: Schema.Array(
+      Schema.Struct({ item: Schema.String, family: Schema.String, weight: Schema.Int }),
+    ),
+    items: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        kind: LibraryItemKind,
+        name: Schema.String,
+        seconds: Schema.optional(Schema.Number),
+        missing: Schema.optional(Schema.Boolean),
+      }),
+    ),
+  }),
+  failure: OrchestratorMcpFailure,
+  dependencies: [...dependencies, LibraryService.LibraryService],
+})
+  .annotate(Tool.Title, "Look in library")
+  .annotateMerge(LIBRARY);
+
+const VideoLibraryUseTool = Tool.make("video_library_use", {
+  description:
+    "Copy a library item into the video project. Music or sound: returns its media id; logo, font, template: its path.",
+  parameters: Schema.Struct({ itemId: Schema.String }),
+  success: Schema.Struct({
+    message: Schema.String,
+    media: Schema.optional(Schema.String),
+    path: Schema.optional(Schema.String),
+  }),
+  failure: OrchestratorMcpFailure,
+  dependencies: [...dependencies, LibraryService.LibraryService],
+})
+  .annotate(Tool.Title, "Bring in from library")
+  .annotateMerge(
+    Context.make(Tool.Readonly, false).pipe(
+      Context.add(Tool.Destructive, false),
+      Context.add(Tool.Idempotent, true),
+      Context.add(Tool.OpenWorld, false),
+      Context.add(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutLibrary),
+    ),
+  );
+
 /** Tools that return JSON. A new tool goes here, with its handler in `handlers.ts`. */
 export const VideoStandardToolkit = Toolkit.make(
   VideoImportTool,
@@ -585,6 +650,8 @@ export const VideoStandardToolkit = Toolkit.make(
   VideoEditItemsTool,
   VideoCommentsTool,
   VideoCommentResolveTool,
+  VideoLibraryListTool,
+  VideoLibraryUseTool,
 );
 
 /** These return image content, so each registers on its own (`registerVideoImageTools`). */
@@ -617,6 +684,8 @@ export const VideoToolkit = Toolkit.make(
   VideoEditItemsTool,
   VideoCommentsTool,
   VideoCommentResolveTool,
+  VideoLibraryListTool,
+  VideoLibraryUseTool,
   VideoFrameTool,
   VideoCommentPictureTool,
 );
@@ -630,3 +699,9 @@ export const VIDEO_PROJECT_TOOL_NAMES: ReadonlySet<string> = new Set(
     (toolkit) => Object.keys(toolkit.tools),
   ),
 );
+
+/** S7V-150: offered only when the chat's project linked a library as its session opened. */
+export const LIBRARY_TOOL_NAMES: ReadonlySet<string> = new Set([
+  VideoLibraryListTool.name,
+  VideoLibraryUseTool.name,
+]);

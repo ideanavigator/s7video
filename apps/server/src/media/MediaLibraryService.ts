@@ -9,6 +9,8 @@
 import {
   EditConflict,
   type EditDocument,
+  ENGINE_RPC_ERROR_CODES,
+  type EngineError,
   type EditMedia,
   type EditMediaProbe,
   type EditOp,
@@ -31,15 +33,22 @@ import {
   type MediaProbeResult,
   type MediaProxyState,
   type MediaRelinkInput,
+  type MediaRetryAttachmentInput,
+  MEDIA_SEARCH_LIMIT,
+  type MediaSearchInput,
+  type MediaSearchMatch,
+  type MediaSearchResult,
   type MediaVariant,
   type ProjectId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
 import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -55,15 +64,20 @@ import { CACHE_DIR } from "../edit/EditProjectLayout.ts";
 import * as EngineService from "../engine/EngineService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as MediaFiles from "./mediaFiles.ts";
+import { makeSharedRuns } from "./sharedRuns.ts";
 import { proxyReasons } from "./ProxyPolicy.ts";
 
 const ASSETS_DIR = "assets";
 /** Copy is the default only while this much space stays free after the copy. */
 const COPY_FREE_MARGIN_BYTES = 15 * 1024 ** 3;
+/** A clip sent in the chat is always copied; this keeps the disk from filling to the last byte. */
+const ATTACHMENT_FREE_MARGIN_BYTES = 1024 ** 3;
 
 export interface MediaLibraryOptions {
   /** Tests lower or raise it to reach both defaults without huge files. */
   readonly copyFreeMarginBytes?: number;
+  /** Tests raise it to reach "no room" for a sent clip without a full disk. */
+  readonly attachmentFreeMarginBytes?: number;
 }
 const THUMBNAIL_WIDTH = 320;
 const APPLY_ATTEMPTS = 3;
@@ -90,11 +104,28 @@ export class MediaLibraryService extends Context.Service<
         readonly reply?: EditDocumentService.EditReply | undefined;
       },
     ) => Effect.Effect<MediaImportResult, MediaLibraryError>;
+    /**
+     * A video or audio file sent in a video project's chat (S7V-105): always a copy, since the
+     * chat's store may clean it up. Its state is in the list's `attachments` from the start.
+     */
+    readonly importAttachment: (
+      input: MediaAttachmentSource,
+    ) => Effect.Effect<MediaImportResult, MediaLibraryError>;
+    /** "Try again" on a sent attachment this server run already tried. */
+    readonly retryAttachment: (
+      input: MediaRetryAttachmentInput,
+    ) => Effect.Effect<MediaImportResult, MediaLibraryError>;
     /** Points a media at a moved original; refused unless the fingerprint matches. */
     readonly relink: (
       input: MediaRelinkInput,
     ) => Effect.Effect<MediaImportResult, MediaLibraryError>;
     readonly list: (projectId: ProjectId) => Effect.Effect<MediaLibrarySnapshot, MediaLibraryError>;
+    /**
+     * Media whose file name holds every word of the query, across video projects that are not
+     * archived (S7V-152). It only reads each `edit.json` (`EditDocumentService.peek`): unlike
+     * `list`, it records nothing and starts no proxy or waveform work.
+     */
+    readonly search: (input: MediaSearchInput) => Effect.Effect<MediaSearchResult>;
     /** The current list, then a new one after every edit, copy or proxy change. */
     readonly subscribe: (
       projectId: ProjectId,
@@ -114,8 +145,35 @@ export class MediaLibraryService extends Context.Service<
 
 const isEditConflict = Schema.is(EditConflict);
 
+/** The list row of a sent attachment's import. */
+const attachmentKey = (attachmentId: string) => `attachment-${attachmentId}`;
+
 const fail = (reason: MediaLibraryErrorReason, explanation: string) =>
   new MediaLibraryError({ reason, explanation });
+
+/**
+ * A probe that failed for the engine's sake, not the file's (S7V-106): it timed out, crashed or
+ * was starting, or answered with an error other than "can't read this media" or "not found".
+ */
+export const isTransientProbeError = (error: EngineError) =>
+  error.reason === "timeout" ||
+  error.reason === "crashed" ||
+  error.reason === "start_failed" ||
+  (error.reason === "rpc_error" &&
+    error.rpcCode !== ENGINE_RPC_ERROR_CODES.mediaError &&
+    error.rpcCode !== ENGINE_RPC_ERROR_CODES.fileNotFound);
+
+/** Only the engine's media error says the file can't be read (UX guide rule 10). */
+export const probeFailure = (error: EngineError, name: string) => {
+  if (error.reason === "rpc_error" && error.rpcCode === ENGINE_RPC_ERROR_CODES.mediaError) {
+    return fail("unreadable", "s7video could not read this file as video or audio.");
+  }
+  if (error.reason === "rpc_error" && error.rpcCode === ENGINE_RPC_ERROR_CODES.fileNotFound) {
+    return fail("not-found", "That file was not found.");
+  }
+  if (isTransientProbeError(error)) return fail("busy", `Couldn't add ${name} just now.`);
+  return fail("unreadable", error.message);
+};
 
 const editFailure = (error: EditDocumentService.EditApplyError) =>
   error._tag === "EditUnavailableError" &&
@@ -208,6 +266,38 @@ const mediaDataFile = (variant: "peaks" | "filmstrip", part: string) => {
   return undefined;
 };
 
+export interface MediaAttachmentSource {
+  readonly projectId: ProjectId;
+  readonly attachmentId: string;
+  /** The name it was sent with; the stored file is named by its id. */
+  readonly name: string;
+  readonly sourcePath: string;
+}
+
+interface AttachmentRun {
+  readonly source: MediaAttachmentSource;
+  readonly status: "importing" | "done" | "failed";
+  readonly mediaId?: string;
+  readonly explanation?: string;
+}
+
+const gb = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+
+/**
+ * Sizes under 1 GB read in MB, so a small clip's numbers don't round to "0.0 GB". What's needed
+ * rounds up and what's free rounds down, so the two never read as the same number.
+ */
+const roomSize = (bytes: number, round: "up" | "down") => {
+  const step = round === "up" ? Math.ceil : Math.floor;
+  return bytes >= 1024 ** 3
+    ? `${(step((bytes / 1024 ** 3) * 10) / 10).toFixed(1)} GB`
+    : `${step(bytes / 1024 ** 2)} MB`;
+};
+
+/** `needs` is the clip plus the space kept free, so it isn't worded as the clip's size. */
+export const noRoomForAttachment = (needs: number, free: number) =>
+  `Adding this clip needs ${roomSize(needs, "up")} free, and this Mac has ${roomSize(free, "down")}. Free some space, then try again.`;
+
 interface MediaDataRun {
   readonly status: "preparing" | "failed";
   readonly jobId?: EngineJobId;
@@ -222,6 +312,8 @@ interface ProxyRun {
 
 const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibraryOptions) {
   const copyFreeMarginBytes = options.copyFreeMarginBytes ?? COPY_FREE_MARGIN_BYTES;
+  const attachmentFreeMarginBytes =
+    options.attachmentFreeMarginBytes ?? ATTACHMENT_FREE_MARGIN_BYTES;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const crypto = yield* Crypto.Crypto;
@@ -237,6 +329,12 @@ const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibr
   const notify = (projectId: ProjectId) => PubSub.publish(changes, projectId);
   /** Copies in flight, per project. */
   const importing = new Map<ProjectId, Map<string, { label: string; progress: number }>>();
+  /** Imports by `${projectId}\0${real path}`: a second import of the same file waits for the first. */
+  const joinOrImport = makeSharedRuns<MediaImportResult, MediaLibraryError>(() =>
+    fail("copy-failed", "The other import of this file stopped."),
+  );
+  /** Sent chat attachments by project, then attachment id (S7V-105). */
+  const attachmentRuns = new Map<ProjectId, Map<string, AttachmentRun>>();
   /** Proxy jobs by `${projectId}\0${sha256}`; a finished proxy is its file in `.s7cache/`. */
   const proxyRuns = new Map<string, ProxyRun>();
   const proxyJobs = new Map<EngineJobId, { key: string; projectId: ProjectId }>();
@@ -360,6 +458,20 @@ const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibr
     return known.sha256 === media.fingerprint.sha256;
   });
 
+  /** Whether an import of `file` would give back media already here instead of copying it. */
+  const alreadyInMedia = Effect.fnUntraced(function* (
+    root: string,
+    media: ReadonlyArray<EditMedia>,
+    file: { readonly real: string; readonly size: number },
+  ) {
+    const sameSize = media.filter((entry) => entry.fingerprint.size === file.size);
+    if (sameSize.length === 0) return false;
+    const measured = yield* MediaFiles.fingerprint(file.real).pipe(Effect.option);
+    if (Option.isNone(measured)) return false;
+    const existing = sameSize.find((entry) => entry.fingerprint.sha256 === measured.value.sha256);
+    return existing !== undefined && (yield* isPresent(root, existing));
+  });
+
   const proxyState = Effect.fnUntraced(function* (
     projectId: ProjectId,
     root: string,
@@ -473,6 +585,16 @@ const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibr
         key,
         ...entry,
       })),
+      attachments: [...(attachmentRuns.get(projectId)?.entries() ?? [])].map(([id, run]) => {
+        const progress = importing.get(projectId)?.get(attachmentKey(id))?.progress;
+        return {
+          attachmentId: id,
+          status: run.status,
+          ...(run.status === "importing" && progress !== undefined ? { progress } : {}),
+          ...(run.mediaId === undefined ? {} : { mediaId: run.mediaId }),
+          ...(run.explanation === undefined ? {} : { explanation: run.explanation }),
+        };
+      }),
     } satisfies MediaLibrarySnapshot;
   });
 
@@ -533,6 +655,41 @@ const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibr
     },
   );
 
+  const search: MediaLibraryService["Service"]["search"] = Effect.fn("MediaLibraryService.search")(
+    function* (input) {
+      if (input.projectIds?.length === 0) return { matches: [], truncated: false };
+      const words = foldSearchQuery(input.query).split(" ").filter(Boolean);
+      const shells = yield* projects
+        .listShells(input.projectIds === undefined ? undefined : { projectIds: input.projectIds })
+        .pipe(Effect.orElseSucceed(() => []));
+      // One more than the limit tells the caller there were more.
+      const perProject = yield* Effect.forEach(
+        shells.filter((shell) => shell.archivedAt == null),
+        (shell) =>
+          edits.peek(shell).pipe(
+            Effect.map((document) => {
+              const found: MediaSearchMatch[] = [];
+              if (Option.isNone(document)) return found;
+              for (const media of document.value.media) {
+                const label = media.label ?? media.id;
+                const folded = foldSearchQuery(label);
+                if (!words.every((word) => folded.includes(word))) continue;
+                found.push({ projectId: shell.id, mediaId: media.id, label, kind: media.kind });
+                if (found.length > MEDIA_SEARCH_LIMIT) break;
+              }
+              return found;
+            }),
+          ),
+        { concurrency: 4 },
+      );
+      const matches = perProject.flat();
+      return {
+        matches: matches.slice(0, MEDIA_SEARCH_LIMIT),
+        truncated: matches.length > MEDIA_SEARCH_LIMIT,
+      };
+    },
+  );
+
   const subscribe: MediaLibraryService["Service"]["subscribe"] = (projectId) =>
     Stream.unwrap(
       Effect.gen(function* () {
@@ -561,12 +718,16 @@ const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibr
       return notify(projectId);
     });
 
-  /** Clone when the volume allows it; otherwise a streamed copy with progress in the list. */
+  /**
+   * Clone when the volume allows it; otherwise a streamed copy with progress in the list. A caller
+   * that passes `progressKey` owns that row and clears it itself.
+   */
   const copyIntoAssets = Effect.fnUntraced(function* (
     projectId: ProjectId,
     root: string,
     source: string,
     label: string,
+    progressKey?: string,
   ) {
     const assets = path.join(root, ASSETS_DIR);
     yield* fileSystem.makeDirectory(assets, { recursive: true }).pipe(Effect.ignore);
@@ -579,7 +740,7 @@ const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibr
         ),
       );
     const partial = path.join(assets, `.${stem}.${unique}.part`);
-    const key = `copy-${unique}`;
+    const key = progressKey ?? `copy-${unique}`;
     const copied = Effect.gen(function* () {
       const cloned =
         (yield* MediaFiles.canClone(source, assets, platform)) &&
@@ -600,7 +761,9 @@ const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibr
       );
     });
     const name = yield* copied.pipe(
-      Effect.onExit(() => clearImporting(projectId, key)),
+      Effect.onExit(() =>
+        progressKey === undefined ? clearImporting(projectId, key) : Effect.void,
+      ),
       Effect.onError(() => fileSystem.remove(partial, { force: true }).pipe(Effect.ignore)),
       Effect.mapError(() =>
         fail("copy-failed", "The file could not be copied into the project. Nothing was changed."),
@@ -821,16 +984,13 @@ const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibr
     return { real, size: Number(info.value.size) };
   });
 
-  const probeSource = Effect.fnUntraced(function* (source: string) {
-    const probe = yield* engine
-      .probe({ path: source })
-      .pipe(
-        Effect.mapError((error) =>
-          error.reason === "rpc_error"
-            ? fail("unreadable", "s7video could not read this file as video or audio.")
-            : fail("unreadable", error.message),
-        ),
-      );
+  /** A busy or restarting engine gets one more try before the import gives up (S7V-106). */
+  const probeSource = Effect.fnUntraced(function* (source: string, name: string) {
+    const probeOnce = engine.probe({ path: source });
+    const probe = yield* probeOnce.pipe(
+      Effect.catchIf(isTransientProbeError, () => probeOnce),
+      Effect.mapError((error) => probeFailure(error, name)),
+    );
     if (isStillImage(probe)) {
       return yield* fail("not-a-media-file", "Only video and audio files can be imported.");
     }
@@ -840,35 +1000,60 @@ const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibr
   const plan: MediaLibraryService["Service"]["plan"] = Effect.fn("MediaLibraryService.plan")(
     function* (input) {
       const root = yield* projectRoot(input.projectId);
-      const sizes = yield* Effect.forEach(input.sourcePaths, (source) =>
-        sourceFile(source).pipe(Effect.map((file) => file.size)),
+      const media = yield* readDocument(input.projectId).pipe(
+        Effect.map((snapshot) => snapshot.document.media),
+        Effect.orElseSucceed((): ReadonlyArray<EditMedia> => []),
       );
-      const totalBytes = sizes.reduce((sum, size) => sum + size, 0);
+      const files = yield* Effect.forEach(input.sourcePaths, (source) =>
+        Effect.gen(function* () {
+          const file = yield* sourceFile(source);
+          return { size: file.size, copied: !(yield* alreadyInMedia(root, media, file)) };
+        }),
+      );
+      const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+      // Bytes already in Media are not copied again (S7V-177): the import gives back that media.
+      const copyBytes = files.reduce((sum, file) => sum + (file.copied ? file.size : 0), 0);
       const freeBytes = yield* MediaFiles.freeBytes(path.join(root, ASSETS_DIR)).pipe(
         Effect.catch(() => MediaFiles.freeBytes(root)),
         Effect.orElseSucceed(() => 0),
       );
-      if (freeBytes >= totalBytes + copyFreeMarginBytes) {
+      if (copyBytes === 0 || freeBytes >= copyBytes + copyFreeMarginBytes) {
         return { suggestedMode: "copy", totalBytes, freeBytes } satisfies MediaImportPlan;
       }
-      const gb = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
       return {
         suggestedMode: "reference",
-        reason: `A copy needs ${gb(totalBytes)} and should leave ${gb(copyFreeMarginBytes)} free, but this Mac has ${gb(freeBytes)} free. s7video will use the file where it is.`,
+        reason: `A copy needs ${gb(copyBytes)} and should leave ${gb(copyFreeMarginBytes)} free, but this Mac has ${gb(freeBytes)} free. s7video will use the file where it is.`,
         totalBytes,
         freeBytes,
       } satisfies MediaImportPlan;
     },
   );
 
-  const importMedia: MediaLibraryService["Service"]["import"] = Effect.fn(
-    "MediaLibraryService.import",
-  )(function* (input) {
+  type ImportInput = Parameters<MediaLibraryService["Service"]["import"]>[0];
+
+  const importMedia = Effect.fn("MediaLibraryService.import")(function* (
+    input: ImportInput,
+    progressKey?: string,
+  ) {
     yield* Effect.annotateCurrentSpan({ mode: input.mode });
+    const { real } = yield* sourceFile(input.sourcePath);
+    return yield* joinOrImport(`${input.projectId}\0${real}`, importOnce(input, real, progressKey));
+  });
+
+  const importOne: MediaLibraryService["Service"]["import"] = (input) => importMedia(input);
+
+  const importOnce = Effect.fnUntraced(function* (
+    input: ImportInput,
+    real: string,
+    progressKey: string | undefined,
+  ) {
     const root = yield* projectRoot(input.projectId);
     const before = yield* readDocument(input.projectId);
-    const { real } = yield* sourceFile(input.sourcePath);
-    const probe = yield* probeSource(real);
+    const label =
+      input.label === undefined || input.label.trim() === ""
+        ? path.basename(real)
+        : path.basename(input.label.trim());
+    const probe = yield* probeSource(real, label);
     const fingerprint = yield* MediaFiles.fingerprint(real).pipe(
       Effect.mapError(() => fail("unreadable", "The file could not be read.")),
     );
@@ -892,17 +1077,13 @@ const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibr
       yield* startMediaData(input.projectId, root, source, existing);
       return { mediaId: existing.id, ...(retried === undefined ? {} : { jobId: retried }) };
     }
-    const label =
-      input.label === undefined || input.label.trim() === ""
-        ? path.basename(real)
-        : path.basename(input.label.trim());
     const assets = path.join(root, ASSETS_DIR);
     // Already in the project's own assets/ folder: record it where it is, copy nothing.
     const inAssets = real.startsWith(assets + path.sep);
     const location: Pick<EditMedia, "path" | "reference"> = inAssets
       ? { path: path.relative(root, real).split(path.sep).join("/") }
       : input.mode === "copy"
-        ? { path: yield* copyIntoAssets(input.projectId, root, real, label) }
+        ? { path: yield* copyIntoAssets(input.projectId, root, real, label, progressKey) }
         : { reference: real };
     const media: Omit<EditMedia, "id"> = {
       kind: probe.video !== null ? "video" : "audio",
@@ -945,6 +1126,67 @@ const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibr
     );
     yield* startMediaData(input.projectId, root, readable, media);
     return { mediaId, ...(jobId === undefined ? {} : { jobId }) } satisfies MediaImportResult;
+  });
+
+  const setAttachmentRun = (source: MediaAttachmentSource, run: Omit<AttachmentRun, "source">) =>
+    Effect.sync(() => {
+      const runs = attachmentRuns.get(source.projectId) ?? new Map<string, AttachmentRun>();
+      runs.set(source.attachmentId, { source, ...run });
+      attachmentRuns.set(source.projectId, runs);
+    });
+
+  const importAttachment: MediaLibraryService["Service"]["importAttachment"] = Effect.fn(
+    "MediaLibraryService.importAttachment",
+  )(function* (source) {
+    const progressKey = attachmentKey(source.attachmentId);
+    yield* setAttachmentRun(source, { status: "importing" });
+    // The row shows before the file is read, so a drop is acknowledged at once.
+    yield* setImporting(source.projectId, progressKey, source.name, 0);
+    const imported = Effect.gen(function* () {
+      const planned = yield* plan({
+        projectId: source.projectId,
+        sourcePaths: [source.sourcePath],
+      });
+      const needs = planned.totalBytes + attachmentFreeMarginBytes;
+      if (planned.freeBytes < needs) {
+        return yield* fail("copy-failed", noRoomForAttachment(needs, planned.freeBytes));
+      }
+      return yield* importMedia(
+        {
+          projectId: source.projectId,
+          sourcePath: source.sourcePath,
+          mode: "copy",
+          label: source.name,
+        },
+        progressKey,
+      );
+    });
+    return yield* imported.pipe(
+      Effect.onExit((exit) =>
+        setAttachmentRun(
+          source,
+          Exit.isSuccess(exit)
+            ? { status: "done", mediaId: exit.value.mediaId }
+            : {
+                status: "failed",
+                explanation: Option.match(Cause.findErrorOption(exit.cause), {
+                  onNone: () => "The clip couldn't be added to Media.",
+                  onSome: (error) => error.explanation,
+                }),
+              },
+        ).pipe(Effect.andThen(clearImporting(source.projectId, progressKey))),
+      ),
+    );
+  });
+
+  const retryAttachment: MediaLibraryService["Service"]["retryAttachment"] = Effect.fn(
+    "MediaLibraryService.retryAttachment",
+  )(function* (input) {
+    const run = attachmentRuns.get(input.projectId)?.get(input.attachmentId);
+    if (run === undefined) {
+      return yield* fail("not-found", "That file isn't here any more. Attach it to a new message.");
+    }
+    return yield* importAttachment(run.source);
   });
 
   const relink: MediaLibraryService["Service"]["relink"] = Effect.fn("MediaLibraryService.relink")(
@@ -1036,9 +1278,12 @@ const make = Effect.fn("MediaLibraryService.make")(function* (options: MediaLibr
 
   return MediaLibraryService.of({
     plan,
-    import: importMedia,
+    import: importOne,
+    importAttachment,
+    retryAttachment,
     relink,
     list,
+    search,
     subscribe,
     resolveVariant,
   });

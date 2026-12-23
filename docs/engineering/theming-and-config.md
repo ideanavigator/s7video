@@ -13,20 +13,21 @@ build changes one place.
 
 Keys as defined in S7V-003's `s7video.config.ts`:
 
-| Value                                                                                    | Key                                                                                        | s7video default                                            |
-| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
-| App ID, product name (window title, menu bar)                                            | `app.id`, `app.productName`                                                                | `s7video`                                                  |
-| Bundle ID                                                                                | `app.bundleId`                                                                             | `app.s7video.desktop`                                      |
-| URL scheme for deep links                                                                | `app.protocol`                                                                             | `s7video` (`s7video://...`)                                |
-| Data folder, under the user's home                                                       | `app.homeDir`                                                                              | `.s7video` (that is, `~/.s7video`)                         |
-| CLI name, publisher                                                                      | `app.cliName`, `app.publisher`                                                             | `s7video`, `s7video contributors`                          |
-| Homepage, repository, issues, docs, privacy policy                                       | `urls.*`                                                                                   | `https://github.com/ideanavigator/s7video` and pages in it |
-| Update and install sources: GitHub releases, npm package, install script, model manifest | `updates.*`                                                                                | empty: every one is off until s7video publishes it         |
-| Telemetry destination                                                                    | `telemetry.host`, `telemetry.key`                                                          | empty: no destination, so nothing can be sent              |
-| Icons                                                                                    | `icons.directory`                                                                          | `assets`                                                   |
-| Colours, fonts, radius                                                                   | `theme.light`, `theme.dark` (from `themes/s7video-light.json`, `themes/s7video-dark.json`) | light and dark themes                                      |
-| Upstream credit                                                                          | `credits.*`                                                                                | T3 Code, MIT                                               |
-| Which config file                                                                        | `S7VIDEO_CONFIG` environment variable                                                      | `s7video.config.ts`                                        |
+| Value                                                                                    | Key                                                                                        | s7video default                                             |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------- |
+| App ID, product name (window title, menu bar)                                            | `app.id`, `app.productName`                                                                | `s7video`                                                   |
+| Bundle ID                                                                                | `app.bundleId`                                                                             | `app.s7video.desktop`                                       |
+| URL scheme for deep links                                                                | `app.protocol`                                                                             | `s7video` (`s7video://...`)                                 |
+| Data folder, under the user's home                                                       | `app.homeDir`                                                                              | `.s7video` (that is, `~/.s7video`)                          |
+| CLI name, publisher                                                                      | `app.cliName`, `app.publisher`                                                             | `s7video`, `s7video contributors`                           |
+| Homepage, repository, issues, docs, privacy policy                                       | `urls.*`                                                                                   | `https://github.com/ideanavigator/s7video` and pages in it  |
+| Update and install sources: GitHub releases, npm package, install script, model manifest | `updates.*`                                                                                | empty: every one is off until s7video publishes it          |
+| Telemetry destination                                                                    | `telemetry.host`, `telemetry.key`                                                          | empty: no destination, so nothing can be sent               |
+| Icons                                                                                    | `icons.directory`                                                                          | `assets`                                                    |
+| Colours, fonts, radius                                                                   | `theme.light`, `theme.dark` (from `themes/s7video-light.json`, `themes/s7video-dark.json`) | light and dark themes                                       |
+| Upstream credit                                                                          | `credits.*`                                                                                | T3 Code, MIT                                                |
+| Editor sidebar and chat header instead of T3 Code's (S7V-148)                            | `features.editorShell`                                                                     | `true`; `false` when the key is missing (a code-only build) |
+| Which config file                                                                        | `S7VIDEO_CONFIG` environment variable                                                      | `s7video.config.ts`                                         |
 
 The config came with S7V-003, which replaced the T3 Code values in the code. Read brand values from
 `BRAND` (`@t3tools/shared/brand`); never add a brand string anywhere else. Later settings (default models, styles, feature flags) get keys in the ticket that
@@ -43,7 +44,12 @@ adds them.
 - Every token is defined in both themes. Text on any panel meets WCAG 2.2 AA contrast in both.
 - Track and diff colours (video, text, sound effects, music; added and removed) are tokens too, so
   timelines and edit diffs follow the theme. So is the colour of review comments' marks
-  (`comment.mark`), which their saved pictures keep.
+  (`comment.mark`), which their saved pictures keep. Project colours are the eight `project`
+  tokens. A project stores its slot (`colour` on the project shell): a new project gets the
+  least-used one, so the first eight never share. A project without one falls back to a slot from
+  its id (`@t3tools/shared/projectColour`). `brand:check` holds each colour to 3:1 on the sidebar,
+  its hover and selected rows, surfaces and the canvas, and keeps every pair at least 0.12 apart
+  in OKLab so two projects never look alike at 12 px.
 - Fonts referenced by a theme are bundled with their licence file, or are system fonts.
 - New environment variables use the `S7VIDEO_` prefix. Upstream `T3CODE_*` names (for example
   `T3CODE_DEV_SEED`) keep working until the ticket that renames each one. Telemetry variables are

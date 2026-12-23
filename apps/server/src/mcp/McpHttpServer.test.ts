@@ -50,7 +50,7 @@ import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import { PreviewToolkit } from "./toolkits/preview/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
-import { VIDEO_PROJECT_TOOL_NAMES } from "./toolkits/video/tools.ts";
+import { LIBRARY_TOOL_NAMES, VIDEO_PROJECT_TOOL_NAMES } from "./toolkits/video/tools.ts";
 
 const environmentId = EnvironmentId.make("environment-mcp-test");
 const threadId = ThreadId.make("thread-mcp-test");
@@ -1536,7 +1536,10 @@ it.effect("lists only video tools to a video project and the usual tools to ever
           ),
         );
 
-      const videoNames = [...VIDEO_PROJECT_TOOL_NAMES].toSorted();
+      // The library tools need a linked library as well (S7V-150); these chats have none.
+      const videoNames = [...VIDEO_PROJECT_TOOL_NAMES]
+        .filter((name) => !LIBRARY_TOOL_NAMES.has(name))
+        .toSorted();
       expect(yield* listed("video")).toEqual(videoNames);
       expect(yield* listed("videoChild")).toEqual(videoNames);
 

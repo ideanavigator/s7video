@@ -1607,7 +1607,7 @@ export function applyThemeColorPreview(colors: ThemeColors, appearance: ThemeApp
   setThemePreviewAppearance(appearance);
 }
 
-/** Track, diff and radius tokens from the brand theme files; every theme keeps them. */
+/** Track, diff, project and radius tokens from the brand theme files; every theme keeps them. */
 export function brandThemeTokenVariables(appearance: ThemeAppearance): Record<string, string> {
   const theme = BRAND.theme[appearance];
   return {
@@ -1619,6 +1619,9 @@ export function brandThemeTokenVariables(appearance: ThemeAppearance): Record<st
     "--diff-add": theme.diff.add,
     "--diff-remove": theme.diff.remove,
     "--comment-mark": theme.comment.mark,
+    ...Object.fromEntries(
+      theme.project.map((colour, index) => [`--project-${index + 1}`, colour] as const),
+    ),
     "--radius": `${theme.radius / 16}rem`,
   };
 }

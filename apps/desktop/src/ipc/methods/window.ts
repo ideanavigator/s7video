@@ -442,6 +442,27 @@ export const pickMediaFiles = DesktopIpc.makeIpcMethod({
   }),
 });
 
+/**
+ * Files or folders for a library (S7V-151), of any kind: the server sorts them into logos, fonts,
+ * templates and audio and lists what it did not add. Single-file picks are for Find it….
+ */
+export const pickLibraryFiles = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PICK_LIBRARY_FILES_CHANNEL,
+  payload: Schema.Struct({ multiple: Schema.Boolean }),
+  result: Schema.Array(Schema.String),
+  handler: Effect.fn("desktop.ipc.window.pickLibraryFiles")(function* (input) {
+    const dialog = yield* ElectronDialog.ElectronDialog;
+    const electronWindow = yield* ElectronWindow.ElectronWindow;
+    return yield* dialog.pickFiles({
+      owner: yield* electronWindow.focusedMainOrFirst,
+      defaultPath: Option.none(),
+      filters: [],
+      multiple: input.multiple,
+      folders: input.multiple,
+    });
+  }),
+});
+
 export const checkSystemPermission = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.CHECK_SYSTEM_PERMISSION_CHANNEL,
   payload: SystemSettingsPaneSchema,

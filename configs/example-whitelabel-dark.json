@@ -78,5 +78,15 @@
   "comment": {
     "mark": "#fe9a00"
   },
+  "project": [
+    "#fb923c",
+    "#60a5fa",
+    "#4ade80",
+    "#c084fc",
+    "#f472b6",
+    "#22d3ee",
+    "#facc15",
+    "#cbd5e1"
+  ],
   "radius": 8
 }

@@ -73,6 +73,15 @@ export class EditDocumentService extends Context.Service<
   {
     readonly read: (projectId: ProjectId) => Effect.Effect<EditSnapshot, EditUnavailableError>;
     /**
+     * A project's edit as it is on disk, for lookups such as Search (S7V-152). Unlike
+     * `read` it takes no lock, records no outside change and puts nothing back: None when the
+     * folder is not a video project or its edit.json cannot be used.
+     */
+    readonly peek: (project: {
+      readonly id: ProjectId;
+      readonly workspaceRoot: string;
+    }) => Effect.Effect<Option.Option<EditDocument>>;
+    /**
      * `summary` is the change's line in the version list (S7V-069); without one it is worded from
      * the ops. Changes with the same `reply` fold into one version.
      */
@@ -187,12 +196,32 @@ export class EditDocumentService extends Context.Service<
      * export has finished, so cleanup keeps it (S7V-050). Never fails; a removed version is skipped.
      */
     readonly markExported: (projectId: ProjectId, n: number) => Effect.Effect<void>;
+    /**
+     * S7V-150: sets the libraries `project.json` links, under the project lock so an edit landing
+     * at the same moment keeps the link. The edit and its revision are unchanged.
+     */
+    readonly setLibraryIds: (
+      projectId: ProjectId,
+      libraryIds: ReadonlyArray<string>,
+    ) => Effect.Effect<void, EditUnavailableError>;
+    /** S7V-149: sets the project's one-line description in `project.json`, like `setLibraryIds`. */
+    readonly setDescription: (
+      projectId: ProjectId,
+      description: string,
+    ) => Effect.Effect<void, EditUnavailableError>;
   }
 >()("t3/edit/EditDocumentService") {}
 
 /** The version lines undo, redo and restore write; the remove-silences skill quotes them. */
-export const UNDO_CHANGE = "Undid the last change";
+export const UNDO_PREFIX = "Took back: ";
+export const REDO_PREFIX = "Redid: ";
+/** For steps saved before S7V-104, whose line is not known. */
+export const UNDO_CHANGE = "Took back the last change";
 export const REDO_CHANGE = "Redid a change";
+const undoChange = (taken: string | undefined) =>
+  taken === undefined ? UNDO_CHANGE : `${UNDO_PREFIX}${taken}`;
+const redoChange = (redone: string | undefined) =>
+  redone === undefined ? REDO_CHANGE : `${REDO_PREFIX}${redone}`;
 export const restoredChange = (n: number) => `Restored from v${n}`;
 
 /** What clients see of a version: its record without the object ids. */
@@ -359,6 +388,24 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.ignore);
   });
 
+  /** The `project.json` extras (library link, description) the file has now. */
+  const currentExtras = (root: string) =>
+    fileSystem.readFileString(path.join(root, EditProjectLayout.PROJECT_FILE)).pipe(
+      Effect.map((text) =>
+        Option.match(decodeProjectFile(text), {
+          onNone: (): EditProjectLayout.ProjectFileExtras => ({}),
+          onSome: EditProjectLayout.projectFileExtras,
+        }),
+      ),
+      Effect.orElseSucceed((): EditProjectLayout.ProjectFileExtras => ({})),
+    );
+
+  /** The next `project.json` at `revision`, keeping the library link and description it has now. */
+  const projectFileAt = (root: string, revision: number) =>
+    currentExtras(root).pipe(
+      Effect.map((extras) => EditProjectLayout.projectFileContents(revision, extras)),
+    );
+
   const historyError = (projectId: ProjectId) => (error: EditHistoryService.EditHistoryError) =>
     unavailable(
       projectId,
@@ -463,7 +510,7 @@ const make = Effect.gen(function* () {
       const revision = Math.max(current.revision, highestRevision) + 1;
       yield* writeAtomic(
         path.join(root, EditProjectLayout.PROJECT_FILE),
-        EditProjectLayout.projectFileContents(revision),
+        yield* projectFileAt(root, revision),
       ).pipe(
         Effect.mapError(() =>
           unavailable(projectId, "write-failed", "Could not save the edit revision."),
@@ -503,7 +550,7 @@ const make = Effect.gen(function* () {
     yield* writeAtomic(editFile, editText).pipe(Effect.mapError(writeFailed));
     yield* writeAtomic(
       path.join(root, EditProjectLayout.PROJECT_FILE),
-      EditProjectLayout.projectFileContents(revision),
+      yield* projectFileAt(root, revision),
     ).pipe(
       Effect.tapError(() => writeAtomic(editFile, previousEdit).pipe(Effect.ignore)),
       Effect.mapError(writeFailed),
@@ -564,6 +611,17 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const peek: EditDocumentService["Service"]["peek"] = Effect.fn("EditDocumentService.peek")(
+    function* (project) {
+      const root = path.resolve(project.workspaceRoot);
+      if (!(yield* layout.isEditProject(root))) return Option.none();
+      return yield* fileSystem.readFileString(path.join(root, EditProjectLayout.EDIT_FILE)).pipe(
+        Effect.flatMap((text) => parseEdit(project.id, text)),
+        Effect.option,
+      );
+    },
+  );
+
   const apply: EditDocumentService["Service"]["apply"] = Effect.fn("EditDocumentService.apply")(
     function* (projectId, ops, options) {
       yield* Effect.annotateCurrentSpan({ origin: options.origin, ops: ops.length });
@@ -597,7 +655,7 @@ const make = Effect.gen(function* () {
           return yield* commit(projectId, root, current, editText, validated.document, {
             author: options.origin === "agent" ? "assistant" : "you",
             reply: options.reply,
-            change: options.summary ?? describeOps(ops, options.origin),
+            change: options.summary ?? describeOps(ops, current.document, options.origin),
           });
         }),
       );
@@ -634,7 +692,7 @@ const make = Effect.gen(function* () {
       return yield* unavailable(
         projectId,
         "library-conflict",
-        `${doing} would clash with the clip "${clash.id}". Remove that clip from Assets first, then ${again}.`,
+        `${doing} would clash with the clip "${clash.id}". Remove that clip from Media first, then ${again}.`,
       );
     }
     const merged = validateEditDocument({
@@ -645,7 +703,7 @@ const make = Effect.gen(function* () {
       return yield* unavailable(
         projectId,
         "library-conflict",
-        `${doing} does not fit the clips in Assets: ${merged.issues[0]!.explanation}`,
+        `${doing} does not fit the clips in Media: ${merged.issues[0]!.explanation}`,
       );
     }
     return EditProjectLayout.editFileContents(merged.document);
@@ -679,12 +737,12 @@ const make = Effect.gen(function* () {
                   ),
                 ),
               ),
-            () =>
+            (stepChange) =>
               visible
                 ? {
                     author: reply === undefined ? "you" : "assistant",
                     reply,
-                    change: direction === "undo" ? UNDO_CHANGE : REDO_CHANGE,
+                    change: direction === "undo" ? undoChange(stepChange) : redoChange(stepChange),
                   }
                 : undefined,
           )
@@ -888,6 +946,7 @@ const make = Effect.gen(function* () {
   )(function* (projectId, n) {
     return yield* withRoot(projectId, (root) =>
       Effect.gen(function* () {
+        const current = yield* loadReconciled(projectId, root, "write");
         const outcome = yield* history
           .deleteVersion(root, n)
           .pipe(Effect.mapError(historyError(projectId)));
@@ -899,6 +958,8 @@ const make = Effect.gen(function* () {
             `v${n} is the main version, so it can't be deleted.`,
           );
         }
+        // The old-versions count changed: the Editor learns it at the same revision (S7V-108).
+        yield* publish(root, yield* snapshotOf(root, current.revision, current.document));
         const all = yield* history.versions(root).pipe(Effect.mapError(historyError(projectId)));
         return newestFirst(all);
       }),
@@ -969,8 +1030,50 @@ const make = Effect.gen(function* () {
     (effect) => Effect.ignore(effect),
   );
 
+  /** Rewrites `project.json` with `change` applied to its extras, under the project lock. */
+  const updateExtras = Effect.fn("EditDocumentService.updateExtras")(function* (
+    projectId: ProjectId,
+    change: (extras: EditProjectLayout.ProjectFileExtras) => EditProjectLayout.ProjectFileExtras,
+    failure: string,
+  ) {
+    const root = yield* resolveRoot(projectId);
+    yield* lockFor(root).withPermit(
+      Effect.gen(function* () {
+        const { revision } = yield* readFiles(projectId, root);
+        const extras = change(yield* currentExtras(root));
+        yield* writeAtomic(
+          path.join(root, EditProjectLayout.PROJECT_FILE),
+          EditProjectLayout.projectFileContents(revision, extras),
+        ).pipe(Effect.mapError(() => unavailable(projectId, "write-failed", failure)));
+      }),
+    );
+  });
+
+  const setLibraryIds: EditDocumentService["Service"]["setLibraryIds"] = Effect.fn(
+    "EditDocumentService.setLibraryIds",
+  )(function* (projectId, libraryIds) {
+    yield* updateExtras(
+      projectId,
+      (extras) => ({ ...extras, libraryIds }),
+      "Could not save the project's library.",
+    );
+  });
+
+  const setDescription: EditDocumentService["Service"]["setDescription"] = Effect.fn(
+    "EditDocumentService.setDescription",
+  )(function* (projectId, description) {
+    yield* updateExtras(
+      projectId,
+      (extras) => ({ ...extras, description }),
+      "Could not save the project's description.",
+    );
+  });
+
   return EditDocumentService.of({
     read,
+    peek,
+    setLibraryIds,
+    setDescription,
     cleanHistory,
     dismissCleanup,
     markExported,

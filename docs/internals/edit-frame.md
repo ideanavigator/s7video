@@ -188,8 +188,8 @@ long side, and prunes to the newest 200.
   export reads an MPEG-TS or MPEG-PS clip's sound whether or not it is heard (S7V-118), so a mute
   never changes the picture. The exception is a sound FFprobe can't read (above): a heard export
   of such a clip almost always fails on its sound, so a picture cached while it was muted is
-  left to answer. A cut or trim elsewhere keeps the picture. With no caption items the transcripts caption the edit and are placed
-  through every cut, so then the whole video track is in the key.
+  left to answer. A cut or trim elsewhere keeps the picture: only caption items caption a frame
+  (S7V-179), and they are in the key.
 - **Two refusals are in the key:** a frame past the end of the edit, and a second video track or
   an overlay track in use. An older picture never answers for those. The engine's other refusals
   (an image or sound file on the video track elsewhere, a sound-track file with no sound, a

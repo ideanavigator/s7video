@@ -89,7 +89,7 @@ import {
 } from "./MessagesTimeline.logic";
 import { type ThreadFindMatch } from "./threadFind";
 import { useThreadFindNavigation } from "./useThreadFindNavigation";
-import { TooltipScrollDismissArea } from "../ui/tooltip";
+import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "../ui/tooltip";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
@@ -135,6 +135,7 @@ import {
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
 import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
+import type { VideoWorkLog } from "../../editor/videoWorkLog";
 
 function timelineListStateFor(identity: string): {
   readonly identity: string;
@@ -290,6 +291,8 @@ interface MessagesTimelineProps {
   resolvedTheme: "light" | "dark";
   timestampFormat: TimestampFormat;
   workspaceRoot: string | undefined;
+  /** Set in a video project: the chat log speaks in editing words (S7V-103). */
+  videoWorkLog?: VideoWorkLog | null;
   skills?: ReadonlyArray<ServerProviderSkill>;
   runs: ReadonlyArray<HandoffTimelineRun>;
   anchorMessageId: MessageId | null;
@@ -305,6 +308,8 @@ interface MessagesTimelineProps {
   onFooterGrow?: () => void;
   findOpen?: boolean;
   hideEmptyPlaceholder?: boolean;
+  /** Shown in an empty chat instead of T3's line (a video project's heading, S7V-105). */
+  emptyState?: ReactNode;
   /** Composer space to center the empty state against; held steady through collapse. */
   emptyPlaceholderInset: number;
   topFadeEnabled?: boolean;
@@ -389,6 +394,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   resolvedTheme,
   timestampFormat,
   workspaceRoot,
+  videoWorkLog,
   skills = EMPTY_TIMELINE_SKILLS,
   runs: runsProp,
   anchorMessageId,
@@ -400,6 +406,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onViewportAttach,
   onFooterGrow,
   hideEmptyPlaceholder = false,
+  emptyState,
   emptyPlaceholderInset,
   topFadeEnabled = false,
   historyControls,
@@ -679,6 +686,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     threadStartCheckpointReady,
     availableRevertTurnCounts,
     worktreeSetup,
+    videoWorkLog: videoWorkLog ?? null,
   });
   const rows = useStableRows(rawRows, listIdentityKey);
   const matchedApprovalRequestIds = new Set<string>();
@@ -1019,6 +1027,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     markdownCwd,
     resolvedTheme,
     workspaceRoot,
+    videoWorkLog: videoWorkLog ?? null,
     skills,
     runs,
     activeThreadEnvironmentId,
@@ -1281,7 +1290,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
           className="flex h-full items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
           style={{ paddingBottom: emptyPlaceholderInset }}
         >
-          <p className="text-sm text-muted-foreground">Send a message to start the conversation.</p>
+          {emptyState ?? (
+            <p className="text-sm text-muted-foreground">
+              Send a message to start the conversation.
+            </p>
+          )}
         </div>
       </>
     );
@@ -1636,9 +1649,14 @@ function WorkHistorySkeleton() {
 
 function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-fold" }> }) {
   const ctx = use(TimelineRowCtx);
+  const [truncated, setTruncated] = useState(false);
   const { loading, error, toggle } = useDeferredWorkLoading(row, () =>
     ctx.onToggleTurnFold(row.runId),
   );
+  const lengthTail =
+    row.lengthChange !== undefined && row.label.endsWith(` · ${row.lengthChange}`)
+      ? ` · ${row.lengthChange}`
+      : null;
 
   return (
     <div className="group/timeline-row border-b border-border/60 pb-2 pe-0.5 pt-1">
@@ -1649,13 +1667,28 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
           data-scroll-anchor-ignore
           onClick={toggle}
           aria-busy={loading}
-          className="flex cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+          className="flex min-w-0 cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
         >
-          <span>
-            {row.label}
-            {error ? ` · ${error}` : ""}
-          </span>
-          <MorphIcon className="size-3.5" icon={row.expanded ? ChevronDown : ChevronRight} />
+          {/* A video turn's title can be long: one line, whole in a tooltip when cut (S7V-103). */}
+          <Tooltip>
+            <TooltipTrigger
+              render={<span className="truncate" />}
+              onPointerEnter={(event) =>
+                setTruncated(event.currentTarget.scrollWidth > event.currentTarget.clientWidth)
+              }
+            >
+              {lengthTail === null ? row.label : row.label.slice(0, -lengthTail.length)}
+              {error ? ` · ${error}` : ""}
+            </TooltipTrigger>
+            {truncated ? <TooltipPopup side="top">{row.label}</TooltipPopup> : null}
+          </Tooltip>
+          {lengthTail === null ? null : (
+            <span className="-ms-1 shrink-0 whitespace-pre">{lengthTail}</span>
+          )}
+          <MorphIcon
+            className="size-3.5 shrink-0"
+            icon={row.expanded ? ChevronDown : ChevronRight}
+          />
         </button>
         <TimelineRowTimestamp
           createdAt={row.createdAt}

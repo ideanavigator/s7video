@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: 2026 s7video contributors
 // SPDX-License-Identifier: MIT
 // Schema for s7video.config.ts (or the S7VIDEO_CONFIG file): name, identity, data folder, URLs,
-// update endpoints, telemetry target, icons and theme.
+// update endpoints, telemetry target, icons, theme and features.
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { PROJECT_COLOUR_COUNT } from "../projectColour.ts";
 import { THEME_COLOR_ROLES } from "../themeColorRoles.ts";
 
 const UPSTREAM_IDENTITY = "is T3 Code's own identity; s7video must not reuse it";
@@ -57,6 +59,10 @@ export const BrandTheme = Schema.Struct({
   diff: Schema.Struct({ add: HexColor, remove: HexColor }),
   /** Review comments' marks, on screen and burned into their pictures (S7V-123). */
   comment: Schema.Struct({ mark: HexColor }),
+  /** One colour per project, picked from the project's id (`projectColour.ts`, S7V-148). */
+  project: Schema.Array(HexColor).check(
+    Schema.isBetweenLength(PROJECT_COLOUR_COUNT, PROJECT_COLOUR_COUNT),
+  ),
   radius: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(32)),
 });
 export type BrandTheme = typeof BrandTheme.Type;
@@ -128,6 +134,13 @@ export const BrandConfig = Schema.Struct({
     directory: Schema.NonEmptyString,
   }),
   theme: Schema.Struct({ light: BrandTheme, dark: BrandTheme }),
+  features: Schema.Struct({
+    /**
+     * The editor's sidebar and chat header (S7V-148) instead of T3 Code's. Off for a code-only
+     * build; the Developer setting also brings T3 Code's back.
+     */
+    editorShell: Schema.Boolean,
+  }).pipe(Schema.withDecodingDefault(Effect.succeed({ editorShell: false }))),
   credits: Schema.Struct({
     upstreamName: Schema.NonEmptyString,
     upstreamUrl: HttpsUrl,

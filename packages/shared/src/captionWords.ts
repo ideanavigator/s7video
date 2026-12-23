@@ -3,7 +3,7 @@
 /**
  * Captions in the edit (S7V-075): transcript words mapped onto the timeline, one caption item per
  * uncut run. A port of the engine's `map_words` (`captions_from_words.py`); the parity test keeps
- * them equal, so the track exports the same captions as the transcript fallback.
+ * them equal. Only such a track captions the export (S7V-179).
  */
 import type {
   EditCaptionCustom,
@@ -360,8 +360,8 @@ export function captionMediaOfItem(item: { readonly metadata?: unknown }): strin
 }
 
 /**
- * The media whose transcripts caption the edit: those on the first video track that have sound.
- * A clip without audio cannot be transcribed, so it gets no captions (as the export).
+ * The media "add captions" captions: those on the first video track that have sound. A clip
+ * without audio cannot be transcribed, so it gets no captions.
  */
 export function captionMediaOf(document: EditDocument): string[] {
   const audible = new Set(
@@ -384,6 +384,15 @@ function isTranscriptCaptionTrack(track: EditTrack): track is EditCaptionTrack {
 
 export const transcriptCaptionTrackOf = (document: EditDocument): EditCaptionTrack | undefined =>
   document.tracks.find(isTranscriptCaptionTrack);
+
+/**
+ * Whether the export burns captions in (S7V-179): a caption track that isn't muted has items.
+ * A transcript alone never captions the edit.
+ */
+export const burnsInCaptions = (document: EditDocument): boolean =>
+  document.tracks.some(
+    (track) => track.kind === "caption" && track.muted !== true && track.items.length > 0,
+  );
 
 /**
  * The caption tracks whose captions show (S7V-037): the transcript track, and any caption track

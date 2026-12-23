@@ -38,6 +38,7 @@ import {
   type HistoryLog,
   Sha256Hex,
 } from "./EditSnapshotStore.ts";
+import { editTextDurationFrames } from "./editLength.ts";
 import { LegacyEditHistory, type LegacyHistory } from "./LegacyEditHistory.ts";
 
 export { EditHistoryError } from "./EditSnapshotStore.ts";
@@ -154,10 +155,13 @@ const withVersion = (
   revision: number,
   at: number,
   meta: VersionMeta,
+  editJson: string,
 ): Pick<HistoryLog, "nextVersion" | "versions"> => {
   const versions = log.versions ?? [];
   const newest = versions.at(-1);
   const change = clipChange(meta.change);
+  const frames = editTextDurationFrames(editJson);
+  const length = frames === undefined ? {} : { frames };
   const sameReply =
     newest !== undefined &&
     meta.reply !== undefined &&
@@ -175,6 +179,7 @@ const withVersion = (
       revision,
       at,
       changes,
+      ...length,
       ...(newest.restoredFrom === undefined && meta.restoredFrom !== undefined
         ? { restoredFrom: meta.restoredFrom }
         : {}),
@@ -191,6 +196,8 @@ const withVersion = (
     ...(meta.reply === undefined ? {} : { threadId: meta.reply.threadId, runId: meta.reply.runId }),
     changes: [change],
     ...(meta.restoredFrom === undefined ? {} : { restoredFrom: meta.restoredFrom }),
+    ...length,
+    ...(newest?.frames === undefined ? {} : { framesBefore: newest.frames }),
   };
   return { nextVersion: n + 1, versions: [...versions, added] };
 };
@@ -335,7 +342,8 @@ export class EditHistoryService extends Context.Service<
       cwd: string,
       direction: "undo" | "redo",
       write: (editJson: string, revision: number) => Effect.Effect<string, E>,
-      meta?: () => VersionMeta | undefined,
+      /** Gets the line of the step being taken back (undo) or redone (redo), when it was saved. */
+      meta?: (stepChange: string | undefined) => VersionMeta | undefined,
     ) => Effect.Effect<Option.Option<number>, EditHistoryError | E>;
     readonly status: (cwd: string) => Effect.Effect<EditHistoryStatus>;
     /** The project's versions, oldest first (S7V-069). */
@@ -532,7 +540,13 @@ const make = Effect.gen(function* () {
     const at = yield* Clock.currentTimeMillis;
     const entries: HistoryEntry[] = [
       ...state.entries.slice(0, state.cursor + 1),
-      { seq: state.nextSeq, revision, files, at },
+      {
+        seq: state.nextSeq,
+        revision,
+        files,
+        at,
+        ...(meta === undefined ? {} : { change: clipChange(meta.change) }),
+      },
     ];
     const overCap = entries.length > MAX_HISTORY_ENTRIES;
     if (overCap) entries.splice(0, entries.length - MAX_HISTORY_ENTRIES);
@@ -544,7 +558,9 @@ const make = Effect.gen(function* () {
       entries,
       knownEdit: yield* hashOf(editJson),
       legacy: state.legacy ?? "unchecked",
-      ...(meta === undefined ? versionKeys(state) : withVersion(state, files, revision, at, meta)),
+      ...(meta === undefined
+        ? versionKeys(state)
+        : withVersion(state, files, revision, at, meta, editJson)),
       ...(state.cleanup === undefined ? {} : { cleanup: state.cleanup }),
     };
     yield* store.writeLog(cwd, next);
@@ -613,7 +629,8 @@ const make = Effect.gen(function* () {
           .pipe(Effect.orElseSucceed(() => projectFileContents(revision)));
         files = yield* store.put(cwd, { editJson: written, projectJson });
       }
-      const version = meta?.();
+      const stepped = direction === "undo" ? state.entries[state.cursor] : target;
+      const version = meta?.(stepped?.change);
       yield* store.writeLog(cwd, {
         ...state,
         cursor,
@@ -621,7 +638,7 @@ const make = Effect.gen(function* () {
         knownEdit: yield* hashOf(written),
         ...(version === undefined
           ? {}
-          : withVersion(state, files, revision, yield* Clock.currentTimeMillis, version)),
+          : withVersion(state, files, revision, yield* Clock.currentTimeMillis, version, written)),
       });
       return Option.some(revision);
     },

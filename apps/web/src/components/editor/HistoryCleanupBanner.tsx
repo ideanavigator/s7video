@@ -7,7 +7,7 @@
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EditSnapshot, ScopedProjectRef } from "@t3tools/contracts";
 import { HistoryIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { editEnvironment } from "../../editor/editStore";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -23,6 +23,7 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
+import { handFocusOn } from "./noticeFocus";
 
 /** Megabytes with one decimal, as the assistant's question says them. */
 const historyMegabytes = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -40,9 +41,20 @@ export function HistoryCleanupBanner(props: {
   // null: closed; "measuring": open, waiting for the dry run; a number: the bytes it frees.
   const [confirm, setConfirm] = useState<null | "measuring" | number>(null);
   const cleanup = props.snapshot?.cleanup;
+  // Set by this question's own buttons: when it goes, focus it held moves on (S7V-108).
+  const handOn = useRef(false);
+  const removeAllButton = useRef<HTMLButtonElement>(null);
+  const asking = cleanup !== undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus, outside React, on from the question the user's answer took away
+  useEffect(() => {
+    if (asking || !handOn.current) return;
+    handOn.current = false;
+    return handFocusOn();
+  }, [asking]);
   if (cleanup === undefined) return null;
 
   const failed = (title: string, result: Parameters<typeof squashAtomCommandFailure>[0]) => {
+    handOn.current = false;
     const error = squashAtomCommandFailure(result);
     toastManager.add({
       type: "error",
@@ -52,6 +64,7 @@ export function HistoryCleanupBanner(props: {
   };
 
   const keepRecent = async () => {
+    handOn.current = true;
     setBusy(true);
     const result = await clean({ environmentId, input: { projectId, mode: "keep-recent" } });
     setBusy(false);
@@ -77,6 +90,7 @@ export function HistoryCleanupBanner(props: {
   };
 
   const removeAll = async () => {
+    handOn.current = true;
     setBusy(true);
     const result = await clean({ environmentId, input: { projectId, mode: "remove-all" } });
     setBusy(false);
@@ -90,6 +104,7 @@ export function HistoryCleanupBanner(props: {
   };
 
   const notNow = async () => {
+    handOn.current = true;
     setBusy(true);
     const result = await dismiss({ environmentId, input: { projectId } });
     setBusy(false);
@@ -118,6 +133,7 @@ export function HistoryCleanupBanner(props: {
             <Button
               size="compact"
               variant="outline"
+              ref={removeAllButton}
               disabled={busy}
               onClick={() => void openRemoveAll()}
             >
@@ -135,7 +151,15 @@ export function HistoryCleanupBanner(props: {
           if (!open && !busy) setConfirm(null);
         }}
       >
-        <AlertDialogPopup>
+        {/*
+          Back to the button that opened it, never an earlier popup's; with the question gone,
+          its hand-off places focus.
+        */}
+        <AlertDialogPopup
+          finalFocus={() =>
+            removeAllButton.current?.isConnected === true ? removeAllButton.current : false
+          }
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>Remove all old versions?</AlertDialogTitle>
             <AlertDialogDescription>

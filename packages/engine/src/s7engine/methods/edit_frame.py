@@ -296,7 +296,7 @@ def cached_scan(path: str, clock: export.FileClock, job: JobContext, timeout: fl
                 raise ToolTimedOut("ffmpeg")
             scan = replace(scan, first_picture=first_picture(path, clock, job, left))
     except RpcError as error:
-        if error.code != MEDIA_ERROR:
+        if error.code != MEDIA_ERROR and not isinstance(error, ToolTimedOut):
             raise
         if isinstance(error, ToolTimedOut) and timeout < SCAN_SECONDS:
             # Short of time from the picture's limit, not from the file: try again next time.
@@ -467,7 +467,7 @@ def _frame(params: dict[str, Any], job: JobContext) -> dict[str, Any]:
     if segment is None:
         raise RpcError(INVALID_PARAMS, "the frame is past the end of the edit")
     _check_output(output)
-    chunks = export.export_chunks(edit, plan, params)
+    chunks = export.export_chunks(edit, plan)
     caps = export.capabilities(job)
     if chunks:
         export._require(caps.libass, "libass", "to draw captions")
@@ -523,8 +523,6 @@ METHOD = Method(
             "outputPath": PATH_SCHEMA,
             #: The picture's long side in pixels; a smaller canvas is not enlarged.
             "maxSide": {"type": "integer", "minimum": 16, "maximum": MAX_SIDE},
-            # The clips' cached transcripts, used as `export.render` uses them (S7V-046).
-            "transcripts": export.TRANSCRIPTS_SCHEMA,
         },
     },
 )

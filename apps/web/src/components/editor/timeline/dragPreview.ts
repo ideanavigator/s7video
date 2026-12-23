@@ -7,6 +7,7 @@
  */
 import type { EditTrackKind } from "@t3tools/contracts";
 
+import { CLIP_MIN_DRAW_PX } from "./laneGeometry";
 import { TIMELINE_TRACK_COLOR } from "./vendor/opencut/theme";
 
 export interface PreviewBlock {
@@ -106,7 +107,7 @@ export function createDragPreview(): DragPreview {
         const ghost = ghostFor(block.itemId);
         if (row === undefined || ghost === undefined) continue;
         const color = TIMELINE_TRACK_COLOR[row.kind];
-        ghost.style.cssText = `left:${block.start * pxPerFrame}px;top:${row.top}px;width:${Math.max(1, block.duration * pxPerFrame - 1)}px;height:${row.height}px;background:color-mix(in srgb, ${color} 55%, var(--card));`;
+        ghost.style.cssText = `left:${block.start * pxPerFrame}px;top:${row.top}px;width:${Math.max(CLIP_MIN_DRAW_PX, block.duration * pxPerFrame - 1)}px;height:${row.height}px;background:color-mix(in srgb, ${color} 55%, var(--card));`;
         if (!blocked) ghost.style.borderColor = color;
         ghost.dataset.blocked = String(blocked);
       }

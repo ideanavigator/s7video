@@ -19,6 +19,12 @@ import type { ResizeSide } from "./controllers/groupResize";
 import { ResizeController } from "./controllers/resizeController";
 import type { TimelineRow } from "./timelineModel";
 import { deleteOps, planGesture, splitOps, type TimelineGesture } from "./timelineEdits";
+import {
+  REFUSAL_NOTICE_MS,
+  SERVER_REFUSAL,
+  refusalSentence,
+  type RefusedDrop,
+} from "./timelineRefusals";
 import { TIMELINE_TRACK_GAP_PX, TIMELINE_TRACK_HEIGHTS_PX } from "./vendor/opencut/theme";
 
 export type EditApplyOutcome =
@@ -59,6 +65,8 @@ export interface TimelineEditorState {
   readonly selected: ReadonlySet<string>;
   /** The selection with its linked items: what an edit changes, and what is highlighted. */
   readonly highlighted: ReadonlySet<string>;
+  /** Why the last drop went back (S7V-106), until the next gesture or a few seconds pass. */
+  readonly refusal: string | null;
 }
 
 export interface TimelineEditorHost {
@@ -89,6 +97,8 @@ export interface TimelineEditor {
   readonly deleteSelection: (ripple: boolean) => void;
   /** Lets go of the chosen clips, as Escape does. */
   readonly clearSelection: () => void;
+  /** Takes down a refused drop's note: the next gesture has begun. */
+  readonly clearRefusal: () => void;
   readonly undo: () => void;
   readonly redo: () => void;
   readonly destroy: () => void;
@@ -98,13 +108,6 @@ export interface TimelineEditor {
 export const NUDGE_SETTLE_MS = 800;
 
 const EMPTY: ReadonlySet<string> = new Set();
-
-const MOVE_REFUSED: Record<string, string> = {
-  overlap: "That spot overlaps another clip, so the clip went back.",
-  "other-kind": "Clips can only move to a track of the same kind.",
-  locked: "That track is locked.",
-  missing: "That clip is no longer in the edit.",
-};
 
 /** A press this close to a clip's edge trims it, handle or not. */
 const EDGE_GRAB_PX = 6;
@@ -143,7 +146,8 @@ export function createTimelineEditor(host: TimelineEditorHost): TimelineEditor {
   /** A preview stays up until the edit it was sent for arrives, so the clip never jumps back. */
   let clearAtRevision: number | null = null;
   let actions: TimelineEditActions | null = null;
-  let state: TimelineEditorState = { selected: EMPTY, highlighted: EMPTY };
+  let state: TimelineEditorState = { selected: EMPTY, highlighted: EMPTY, refusal: null };
+  let refusalTimer: ReturnType<typeof setTimeout> | null = null;
   let lanes: HTMLDivElement | null = null;
   let lanesTop = 0;
   let announcer: HTMLElement | null = null;
@@ -162,9 +166,32 @@ export function createTimelineEditor(host: TimelineEditorHost): TimelineEditor {
 
   const setSelection = (selected: ReadonlySet<string>) => {
     if (selected === state.selected) return;
-    state = { selected, highlighted: withLinkedItems(rows, selected) };
+    state = { ...state, selected, highlighted: withLinkedItems(rows, selected) };
     emit();
   };
+
+  const clearRefusal = () => {
+    if (refusalTimer !== null) clearTimeout(refusalTimer);
+    refusalTimer = null;
+    if (state.refusal === null) return;
+    state = { ...state, refusal: null };
+    emit();
+  };
+
+  /** A refused drop: the clip is back, its block flashes, and a note says why (rule 9). */
+  const refuse = (itemIds: ReadonlyArray<string>, message: string) => {
+    preview.clear();
+    preview.flashBlocked(itemIds);
+    if (refusalTimer !== null) clearTimeout(refusalTimer);
+    refusalTimer = setTimeout(clearRefusal, REFUSAL_NOTICE_MS);
+    state = { ...state, refusal: message };
+    emit();
+  };
+
+  const dropOf = (
+    blocks: ReadonlyArray<{ readonly itemId: string; readonly start: number }>,
+    itemId: string | undefined,
+  ): RefusedDrop | undefined => blocks.find((block) => block.itemId === itemId);
 
   const announce = (message: string) => {
     if (announcer !== null) announcer.textContent = message;
@@ -217,10 +244,11 @@ export function createTimelineEditor(host: TimelineEditorHost): TimelineEditor {
     },
     discardPreview: () => preview.clear(),
     commitMove: (gesture) => commit(gesture),
-    refuseMove: (itemIds, result) => {
-      preview.flashBlocked(itemIds);
-      announce(MOVE_REFUSED[result.refused ?? "overlap"]!);
-    },
+    refuseMove: (itemIds, result, anchorItemId) =>
+      refuse(
+        itemIds,
+        refusalSentence(rows, result.refused ?? "overlap", dropOf(result.moves, anchorItemId), fps),
+      ),
   });
 
   const resize: ResizeController = new ResizeController({
@@ -267,9 +295,8 @@ export function createTimelineEditor(host: TimelineEditorHost): TimelineEditor {
         actions.notify({ kind: "changed-elsewhere" });
         break;
       case "refused":
-        preview.clear();
-        preview.flashBlocked(itemIds);
-        announce(outcome.message);
+        // The server's own reason names ids and frames; the note says it plainly.
+        refuse(itemIds, SERVER_REFUSAL);
         break;
       case "failed":
         preview.clear();
@@ -288,9 +315,10 @@ export function createTimelineEditor(host: TimelineEditorHost): TimelineEditor {
     whenSettled(() => {
       const planned = planGesture(rows, gesture);
       if (planned.refused !== null) {
-        preview.clear();
-        preview.flashBlocked(gesture.itemIds);
-        announce(MOVE_REFUSED[planned.refused]!);
+        refuse(
+          gesture.itemIds,
+          refusalSentence(rows, planned.refused, dropOf(planned.blocks, gesture.itemIds[0]), fps),
+        );
         return;
       }
       if (planned.ops.length === 0) {
@@ -510,7 +538,7 @@ export function createTimelineEditor(host: TimelineEditorHost): TimelineEditor {
           highlighted.size === state.highlighted.size &&
           [...highlighted].every((id) => state.highlighted.has(id));
         if (!same) {
-          state = { selected: state.selected, highlighted };
+          state = { ...state, highlighted };
           emit();
         }
       }
@@ -538,6 +566,8 @@ export function createTimelineEditor(host: TimelineEditorHost): TimelineEditor {
       announcer = next;
     },
     onKeyDown: (event) => {
+      // Any key on the timeline is the next gesture: the refused drop's note goes.
+      clearRefusal();
       const command = event.metaKey || event.ctrlKey;
       if (command && !event.altKey && event.key.toLowerCase() === "z") {
         event.preventDefault();
@@ -576,9 +606,11 @@ export function createTimelineEditor(host: TimelineEditorHost): TimelineEditor {
     split,
     deleteSelection,
     clearSelection: () => setSelection(EMPTY),
+    clearRefusal,
     undo: () => void step("undo"),
     redo: () => void step("redo"),
     destroy: () => {
+      clearRefusal();
       discardNudge();
       element.destroy();
       resize.destroy();

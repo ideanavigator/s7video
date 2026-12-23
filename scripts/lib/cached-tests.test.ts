@@ -6,7 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { cachedTestTasks, matchesTestPath } from "./cached-tests.ts";
+import { cachedTestTasks, isCachedTestFile, matchesTestPath } from "./cached-tests.ts";
 
 describe("cachedTestTasks", () => {
   it("selects every test for a checkout-root path", () => {
@@ -20,6 +20,14 @@ describe("cachedTestTasks", () => {
     }
     expect(matchesTestPath("apps/server/src/auth/utils.test.ts", ["apps/server"])).toBe(true);
     expect(matchesTestPath("apps/server-other/a.test.ts", ["apps/server"])).toBe(false);
+  });
+  it("leaves the Playwright specs under e2e/ to pnpm e2e", () => {
+    expect(isCachedTestFile("e2e/network-log.spec.ts")).toBe(false);
+    expect(isCachedTestFile("e2e/ux/foundations-ux.spec.ts")).toBe(false);
+    expect(isCachedTestFile("e2e/support/networkLog.test.ts")).toBe(true);
+    expect(isCachedTestFile("apps/web/src/a.spec.ts")).toBe(true);
+    expect(isCachedTestFile(".repos/x/a.test.ts")).toBe(false);
+    expect(isCachedTestFile("e2e/support/test.ts")).toBe(false);
   });
   it("keeps a file's cache task stable when unrelated tests are added", () => {
     const first = cachedTestTasks(JSON.stringify({ files: ["src/b.test.ts"], groupSize: 1 }));

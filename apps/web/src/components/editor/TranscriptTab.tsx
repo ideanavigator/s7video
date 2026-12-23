@@ -11,6 +11,7 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import type {
   EditDocument,
   EditOp,
+  EnvironmentId,
   ScopedProjectRef,
   TranscribeModel,
   TranscribeModelsStatus,
@@ -18,6 +19,8 @@ import type {
 import { keptSpansOf, type WordEdit } from "@t3tools/shared/editWordCuts";
 import { AudioLinesIcon, FileTextIcon, TriangleAlertIcon } from "lucide-react";
 import {
+  createContext,
+  use,
   useEffect,
   useId,
   useRef,
@@ -34,8 +37,12 @@ import {
   requestPlayerSeek,
   subscribePlayerFrame,
   useMediaTranscript,
+  useSpeechModelRequests,
+  useSpeechModelStatus,
   useTranscriptionJobs,
 } from "../../editor/editStore";
+import { MediaProgressBar } from "./MediaProgressBar";
+import { TabMessage } from "./TabMessage";
 import {
   buildTranscriptModel,
   samePlayback,
@@ -51,7 +58,6 @@ import {
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { Spinner } from "../ui/spinner";
 import { type FoundModel, ModelDownloadDialog } from "./ModelDownloadDialog";
 import { createTranscriptMarks, type TranscriptMarks } from "./transcriptMarks";
@@ -81,27 +87,54 @@ export interface TranscriptTabProps {
   readonly playback: TranscriptPlayback | null;
   /** Present when the words can be edited: the edit plays, and no clip or version is previewed. */
   readonly editing?: TranscriptEditing | undefined;
+  /** Whether the tab is on screen; a clip without words then asks for the speech model. */
+  readonly open?: boolean | undefined;
 }
 
 function Message(props: {
   readonly icon: React.ReactNode;
   readonly title: string;
-  readonly description: string;
+  readonly description: React.ReactNode;
   readonly children?: React.ReactNode;
 }) {
-  return (
-    <Empty>
-      <EmptyHeader>
-        <EmptyMedia variant="icon">{props.icon}</EmptyMedia>
-        <EmptyTitle>{props.title}</EmptyTitle>
-        <EmptyDescription>{props.description}</EmptyDescription>
-      </EmptyHeader>
-      {props.children}
-    </Empty>
-  );
+  return <TabMessage {...props} />;
 }
 
 /** "Not transcribed yet", Transcribe, its progress, and the one-time model question. */
+const TRANSCRIPT_EMPTY_HINT = 'Say "transcribe my video" or press Transcribe.';
+
+/**
+ * Whether this opening of the Transcript tab has decided about the speech model. The Editor holds
+ * it, so swapping one transcript view for another (one clip to several) isn't a new opening.
+ */
+export const TranscriptAskMark = createContext<{ current: boolean } | null>(null);
+
+/**
+ * Opening Transcript on a clip with no words is an action that needs the speech model, so the
+ * Editor's one-line notice offers it (S7V-105). Decided once per opening, on the first clip that
+ * has loaded: playback crossing into another clip without words is not an action.
+ */
+function useAskForSpeechModelOnOpen(
+  environmentId: EnvironmentId,
+  open: boolean,
+  clip: "loading" | "no-words" | "other",
+) {
+  const modelStatus = useSpeechModelStatus(environmentId);
+  const needsModel = modelStatus === null ? null : !anySpeechModelReady(modelStatus);
+  const local = useRef(false);
+  const decided = use(TranscriptAskMark) ?? local;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the speech-model request store once per opening of the tab, after the clip and the model status have loaded
+  useEffect(() => {
+    if (!open) {
+      decided.current = false;
+      return;
+    }
+    if (decided.current || clip === "loading" || needsModel === null) return;
+    decided.current = true;
+    if (needsModel && clip === "no-words") useSpeechModelRequests.getState().request(environmentId);
+  }, [open, clip, needsModel, environmentId, decided]);
+}
+
 function TranscribePrompt(props: {
   readonly projectRef: ScopedProjectRef;
   readonly mediaId: string;
@@ -171,34 +204,26 @@ function TranscribePrompt(props: {
           title="Transcribing…"
           description="Listening to the clip on this Mac. The words appear here when it's done."
         >
-          <div className="flex w-full max-w-60 items-center gap-2">
-            <div
-              role="progressbar"
-              aria-label="Transcription"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={progress}
-              className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted"
-            >
-              <div className="h-full bg-primary" style={{ width: `${progress}%` }} />
-            </div>
-            <span className="text-xs text-muted-foreground tabular-nums">{progress}%</span>
-          </div>
+          <MediaProgressBar label="Transcription" percent={progress} />
+          <span className="text-xs text-muted-foreground tabular-nums">{progress}%</span>
         </Message>
       ) : (
         <Message
           icon={<FileTextIcon />}
-          title="Not transcribed yet"
-          description="Transcribe the clip to read what was said and jump to any word."
+          title="Not transcribed yet."
+          description={
+            failure === null ? (
+              TRANSCRIPT_EMPTY_HINT
+            ) : (
+              <span role="alert" className="text-destructive-foreground">
+                {failure}
+              </span>
+            )
+          }
         >
           <Button size="sm" variant="outline" onClick={() => void transcribe()}>
             Transcribe
           </Button>
-          {failure === null ? null : (
-            <p role="alert" className="text-destructive-foreground text-sm">
-              {failure}
-            </p>
-          )}
         </Message>
       )}
       {asking === null ? null : (
@@ -210,6 +235,7 @@ function TranscribePrompt(props: {
           onUse={(found) => void downloadModel(found.model, found.reuse)}
           hideFound={model.reuseRefused}
           onCancelDownload={model.cancel}
+          onClose={() => setAsking(null)}
           onDismiss={() => {
             setAsking(null);
             void model.notNow();
@@ -221,7 +247,7 @@ function TranscribePrompt(props: {
 }
 
 const WORD_CLASS =
-  "cursor-pointer rounded-sm px-0.5 hover:bg-accent data-[selected]:bg-primary/30 data-[selected]:text-foreground data-[selected]:ring-1 data-[selected]:ring-primary data-[selected]:ring-inset data-[selected]:data-[current]:bg-primary/30 data-[selected]:data-[removed]:text-foreground data-[removed]:text-muted-foreground data-[removed]:line-through data-[current]:bg-primary/20 data-[current]:text-foreground group-focus-visible/transcript:data-[active]:ring-2 group-focus-visible/transcript:data-[active]:ring-ring group-focus-visible/transcript:data-[active]:ring-inset";
+  "cursor-pointer rounded-sm px-0.5 hover:bg-accent data-[selected]:bg-primary/30 data-[selected]:text-foreground data-[selected]:data-[current]:bg-primary/30 data-[selected]:data-[removed]:text-foreground data-[removed]:text-muted-foreground data-[removed]:line-through data-[current]:bg-primary/20 data-[current]:text-foreground group-focus-visible/transcript:data-[active]:ring-2 group-focus-visible/transcript:data-[active]:ring-ring group-focus-visible/transcript:data-[active]:ring-inset";
 
 function Row(props: {
   readonly row: TranscriptRow;
@@ -644,6 +670,17 @@ function TranscriptWords(props: {
 export function TranscriptTab(props: TranscriptTabProps) {
   const { projectRef, mediaId, editing } = props;
   const state = useMediaTranscript(projectRef, mediaId);
+  useAskForSpeechModelOnOpen(
+    projectRef.environmentId,
+    props.open ?? true,
+    mediaId === null || mediaId === ""
+      ? "other"
+      : state._tag === "loading"
+        ? "loading"
+        : state._tag === "ready" && state.transcript === null
+          ? "no-words"
+          : "other",
+  );
   // Kept while the frames played stay the same, so the model and its rows are not rebuilt.
   const [playback, setPlayback] = useState(props.playback);
   if (!samePlayback(playback, props.playback)) setPlayback(props.playback);
@@ -651,7 +688,7 @@ export function TranscriptTab(props: TranscriptTabProps) {
     return (
       <Message
         icon={<FileTextIcon />}
-        title="No clip yet"
+        title="No clip yet."
         description="Add a clip to read what was said, word by word."
       />
     );
@@ -671,7 +708,7 @@ export function TranscriptTab(props: TranscriptTabProps) {
       return (
         <Message
           icon={<TriangleAlertIcon />}
-          title="Transcript unavailable"
+          title="Transcript unavailable."
           description={state.message}
         />
       );
@@ -684,7 +721,7 @@ export function TranscriptTab(props: TranscriptTabProps) {
     return (
       <Message
         icon={<AudioLinesIcon />}
-        title="No speech found"
+        title="No speech found."
         description="The clip was transcribed, and nobody speaks in it."
       />
     );

@@ -258,6 +258,23 @@ describe("brand-check", () => {
     expect(messages).toContainEqual(
       expect.stringMatching(/^text on surface has contrast .*WCAG AA needs 4\.5:1$/),
     );
+    const paleSwatch = {
+      ...BRAND.theme.light,
+      project: BRAND.theme.light.project.map((colour, index) => (index === 2 ? "#f4f4f5" : colour)),
+    };
+    expect(checkThemeContrast("theme", paleSwatch).map(({ message }) => message)).toContainEqual(
+      expect.stringMatching(/^project\[2\] on sidebar has contrast .*WCAG AA needs 3:1$/),
+    );
+    // Orange and red read as one colour in a 12 px square.
+    const twins = {
+      ...BRAND.theme.light,
+      project: BRAND.theme.light.project.map((colour, index) => (index === 7 ? "#dc2626" : colour)),
+    };
+    expect(checkThemeContrast("theme", twins).map(({ message }) => message)).toContainEqual(
+      expect.stringMatching(/^project\[0\] and project\[7\] are 0\.060 apart in OKLab/),
+    );
+    expect(checkThemeContrast("theme", BRAND.theme.light)).toEqual([]);
+    expect(checkThemeContrast("theme", BRAND.theme.dark)).toEqual([]);
   });
 
   it("fails on an empty URL, a missing icon and an unlicensed font", () => {

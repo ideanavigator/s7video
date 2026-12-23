@@ -839,7 +839,7 @@ describe("EditDocumentService", () => {
           writeOutside(root, outside);
           const error = yield* edits.read(projectId).pipe(Effect.flip);
           assert.strictEqual(error.reason, "outside-change-refused");
-          assert.include(error.explanation, "not added through Assets or chat");
+          assert.include(error.explanation, "not added through Media or chat");
           assert.strictEqual(readEdit(root), accepted);
           assert.deepEqual(historyLog(root), logBefore);
           assert.deepEqual(

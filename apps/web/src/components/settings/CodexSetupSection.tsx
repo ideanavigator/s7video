@@ -101,6 +101,11 @@ interface CodexSetupSectionProps {
   readonly displayName?: string | undefined;
   readonly onAutoStartConsumed?: () => void;
   readonly onSignInCancelled?: (() => void) | undefined;
+  /**
+   * s7video's set-up (S7V-147): plain words for an editor, and "Use existing CLI" moves to the
+   * set-up's Advanced section instead of this card.
+   */
+  readonly editorWording?: boolean;
 }
 
 export function CodexSetupSection(props: CodexSetupSectionProps) {
@@ -134,15 +139,21 @@ export function CodexSetupSection(props: CodexSetupSectionProps) {
                 />
                 .
               </>
+            ) : props.editorWording ? (
+              "Signed in."
             ) : (
               "Connected with your Codex CLI."
             )
           ) : existingChecking ? (
-            "Checking your Codex CLI..."
-          ) : props.provider?.installed ? (
+            props.editorWording ? (
+              "Checking..."
+            ) : (
+              "Checking your Codex CLI..."
+            )
+          ) : props.provider?.installed && !props.editorWording ? (
             existingSummary.headline
           ) : (
-            "Code with your ChatGPT subscription."
+            idleDescription(props.editorWording)
           )
         }
         control={
@@ -171,7 +182,7 @@ export function CodexSetupSection(props: CodexSetupSectionProps) {
           )
         }
         secondaryControl={
-          !existingAuthenticated && !existingReady && !existingChecking ? (
+          !existingAuthenticated && !existingReady && !existingChecking && !props.editorWording ? (
             <Button size="sm" variant="ghost-muted" onClick={() => props.onModeChange("existing")}>
               Use existing CLI
             </Button>
@@ -201,6 +212,7 @@ export function CodexSetupSection(props: CodexSetupSectionProps) {
       <ManagedCodexSetup
         key={`${props.environmentId}:${props.instanceId}`}
         {...props}
+        allowExistingCli={props.editorWording !== true}
         autoStart={requested || props.autoStart === true}
         onAutoStartConsumed={() => {
           setRequested(false);
@@ -261,11 +273,13 @@ function ManagedCodexSetup({
   presentation,
   displayName,
   onSignInCancelled,
+  editorWording,
 }: CodexSetupSectionProps & {
   readonly autoStart: boolean;
   readonly onAutoStartConsumed: () => void;
   readonly allowExistingCli?: boolean;
 }) {
+  const words = editorWording ? EDITOR_WORDS : T3_WORDS;
   const target = { environmentId, input: { instanceId } };
   const authQuery = useEnvironmentQuery(serverEnvironment.providerAuthState(target));
   const installQuery = useEnvironmentQuery(serverEnvironment.providerInstallState(target));
@@ -386,14 +400,16 @@ function ManagedCodexSetup({
       if (result._tag === "Failure") {
         if (!isAtomCommandInterrupted(result)) {
           const failure = squashAtomCommandFailure(result);
-          setError(failure instanceof Error ? failure.message : "Codex setup failed. Try again.");
+          setError(
+            editorWording || !(failure instanceof Error) ? words.setupFailed : failure.message,
+          );
         }
       } else {
         succeeded = true;
         onSuccess?.(result.value);
       }
     } catch {
-      setError("Codex setup failed. Try again.");
+      setError(words.setupFailed);
     }
     pendingRef.current = false;
     setPending(false);
@@ -433,7 +449,9 @@ function ManagedCodexSetup({
   ) {
     setError(
       handoffQuery.data?.phase === "auth"
-        ? (handoffQuery.data.state.message ?? "ChatGPT sign-in could not finish. Try again.")
+        ? editorWording
+          ? EDITOR_SIGN_IN_FAILED
+          : (handoffQuery.data.state.message ?? "ChatGPT sign-in could not finish. Try again.")
         : "ChatGPT sign-in on the primary environment was interrupted. Try again.",
     );
     setHandoff(null);
@@ -471,9 +489,8 @@ function ManagedCodexSetup({
         await ensureLocalApi().shell.openExternal(authorizationUrl);
       }
     } catch {
-      setError(
-        "Could not finish sign-in on this computer. Try again or paste the redirect URL below.",
-      );
+      setError(words.handBackFailed);
+      if (editorWording) setCallbackHelpOpen(true);
     }
   };
 
@@ -599,17 +616,20 @@ function ManagedCodexSetup({
     };
   }, [clientCallback, url]);
 
+  // Set-up says one plain line for every install step but the download's progress.
   const runtimeDescription =
-    installation?.phase === "downloading"
-      ? `Downloading ${(installation.downloadedBytes / 1_000_000).toFixed(1)}${installation.totalBytes === null ? "" : ` of ${(installation.totalBytes / 1_000_000).toFixed(1)}`} MB.`
-      : installation?.phase === "extracting"
-        ? "Installing Codex."
-        : installation?.phase === "verifying"
-          ? "Checking Codex."
-          : installed
-            ? `${installation?.source === "local" ? "Using your installed Codex" : `Managed by ${BRAND.app.productName}`}${installation?.installedVersion ? ` · v${installation.installedVersion}` : ""}.`
-            : (installation?.message ??
-              `${BRAND.app.productName} downloads and manages Codex for you.`);
+    editorWording && installActive && installation?.phase !== "downloading"
+      ? words.installing
+      : installation?.phase === "downloading"
+        ? `Downloading ${(installation.downloadedBytes / 1_000_000).toFixed(1)}${installation.totalBytes === null ? "" : ` of ${(installation.totalBytes / 1_000_000).toFixed(1)}`} MB.`
+        : installation?.phase === "extracting"
+          ? words.installing
+          : installation?.phase === "verifying"
+            ? words.checking
+            : installed
+              ? `${installation?.source === "local" ? "Using your installed Codex" : `Managed by ${BRAND.app.productName}`}${installation?.installedVersion ? ` · v${installation.installedVersion}` : ""}.`
+              : (installation?.message ??
+                `${BRAND.app.productName} downloads and manages Codex for you.`);
   const accountDescription = finishingSignIn ? (
     "Finishing sign-in..."
   ) : installActive ? (
@@ -617,6 +637,8 @@ function ManagedCodexSetup({
   ) : authActive || auth?.phase === "failed" || auth?.phase === "cancelled" ? (
     auth?.phase === "waiting" && requestedAccountEmail ? (
       `Continue as ${requestedAccountEmail} on OpenAI.`
+    ) : editorWording ? (
+      editorSignInLine(auth?.phase, finishingSignIn)
     ) : (
       (auth?.message ?? "Finish signing in in your browser.")
     )
@@ -686,10 +708,7 @@ function ManagedCodexSetup({
   const callbackCompletion =
     !handoff && auth?.phase === "waiting" && url ? (
       <div className="flex w-full flex-col gap-3 text-xs leading-relaxed text-muted-foreground">
-        <p>
-          If sign-in doesn't return to {BRAND.app.productName}, paste the URL from the final
-          localhost page.
-        </p>
+        <p>{words.pasteHelp}</p>
         <form
           className="flex flex-col gap-2 sm:flex-row sm:items-center"
           onSubmit={(event) => {
@@ -709,10 +728,10 @@ function ManagedCodexSetup({
         >
           <div className="min-w-0 flex-1">
             <Input
-              aria-label="ChatGPT sign-in redirect URL"
+              aria-label={words.pasteLabel}
               type="password"
               autoComplete="off"
-              placeholder="Paste the URL from the sign-in tab"
+              placeholder={words.pastePlaceholder}
               value={callbackUrl}
               maxLength={16_384}
               disabled={pending || readOnly}
@@ -788,16 +807,20 @@ function ManagedCodexSetup({
   );
 
   const logoutWarning =
-    auth?.phase === "idle" && auth.message?.startsWith("Signed out locally.") ? auth.message : null;
+    !editorWording && auth?.phase === "idle" && auth.message?.startsWith("Signed out locally.")
+      ? auth.message
+      : null;
 
   if (presentation === "onboarding") {
     const setupError =
       logoutWarning ??
       error ??
       (authQuery.error || installQuery.error
-        ? "Could not read setup status. Reconnect and try again."
+        ? words.statusUnreadable
         : installation?.phase === "failed"
-          ? installation.message
+          ? editorWording
+            ? EDITOR_INSTALL_FAILED
+            : installation.message
           : null);
     return (
       <>
@@ -838,7 +861,7 @@ function ManagedCodexSetup({
             ) : authActive || auth?.phase === "failed" || auth?.phase === "cancelled" ? (
               accountDescription
             ) : (
-              "Code with your ChatGPT subscription."
+              idleDescription(editorWording)
             )
           }
           control={
@@ -913,7 +936,7 @@ function ManagedCodexSetup({
         >
           {needsManualCallback ? callbackFallback : callbackHelpContent}
           {setupError ? (
-            <p role="alert" className="text-xs text-destructive">
+            <p role="alert" className="text-xs text-destructive-foreground">
               {setupError}
             </p>
           ) : null}
@@ -1124,6 +1147,44 @@ export function CodexManagedRuntimeFields({
     </>
   );
 }
+
+/** T3 Code's own words, and the plain ones s7video's set-up shows editors (S7V-147, AC-8). */
+const T3_WORDS = {
+  setupFailed: "Codex setup failed. Try again.",
+  handBackFailed:
+    "Could not finish sign-in on this computer. Try again or paste the redirect URL below.",
+  installing: "Installing Codex.",
+  checking: "Checking Codex.",
+  pasteHelp: `If sign-in doesn't return to ${BRAND.app.productName}, paste the URL from the final localhost page.`,
+  pasteLabel: "ChatGPT sign-in redirect URL",
+  pastePlaceholder: "Paste the URL from the sign-in tab",
+  statusUnreadable: "Could not read setup status. Reconnect and try again.",
+};
+const EDITOR_WORDS: typeof T3_WORDS = {
+  setupFailed: "ChatGPT couldn't be set up. Try again.",
+  handBackFailed: "Couldn't finish signing in. Try again, or paste the address from your browser.",
+  installing: "Getting ChatGPT ready… this takes about a minute.",
+  checking: "Getting ChatGPT ready… this takes about a minute.",
+  pasteHelp: `If your browser doesn't come back to ${BRAND.app.productName}, copy the address of the last page it showed and paste it here.`,
+  pasteLabel: "Address from your browser",
+  pastePlaceholder: "Paste the address",
+  statusUnreadable: "Couldn't check your sign-in. Try again.",
+};
+
+/** The server's install and sign-in sentences name Codex and its parts, so set-up says these. */
+const EDITOR_INSTALL_FAILED = "ChatGPT couldn't be set up. Check your connection and try again.";
+const EDITOR_SIGN_IN_FAILED = "Sign-in didn't finish. Try again.";
+const editorSignInLine = (phase: string | undefined, finishing: boolean) =>
+  phase === "failed"
+    ? EDITOR_SIGN_IN_FAILED
+    : phase === "cancelled"
+      ? idleDescription(true)
+      : finishing || phase === "verifying" || phase === "succeeded"
+        ? "Checking your sign-in…"
+        : "Finish signing in in your browser.";
+
+const idleDescription = (editorWording: boolean | undefined) =>
+  editorWording ? "Sign in once in your browser." : "Code with your ChatGPT subscription.";
 
 function CodexSignInDescription({
   label = "Complete sign-in in your browser.",

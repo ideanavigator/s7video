@@ -75,9 +75,7 @@ describe("AssetsTab", () => {
   it("explains how to add clips when the project has none", async () => {
     const { screen: rendering } = renderList({});
     await using screen = await rendering;
-    await expect
-      .element(screen.getByText("Drop clips here or Add media.", { exact: false }))
-      .toBeVisible();
+    await expect.element(screen.getByText("Drop a video here or into the chat.")).toBeVisible();
     expect(screen.getByText(BROWSER_ADD_MEDIA_HINT).query()).toBeNull();
     // "Add media" is the Editor's, in its tab bar (S7V-122).
     expect(screen.getByRole("button", { name: "Add media" }).query()).toBeNull();
@@ -86,9 +84,10 @@ describe("AssetsTab", () => {
   it("says the browser hint once, and offers no drop, without the desktop app", async () => {
     const { screen: rendering } = renderList({ canAddFiles: false });
     await using screen = await rendering;
-    await expect.element(screen.getByText(BROWSER_ADD_MEDIA_HINT)).toBeVisible();
-    expect(screen.getByText(BROWSER_ADD_MEDIA_HINT).elements()).toHaveLength(1);
-    expect(screen.getByText("Drop clips here", { exact: false }).query()).toBeNull();
+    // S7V-105: the empty state names where a video goes in the browser build.
+    await expect.element(screen.getByText("Drop a video into the chat.")).toBeVisible();
+    expect(screen.getByText("Drop a video into the chat.").elements()).toHaveLength(1);
+    expect(screen.getByText("Drop a video here", { exact: false }).query()).toBeNull();
   });
 
   // S7V-122: no title, button or hint line over the clips, and no padding above them, so the
@@ -122,7 +121,7 @@ describe("AssetsTab", () => {
           storage: "copy",
           location: "assets/whoosh.wav",
           sizeBytes: 200_000,
-          durationFrames: 60,
+          durationFrames: 21,
           hasVideo: false,
           hasThumbnail: false,
           width: undefined as never,
@@ -132,15 +131,32 @@ describe("AssetsTab", () => {
     });
     await using screen = await rendering;
     const big = screen.getByRole("listitem", {
-      name: "big4k.mp4, length 2 minutes 40 seconds, ready",
+      name: "big4k.mp4, length 2 minutes 40 seconds, uses the original file, ready",
     });
     await expect.element(big).toBeVisible();
     await expect.element(big.getByText("2:40 · 3840×2160 · 2.1 GB")).toBeVisible();
-    await expect.element(big.getByText("Linked")).toBeVisible();
-    // Audio has no frame rate of its own; it counts at the edit's rate.
-    const sound = screen.getByRole("listitem", { name: "whoosh.wav, length 2 seconds, ready" });
-    await expect.element(sound.getByText("0:02 · 195 KB")).toBeVisible();
-    await expect.element(sound.getByText("Copy")).toBeVisible();
+    // Audio has no frame rate of its own; it counts at the edit's rate. Under 10 s it shows tenths
+    // (S7V-104).
+    const sound = screen.getByRole("listitem", {
+      name: "whoosh.wav, length 0.7 seconds, copied into this project, ready",
+    });
+    await expect.element(sound.getByText("0.7 s · 195 KB")).toBeVisible();
+    // How each is kept is an icon that says so on hover, not a badge that reads as a button.
+    expect(screen.getByText(/^(Copy|Linked)$/u).query()).toBeNull();
+    expect(screen.getByRole("button", { name: /copy|link|original/iu }).query()).toBeNull();
+    const tooltip = () =>
+      window.document.querySelector("[data-slot=tooltip-popup]")?.textContent ?? null;
+    for (const [row, storage, words] of [
+      [big, "reference", "Uses the original file"],
+      [sound, "copy", "Copied into this project"],
+    ] as const) {
+      const icon = row.element().querySelector<HTMLElement>(`[data-storage=${storage}]`)!;
+      expect(icon.querySelector("svg")).not.toBeNull();
+      await userEvent.hover(icon);
+      await expect.poll(tooltip).toBe(words);
+      await userEvent.unhover(icon);
+      await expect.poll(tooltip).toBeNull();
+    }
   });
 
   it("shows a preparing preview, a failed preview and a copy in progress", async () => {
@@ -159,8 +175,30 @@ describe("AssetsTab", () => {
       .toBeVisible();
     await expect.element(screen.getByText("Preparing preview 42%")).toBeVisible();
     await expect.element(screen.getByText("Preview failed")).toBeVisible();
-    await expect.element(screen.getByRole("status").getByText("Copying cam.mov")).toBeVisible();
+    await expect.element(screen.getByRole("listitem").getByText("Adding cam.mov")).toBeVisible();
     await expect.element(screen.getByText("40%")).toBeVisible();
+  });
+
+  it("shows a sent clip once added, in a room of one row that first held its progress (S7V-105)", async () => {
+    const props: AssetsListProps = {
+      state: ready([], [{ key: "attachment-a1", label: "beach.mp4", progress: 0 }]),
+      renderThumbnail: () => <span>thumb</span>,
+      canAddFiles: false,
+      onDropFiles: vi.fn(),
+      onOpen: vi.fn(),
+      onRelink: vi.fn(),
+      onRemove: vi.fn(),
+    };
+    const oneRow = document.createElement("div");
+    oneRow.style.height = "62px";
+    oneRow.style.width = "640px";
+    await using screen = await render(<AssetsList {...props} />, {
+      container: oneRow,
+      router: false,
+    });
+    await expect.element(screen.getByText("Adding beach.mp4")).toBeVisible();
+    await screen.rerender(<AssetsList {...props} state={ready([asset({ id: "beach" })])} />);
+    await expect.element(screen.getByRole("listitem", { name: /^beach\.mp4, / })).toBeVisible();
   });
 
   it("marks a moved original as missing with a Relink action", async () => {
@@ -192,7 +230,7 @@ describe("AssetsTab", () => {
     const file = new File(["x"], "clip.mp4", { type: "video/mp4" });
     const transfer = new DataTransfer();
     transfer.items.add(file);
-    const target = screen.getByText("No clips yet").element();
+    const target = screen.getByText("No clips yet.").element();
     await act(() => {
       target.dispatchEvent(
         new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: transfer }),

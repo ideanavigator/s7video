@@ -13,10 +13,14 @@ import {
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 
+import { titleNamesAttachment, videoThreadTitleText } from "@t3tools/shared/videoThreadTitle";
+
+import { isVideoProjectFolder } from "../edit/EditProjectLayout.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import type { OrchestratorV2Error } from "./Orchestrator.ts";
@@ -50,6 +54,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const textGeneration = yield* TextGeneration.TextGeneration;
+  const isVideoProject = isVideoProjectFolder(yield* FileSystem.FileSystem);
 
   const complete = (input: {
     readonly threadId: ThreadId;
@@ -148,6 +153,15 @@ const make = Effect.gen(function* () {
           projection.messages.filter((message) => !message.streaming),
         );
       }
+      // S7V-103: a video project's chat is named from the prompt's words, never a clip's name.
+      const videoProject = yield* isVideoProject(project.value.workspaceRoot);
+      const attachmentNames = context.attachments.map((attachment) => attachment.name);
+      if (videoProject) {
+        context = {
+          message: videoThreadTitleText(context.message, attachmentNames),
+          attachments: [],
+        };
+      }
       if (context.message.length === 0 && context.attachments.length === 0) {
         return { type: "complete" as const };
       }
@@ -171,6 +185,7 @@ const make = Effect.gen(function* () {
       });
       const generatedTitle = result.title.trim();
       return generatedTitle === "New thread" ||
+        (videoProject && titleNamesAttachment(generatedTitle, attachmentNames)) ||
         (input.kind.type === "regenerate" && generatedTitle === projection.thread.title.trim())
         ? { type: "complete" as const }
         : { type: "complete" as const, title: result.title };

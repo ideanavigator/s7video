@@ -10,6 +10,8 @@ import { startTransition, useEffect, useLayoutEffect, useState, useSyncExternalS
 
 import type { PlayerFramePlan } from "../../../editor/editPlayback";
 import { useStableCallback } from "../../../hooks/useStableCallback";
+import { Kbd } from "../../ui/kbd";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
 import { formatTimecode, framesPerSecondRounded } from "./mediaTime";
 import { createTimelineController } from "./timelineController";
 import { createTimelineEditor, type TimelineEditActions } from "./timelineEditor";
@@ -19,6 +21,7 @@ import { type TimelinePin, TimelinePins } from "./TimelinePins";
 import { TimelineRuler } from "./TimelineRuler";
 import { TimelineToolbar } from "./TimelineToolbar";
 import { TimelineTrack } from "./TimelineTrack";
+import { EditorPhraseChip } from "../EditorPhraseChip";
 import {
   TIMELINE_RULER_HEIGHT_PX,
   TIMELINE_TRACK_COLOR,
@@ -180,8 +183,9 @@ export function Timeline(props: {
       <div className="flex h-full flex-col">
         {toolbar}
         {announcer}
-        <div className="flex min-h-0 flex-1 items-center justify-center text-sm text-muted-foreground">
-          Your edit will appear here
+        <div className="flex min-h-0 flex-1 flex-wrap items-center justify-center gap-2 px-3 text-center text-sm text-muted-foreground">
+          <span>Drop a clip, or say "put my video on the timeline".</span>
+          <EditorPhraseChip phrase="Put my video on the timeline" />
         </div>
       </div>
     );
@@ -189,104 +193,158 @@ export function Timeline(props: {
 
   return (
     <TimelineViewContext value={controller}>
-      <div className="flex h-full min-h-0 flex-col">
+      <div
+        className="relative flex h-full min-h-0 flex-col"
+        // Any press on the timeline, ruler and toolbar included, is the next gesture (S7V-106).
+        onPointerDownCapture={editor.clearRefusal}
+      >
         {toolbar}
         {announcer}
-        <div
-          ref={attachScroller}
-          role="group"
-          aria-label="Timeline tracks"
-          tabIndex={-1}
-          data-testid="timeline-scroller"
-          data-px-per-frame={snapshot.pxPerFrame}
-          className="relative min-h-0 flex-1 overflow-auto overscroll-contain bg-background outline-none select-none [contain:strict]"
-        >
+        <div className="relative flex min-h-0 flex-1 flex-col">
           <div
-            ref={attachContent}
-            className="relative overflow-clip"
-            style={{ height: totalHeight }}
+            ref={attachScroller}
+            role="group"
+            aria-label="Timeline tracks"
+            aria-keyshortcuts="T"
+            // A Tab stop, and T from anywhere in the Editor (S7V-104): the timeline's keys work here.
+            tabIndex={0}
+            data-testid="timeline-scroller"
+            data-px-per-frame={snapshot.pxPerFrame}
+            className="peer relative min-h-0 flex-1 overflow-auto overscroll-contain bg-background outline-none select-none [contain:strict]"
           >
-            <div className="sticky top-0 z-20 flex bg-background">
-              <div
-                className="sticky left-0 z-30 shrink-0 border-r border-b bg-background"
-                style={{ width: LABELS_PX, height: TIMELINE_RULER_HEIGHT_PX }}
-              />
-              <div className="relative shrink-0">
-                <TimelineRuler
-                  fps={fps}
-                  pxPerFrame={snapshot.pxPerFrame}
-                  window={visible}
-                  durationFrames={model.durationFrames}
-                  attachSlider={attachSlider}
-                />
-                {props.pins === undefined ? null : (
-                  <TimelinePins {...props.pins} durationFrames={model.durationFrames} />
-                )}
-              </div>
-            </div>
-            <div className="flex">
-              <div
-                className="sticky left-0 z-30 flex shrink-0 flex-col border-r bg-background"
-                style={{
-                  width: LABELS_PX,
-                  gap: TIMELINE_TRACK_GAP_PX,
-                  paddingTop: TIMELINE_TRACK_GAP_PX,
-                }}
-              >
-                {model.rows.map((row) => (
-                  <div
-                    key={row.id}
-                    className="flex items-center gap-1.5 truncate px-2 text-xs text-muted-foreground"
-                    style={{ height: TIMELINE_TRACK_HEIGHTS_PX[row.kind] }}
-                  >
-                    <span
-                      aria-hidden
-                      className="size-2 shrink-0 rounded-xs"
-                      style={{ background: TIMELINE_TRACK_COLOR[row.kind] }}
-                    />
-                    <span className="truncate">{row.label}</span>
-                  </div>
-                ))}
-              </div>
-              <div
-                ref={attachLanes}
-                data-testid="timeline-lanes"
-                className="relative flex flex-1 flex-col"
-                style={{
-                  gap: TIMELINE_TRACK_GAP_PX,
-                  paddingTop: TIMELINE_TRACK_GAP_PX,
-                }}
-              >
+            <div
+              ref={attachContent}
+              className="relative overflow-clip"
+              style={{ height: totalHeight }}
+            >
+              <div className="sticky top-0 z-20 flex bg-background">
                 <div
-                  ref={attachPreview}
-                  aria-hidden
-                  data-testid="timeline-preview"
-                  className="pointer-events-none absolute inset-0 z-20"
+                  className="sticky left-0 z-30 shrink-0 border-r border-b bg-background"
+                  style={{ width: LABELS_PX, height: TIMELINE_RULER_HEIGHT_PX }}
                 />
-                {model.rows.map((row) => (
-                  <TimelineTrack
-                    key={row.id}
-                    row={row}
+                <div className="relative shrink-0">
+                  <TimelineRuler
                     fps={fps}
                     pxPerFrame={snapshot.pxPerFrame}
-                    detailScale={snapshot.detailScale}
                     window={visible}
                     durationFrames={model.durationFrames}
-                    environmentId={props.projectRef?.environmentId}
-                    projectId={props.projectRef?.projectId}
-                    mediaById={props.mediaById}
-                    highlighted={editorState.highlighted}
+                    attachSlider={attachSlider}
                   />
-                ))}
+                  {props.pins === undefined ? null : (
+                    <TimelinePins {...props.pins} durationFrames={model.durationFrames} />
+                  )}
+                </div>
               </div>
+              <div className="flex">
+                <div
+                  className="sticky left-0 z-30 flex shrink-0 flex-col border-r bg-background"
+                  style={{
+                    width: LABELS_PX,
+                    gap: TIMELINE_TRACK_GAP_PX,
+                    paddingTop: TIMELINE_TRACK_GAP_PX,
+                  }}
+                >
+                  {model.rows.map((row) => (
+                    <div
+                      key={row.id}
+                      className="flex items-center gap-1.5 truncate px-2 text-xs text-muted-foreground"
+                      style={{ height: TIMELINE_TRACK_HEIGHTS_PX[row.kind] }}
+                    >
+                      <span
+                        aria-hidden
+                        className="size-2 shrink-0 rounded-xs"
+                        style={{ background: TIMELINE_TRACK_COLOR[row.kind] }}
+                      />
+                      <span className="truncate">{row.label}</span>
+                    </div>
+                  ))}
+                </div>
+                <div
+                  ref={attachLanes}
+                  data-testid="timeline-lanes"
+                  className="relative flex flex-1 flex-col"
+                  style={{
+                    gap: TIMELINE_TRACK_GAP_PX,
+                    paddingTop: TIMELINE_TRACK_GAP_PX,
+                  }}
+                >
+                  <div
+                    ref={attachPreview}
+                    aria-hidden
+                    data-testid="timeline-preview"
+                    className="pointer-events-none absolute inset-0 z-20"
+                  />
+                  {model.rows.map((row) => (
+                    <TimelineTrack
+                      key={row.id}
+                      row={row}
+                      fps={fps}
+                      pxPerFrame={snapshot.pxPerFrame}
+                      detailScale={snapshot.detailScale}
+                      window={visible}
+                      durationFrames={model.durationFrames}
+                      environmentId={props.projectRef?.environmentId}
+                      projectId={props.projectRef?.projectId}
+                      mediaById={props.mediaById}
+                      highlighted={editorState.highlighted}
+                    />
+                  ))}
+                </div>
+              </div>
+              <div
+                ref={attachPlayhead}
+                aria-hidden
+                data-testid="timeline-playhead"
+                className="pointer-events-none absolute top-0 z-25 w-0.5 bg-foreground will-change-transform"
+                style={{ left: LABELS_PX - 1, height: totalHeight }}
+              />
             </div>
-            <div
-              ref={attachPlayhead}
-              aria-hidden
-              data-testid="timeline-playhead"
-              className="pointer-events-none absolute top-0 z-25 w-0.5 bg-foreground will-change-transform"
-              style={{ left: LABELS_PX - 1, height: totalHeight }}
-            />
+          </div>
+          {/*
+          The T hint sits over the ruler's corner from outside the scroller: inside it, the sticky
+          track names paint over that corner once the tracks scroll (S7V-104).
+        */}
+          <div
+            className="absolute top-0 left-0 z-40 flex items-center justify-end border-r border-b bg-background px-1"
+            style={{ width: LABELS_PX, height: TIMELINE_RULER_HEIGHT_PX }}
+            // A click here still gives the timeline the keys, as the corner under it did.
+            onPointerDown={(event) => {
+              if (event.button !== 0) return;
+              event.preventDefault();
+              event.currentTarget.parentElement
+                ?.querySelector<HTMLElement>("[data-testid=timeline-scroller]")
+                ?.focus({ preventScroll: true });
+            }}
+          >
+            <Tooltip>
+              <TooltipTrigger render={<span data-timeline-key-hint="" className="flex" />}>
+                <Kbd>T</Kbd>
+              </TooltipTrigger>
+              <TooltipPopup side="top">Jump to timeline (T)</TooltipPopup>
+            </Tooltip>
+          </div>
+          {/* The scroller's focus ring, drawn above its sticky ruler and track names (S7V-104). */}
+          <div
+            aria-hidden
+            data-testid="timeline-focus-ring"
+            className="pointer-events-none absolute inset-0 z-40 hidden ring-2 ring-ring ring-inset peer-focus-visible:block"
+          />
+          {/*
+          A refused drop says why over the clip lanes, under the ruler and beside the track names
+          (S7V-106). The status area is always there, so its sentence is announced when it comes.
+        */}
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="timeline-refusal"
+            className="pointer-events-none absolute right-2 z-40 flex justify-center"
+            style={{ top: TIMELINE_RULER_HEIGHT_PX + 4, left: LABELS_PX + 8 }}
+          >
+            {editorState.refusal === null ? null : (
+              <p className="max-w-[60ch] rounded-md border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-md">
+                {editorState.refusal}
+              </p>
+            )}
           </div>
         </div>
       </div>

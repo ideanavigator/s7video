@@ -80,6 +80,9 @@ describe("brand theme", () => {
       "--diff-add": theme.diff.add,
       "--diff-remove": theme.diff.remove,
       "--comment-mark": theme.comment.mark,
+      ...Object.fromEntries(
+        theme.project.map((colour, index) => [`--project-${index + 1}`, colour]),
+      ),
       "--radius": `${theme.radius / 16}rem`,
     });
   });

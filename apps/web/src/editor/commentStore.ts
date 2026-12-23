@@ -165,3 +165,13 @@ const projectCommentsAtom = Atom.family((key: string) => {
 export function useProjectComments(ref: ScopedProjectRef): ProjectCommentsState {
   return useAtomValue(projectCommentsAtom(scopedProjectKey(ref)));
 }
+
+const NO_COMMENTS = Atom.make<ProjectCommentsState>(LOADING);
+
+/** The comment file's revision while the list is loaded, else null; changes on every comment change. */
+export function useProjectCommentsRevision(ref: ScopedProjectRef | null): number | null {
+  return useAtomValue(
+    ref === null ? NO_COMMENTS : projectCommentsAtom(scopedProjectKey(ref)),
+    (state) => (state._tag === "ready" ? state.snapshot.revision : null),
+  );
+}

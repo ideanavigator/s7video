@@ -20,6 +20,7 @@ import {
   type EditStepOutcome,
   type TimelineNotice,
 } from "./timelineEditor";
+import { REFUSAL_NOTICE_MS, SERVER_REFUSAL } from "./timelineRefusals";
 
 const LABELS_PX = 112;
 
@@ -173,6 +174,53 @@ const captioned: EditDocument = {
 };
 
 describe("Timeline editing (S7V-034)", () => {
+  // S7V-104 AC-6: a 0.3 s sound in a 10-minute edit is under a pixel at fit zoom. It draws 12 px
+  // wide, says it is a sound, and a click chooses it; its frames don't change.
+  it("draws a 0.3 s sound 12 px wide with its marker, and a click chooses it", async () => {
+    const long: EditDocument = {
+      ...edit,
+      media: [
+        { ...edit.media[0]!, probe: { durationFrames: 18_000, hasVideo: true, hasAudio: true } },
+      ],
+      tracks: [
+        {
+          kind: "video",
+          id: "V1",
+          items: [{ id: "v1", media: "cam", start: 0, duration: 18_000, in: 0 }],
+        },
+        {
+          kind: "sfx",
+          id: "S1",
+          items: [{ id: "whoosh", media: "cam", start: 9_000, duration: 9, in: 0 }],
+        },
+      ],
+    };
+    const view = await mount({ document: long });
+    await using _screen = view.screen;
+    const whoosh = view.block("whoosh");
+    expect(9 * Number(view.scroller.dataset.pxPerFrame)).toBeLessThan(1);
+    const box = whoosh.getBoundingClientRect();
+    expect(box.width).toBeGreaterThanOrEqual(12);
+    expect(box.width).toBeLessThan(13);
+    expect(whoosh.dataset.start).toBe("9000");
+    expect(whoosh.dataset.duration).toBe("9");
+    const marker = whoosh.querySelector<HTMLElement>("[data-short-sound]")!;
+    expect(getComputedStyle(marker).display).toBe("flex");
+    expect(marker.querySelector("svg")).not.toBeNull();
+    const x = box.left + box.width - 2;
+    const fill = whoosh.style.background;
+    view.pointer("pointerdown", whoosh, x, view.yOf("whoosh"));
+    view.pointer("pointerup", window.document, x, view.yOf("whoosh"));
+    await act(async () => {});
+    expect(whoosh.dataset.selected).toBe("true");
+    // Chosen is a stronger fill, not a ring like focus (AC-9).
+    expect(whoosh.style.background).not.toBe(fill);
+    expect(getComputedStyle(whoosh).boxShadow).not.toMatch(/2px inset/u);
+    expect(view.harness.apply).not.toHaveBeenCalled();
+    // A long clip shows no marker.
+    expect(view.block("v1").querySelector("[data-short-sound]")).toBeNull();
+  });
+
   it("leaves captions read-only: no drag, trim, split or delete of a caption (S7V-075)", async () => {
     const view = await mount({ document: captioned, initialFrame: 50 });
     await using _screen = view.screen;
@@ -227,6 +275,11 @@ describe("Timeline editing (S7V-034)", () => {
   it("refuses a move onto another clip: nothing is sent and the clip shows blocked", async () => {
     const view = await mount();
     await using _screen = view.screen;
+    // The status area is on the page before anything is refused, so its sentence is announced.
+    const refusal = view.container.querySelector<HTMLElement>("[data-testid=timeline-refusal]")!;
+    expect(refusal.getAttribute("role")).toBe("status");
+    expect(refusal.checkVisibility()).toBe(true);
+    expect(refusal.textContent).toBe("");
     const startY = view.yOf("v3");
     view.pointer("pointerdown", view.block("v3"), view.xOf(350), startY, { metaKey: true });
     view.pointer("pointermove", window.document, view.xOf(150), startY, { metaKey: true });
@@ -238,6 +291,30 @@ describe("Timeline editing (S7V-034)", () => {
     expect(view.block("v3").dataset.blocked).toBe("true");
     expect(Number(view.block("v3").dataset.start)).toBe(300);
     expect(view.container.querySelector("[data-timeline-ghost]")).toBeNull();
+    // S7V-106: and says why, near the timeline, with the words that do it in the chat.
+    expect(refusal.textContent).toBe(
+      "There's already a clip there. Drop it on an empty spot, or say “move the last part to 0:03”.",
+    );
+    // For the UX review, in the repo's ignored test-results folder.
+    await page.screenshot({ path: "../../../../../../test-results/S7V-106/timeline-refusal.png" });
+    // The next gesture clears it.
+    view.pointer("pointerdown", view.scroller, view.xOf(250.5), 10);
+    view.pointer("pointerup", view.scroller, view.xOf(250.5), 10);
+    await act(async () => {});
+    expect(refusal.textContent).toBe("");
+  });
+
+  it("keeps a refused drop's note for 4 s, then lets it go (S7V-106)", async () => {
+    const view = await mount();
+    await using _screen = view.screen;
+    using _timers = fakeTimers();
+    await view.drag("v3", 350, 150, 10, { metaKey: true });
+    const refusal = view.container.querySelector<HTMLElement>("[data-testid=timeline-refusal]")!;
+    expect(refusal.textContent).toContain("There's already a clip there.");
+    await vi.advanceTimersByTimeAsync(REFUSAL_NOTICE_MS - 1);
+    expect(refusal.textContent).toContain("There's already a clip there.");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(refusal.textContent).toBe("");
   });
 
   it("refuses a video clip dragged onto the sound effects track", async () => {
@@ -245,6 +322,12 @@ describe("Timeline editing (S7V-034)", () => {
     await using _screen = view.screen;
     await view.drag("v3", 350, 352, 10, { metaKey: true }, view.yOf("s1"));
     expect(view.harness.apply).not.toHaveBeenCalled();
+    expect(view.container.querySelector("[data-testid=timeline-refusal]")!.textContent).toBe(
+      "That track holds a different kind of clip. Drop it on a track like the one it came from.",
+    );
+    // A key on the timeline is the next gesture too.
+    await view.key("ArrowLeft");
+    expect(view.container.querySelector("[data-testid=timeline-refusal]")!.textContent).toBe("");
   });
 
   it("snaps the dragged edge onto the playhead within 8 px, and not while cmd is held", async () => {
@@ -280,6 +363,30 @@ describe("Timeline editing (S7V-034)", () => {
     view.pointer("pointerup", window.document, view.xOf(450), startY, { metaKey: true });
     await act(async () => {});
     expect(view.harness.apply).not.toHaveBeenCalled();
+  });
+
+  it("says plainly that a change the server refused went back (S7V-106)", async () => {
+    const view = await mount({ reply: { _tag: "refused", message: "item v3 overlaps v4 at 450" } });
+    await using _screen = view.screen;
+    await view.drag("v3", 350, 450, 10, { metaKey: true });
+    expect(view.harness.apply).toHaveBeenCalledTimes(1);
+    expect(view.container.querySelector("[data-testid=timeline-refusal]")!.textContent).toBe(
+      SERVER_REFUSAL,
+    );
+    expect(view.block("v3").dataset.blocked).toBe("true");
+  });
+
+  it("says the same for a split the server refused, which moved no clip (S7V-106)", async () => {
+    const view = await mount({
+      initialFrame: 40,
+      reply: { _tag: "refused", message: "item v1 cannot split at 40" },
+    });
+    await using _screen = view.screen;
+    await view.key("s");
+    expect(view.harness.apply).toHaveBeenCalledTimes(1);
+    expect(view.container.querySelector("[data-testid=timeline-refusal]")!.textContent).toBe(
+      SERVER_REFUSAL,
+    );
   });
 
   it("tells the user to try again when the server reports a stale revision", async () => {
@@ -333,19 +440,19 @@ describe("Timeline editing (S7V-034)", () => {
       await act(async () => {});
       expect(view.block(id).dataset.selected).toBe("true");
     };
-    const deleteButton = view.screen.getByRole("button", { name: "Delete", exact: true });
-    const rippleButton = view.screen.getByRole("button", { name: "Ripple delete" });
+    const deleteButton = view.screen.getByRole("button", { name: "Delete, leave a gap" });
+    const closeGapButton = view.screen.getByRole("button", { name: "Delete and close the gap" });
     const nothingDeletes = async (id: string) => {
       expect(view.block(id).dataset.selected).toBe("false");
-      await expect.element(deleteButton).toBeDisabled();
-      await expect.element(rippleButton).toBeDisabled();
+      await expect.element(deleteButton).toHaveAttribute("aria-disabled", "true");
+      await expect.element(closeGapButton).toHaveAttribute("aria-disabled", "true");
       await view.key("Delete");
       await view.key("Delete", { shiftKey: true });
       await view.key("Backspace");
       expect(view.harness.apply).not.toHaveBeenCalled();
     };
     await choose("v3", 350);
-    await expect.element(deleteButton).toBeEnabled();
+    expect(deleteButton.element().getAttribute("aria-disabled")).toBeNull();
     // Folding to the toolbar and ruler lets go of it.
     await view.screen.rerender(view.ui(edit, 7, 56));
     await nothingDeletes("v3");
@@ -354,7 +461,7 @@ describe("Timeline editing (S7V-034)", () => {
     // choice goes.
     await view.screen.rerender(view.ui(edit, 7, 189));
     await choose("v1", 50);
-    await expect.element(deleteButton).toBeEnabled();
+    expect(deleteButton.element().getAttribute("aria-disabled")).toBeNull();
     await view.screen.rerender(view.ui(edit, 7, 66));
     await nothingDeletes("v1");
     // Unfolded again, nothing comes back chosen.

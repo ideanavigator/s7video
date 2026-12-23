@@ -35,6 +35,7 @@ const DevicePanel = lazy(() =>
 );
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
 const EditorPanel = lazy(() => import("../editor/EditorPanel"));
+const NotesPanel = lazy(() => import("../notes/NotesPanel"));
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -206,6 +207,13 @@ export function RightPanelSurfaceContent(props: {
             projectId={surface.projectId as ProjectId}
             threadRef={threadRef}
           />
+        </Suspense>
+      );
+    case "notes":
+      if (!props.files.workspaceRoot) return null;
+      return (
+        <Suspense fallback={null}>
+          <NotesPanel environmentId={props.environmentId} cwd={props.files.workspaceRoot} />
         </Suspense>
       );
     case "files":

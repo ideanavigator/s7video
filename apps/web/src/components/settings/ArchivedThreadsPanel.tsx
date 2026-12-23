@@ -1,3 +1,4 @@
+import { useEditorShell } from "../../editorShell";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { Spinner } from "~/components/ui/spinner";
 import { ArchiveIcon, ArchiveX } from "lucide-react";
@@ -22,6 +23,9 @@ import { ProjectFavicon } from "../ProjectFavicon";
 
 export function ArchivedThreadsPanel() {
   const { scope, groups: projectGroups, environments } = useSettingsScope();
+  // S7V-103: the editor says "chat"; T3 Code's shell keeps "thread".
+  const editorShell = useEditorShell();
+  const threadWord = editorShell ? "chat" : "thread";
   const { unarchiveThread, confirmAndDeleteThread } = useThreadActions();
   const {
     snapshots: archivedSnapshots,
@@ -145,7 +149,7 @@ export function ArchivedThreadsPanel() {
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Failed to unarchive thread",
+            title: `Failed to unarchive ${threadWord}`,
             description: error instanceof Error ? error.message : "An error occurred.",
           }),
         );
@@ -162,7 +166,7 @@ export function ArchivedThreadsPanel() {
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Failed to delete thread",
+            title: `Failed to delete ${threadWord}`,
             description: error instanceof Error ? error.message : "An error occurred.",
           }),
         );
@@ -186,16 +190,18 @@ export function ArchivedThreadsPanel() {
                   <ArchiveIcon className="size-3.5 text-muted-foreground" />
                 )}
                 {isLoadingArchive
-                  ? "Loading archived threads"
+                  ? `Loading archived ${threadWord}s`
                   : archiveError
-                    ? "Could not load archived threads"
-                    : "No archived threads"}
+                    ? `Could not load archived ${threadWord}s`
+                    : `No archived ${threadWord}s`}
               </span>
             }
             description={
               isLoadingArchive
-                ? "Checking connected environments."
-                : (archiveError ?? "Archived threads will appear here.")
+                ? editorShell
+                  ? "Looking for your archived chats."
+                  : "Checking connected environments."
+                : (archiveError ?? `Archived ${threadWord}s will appear here.`)
             }
           />
         </SettingsSection>
@@ -227,7 +233,7 @@ export function ArchivedThreadsPanel() {
                       toastManager.add(
                         stackedThreadToast({
                           type: "error",
-                          title: "Archived thread action failed",
+                          title: `Archived ${threadWord} action failed`,
                           description:
                             error instanceof Error ? error.message : "An error occurred.",
                         }),
@@ -264,7 +270,7 @@ export function ArchivedThreadsPanel() {
                           toastManager.add(
                             stackedThreadToast({
                               type: "error",
-                              title: "Failed to unarchive thread",
+                              title: `Failed to unarchive ${threadWord}`,
                               description:
                                 error instanceof Error ? error.message : "An error occurred.",
                             }),

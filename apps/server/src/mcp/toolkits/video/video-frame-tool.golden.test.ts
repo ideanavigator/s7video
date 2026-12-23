@@ -28,6 +28,7 @@ import * as ServerConfig from "../../../config.ts";
 import * as EditDocumentService from "../../../edit/EditDocumentService.ts";
 import * as EngineService from "../../../engine/EngineService.ts";
 import * as ExportService from "../../../export/ExportService.ts";
+import * as LibraryService from "../../../library/LibraryService.ts";
 import * as MediaLibraryService from "../../../media/MediaLibraryService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
@@ -167,6 +168,7 @@ describe.skipIf(!available)("video-frame-tool golden", () => {
             Layer.mock(ClipPlacementService.ClipPlacementService)({}),
             Layer.mock(ZoomService.ZoomService)({}),
             Layer.mock(MediaLibraryService.MediaLibraryService)({}),
+            Layer.mock(LibraryService.LibraryService)({}),
           ),
         ),
         Layer.provide(NodeServices.layer),

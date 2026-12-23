@@ -83,6 +83,7 @@ import {
   type ServerProvider,
   type FilesystemBrowseFailure,
   FilesystemBrowseError,
+  AssetWorkspaceAssetNotFoundError,
   AssetWorkspaceContextNotFoundError,
   AssetWorkspaceContextResolutionError,
   SOURCE_CONTROL_MEDIA_ASSET,
@@ -220,6 +221,8 @@ import * as CommentService from "./comments/CommentService.ts";
 import * as EditDocumentService from "./edit/EditDocumentService.ts";
 import { refuseClientMediaOps } from "./edit/clientEditOps.ts";
 import * as MediaLibraryService from "./media/MediaLibraryService.ts";
+import * as LibraryService from "./library/LibraryService.ts";
+import * as VideoProjectService from "./project/VideoProjectService.ts";
 import * as ScratchThreadPromotion from "./project/ScratchThreadPromotion.ts";
 import { mutateProjectWithClone } from "./project/ProjectMutation.ts";
 import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
@@ -269,11 +272,13 @@ import * as SessionStore from "./auth/SessionStore.ts";
 import { failEnvironmentAuthInvalid, failEnvironmentInternal } from "./auth/http.ts";
 import { isNetworkPath } from "@t3tools/shared/path";
 import { isTelemetryIdHash } from "@t3tools/shared/telemetryId";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
 } from "@t3tools/shared/usageLimits";
 import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
+import { resolveSampleClipPath } from "./media/SampleClip.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 
@@ -1314,9 +1319,13 @@ export const layerWsRpc = (
       const editDocuments = yield* EditDocumentService.EditDocumentService;
       const comments = yield* CommentService.CommentService;
       const mediaLibrary = yield* MediaLibraryService.MediaLibraryService;
+      const libraries = yield* LibraryService.LibraryService;
+      const videoProjects = yield* VideoProjectService.VideoProjectService;
       const scratchThreadPromotion = yield* ScratchThreadPromotion.ScratchThreadPromotion;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
       const threadSearch = yield* ThreadSearch.ThreadSearch;
+      // The set-up's sample clip (S7V-147) ships with the app, so it is looked up once.
+      const sampleClipPath = yield* resolveSampleClipPath(yield* HostProcess.Environment);
 
       const providerSessionsV2 = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
@@ -1881,6 +1890,7 @@ export const layerWsRpc = (
             onSome: (root) => ({ scratchWorkspaceRoot: root }),
           }),
           newProjectsRoot: managedFolders.namedProjectsRoot,
+          ...(sampleClipPath === undefined ? {} : { sampleClipPath }),
           systemGit: (yield* systemGit.status).available,
           ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
         };
@@ -2804,8 +2814,30 @@ export const layerWsRpc = (
         [WS_METHODS.mediaImportPlan]: (input) => mediaLibrary.plan(input),
         [WS_METHODS.mediaImport]: (input) => mediaLibrary.import(input),
         [WS_METHODS.mediaList]: (input) => mediaLibrary.list(input.projectId),
+        [WS_METHODS.mediaSearch]: (input) => mediaLibrary.search(input),
         [WS_METHODS.mediaSubscribe]: (input) => mediaLibrary.subscribe(input.projectId),
         [WS_METHODS.mediaRelink]: (input) => mediaLibrary.relink(input),
+        [WS_METHODS.videoProjectSummaries]: () => videoProjects.summaries,
+        [WS_METHODS.videoProjectPoster]: (input) => videoProjects.poster(input.projectId),
+        [WS_METHODS.videoProjectCreate]: (input) => videoProjects.create(input),
+        [WS_METHODS.videoProjectSetDescription]: (input) =>
+          videoProjects.setDescription(input.projectId, input.description),
+        [WS_METHODS.mediaRetryAttachment]: (input) => mediaLibrary.retryAttachment(input),
+        [WS_METHODS.libraryList]: () => libraries.list,
+        [WS_METHODS.libraryGet]: (input) => libraries.get(input.id),
+        [WS_METHODS.libraryCreate]: (input) => libraries.create(input),
+        [WS_METHODS.libraryRename]: (input) => libraries.rename(input),
+        [WS_METHODS.libraryDelete]: (input) => libraries.delete(input),
+        [WS_METHODS.libraryAddFiles]: (input) => libraries.addFiles(input),
+        [WS_METHODS.libraryRemoveItem]: (input) => libraries.removeItem(input),
+        [WS_METHODS.librarySetBrandColours]: (input) => libraries.setBrandColours(input),
+        [WS_METHODS.libraryRelink]: (input) => libraries.relink(input),
+        [WS_METHODS.libraryLinkProject]: (input) => libraries.linkProject(input),
+        [WS_METHODS.libraryLinkedProjects]: (input) => libraries.linkedProjects(input.id),
+        [WS_METHODS.libraryProjectLink]: (input) => libraries.projectLink(input.projectId),
+        [WS_METHODS.librarySetColour]: (input) => libraries.setColour(input),
+        [WS_METHODS.libraryRenameItem]: (input) => libraries.renameItem(input),
+        [WS_METHODS.libraryLocate]: (input) => libraries.locate(input),
         [WS_METHODS.projectsCreateFromThread]: (input) =>
           scratchThreadPromotion
             .promote(input)
@@ -2966,6 +2998,17 @@ export const layerWsRpc = (
                 resource: input.resource,
                 workspaceRoot: input.resource.cwd,
               });
+            }
+            if (input.resource._tag === "library-item") {
+              const resource = input.resource;
+              const located = yield* libraries
+                .locate({ id: resource.libraryId, itemId: resource.itemId })
+                .pipe(
+                  Effect.mapError(
+                    () => new AssetWorkspaceAssetNotFoundError({ resource: resource }),
+                  ),
+                );
+              return yield* issueAssetUrl({ resource, libraryItemPath: located.path });
             }
             if (input.resource._tag === "project-favicon") {
               const project = yield* projectStore

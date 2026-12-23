@@ -490,7 +490,8 @@ upstream files have small edits:
   `VIDEO_PROJECT_TOOL_NAMES`, and the context report prints a second line for a video project's
   thread, so the eval measures what that thread is really offered.
 - `evals/mcp-tool-use/README.md`: the "Video cases (s7video)" section describes the video eval
-  cases: the `video-export-*` cases (S7V-061), `VID-01` to `VID-03` (S7V-072), `VID-04` to
+  cases: the `video-export-*` cases (S7V-061), `VID-01` to `VID-03` (S7V-072; `VID-03` rewritten by
+  S7V-096: the shell stays, but never edits the video), `VID-14` (S7V-096), `VID-04` to
   `VID-06` for restoring and comparing versions from chat (S7V-070), and `VID-07` to `VID-09` for
   captions shaped in the chat (S7V-099).
 
@@ -535,6 +536,133 @@ upstream files have small, additive edits:
   (`useChatMediaImport.ts`) and opens the Editor; other files stay chat attachments as upstream.
 - `client-runtime/package.json` exports `./state/media`.
 
+## Libraries (S7V-150)
+
+Libraries live in `apps/server/src/library/` (new code) and are linked from a video project's
+`project.json`. These upstream files have small, additive edits:
+
+- `mcp/McpInvocationContext.ts`: a `library` capability, an optional `libraryId` on the scope and
+  the `hiddenWithoutLibrary` predicate that hides `video_library_list` and `video_library_use`.
+- `mcp/McpSessionRegistry.ts`: `issue` copies the request's `libraryId` into the scope.
+- `orchestration-v2/ProviderSessionManager.ts`: when a session opens, a video project whose
+  library exists also gets the `library` capability and the pinned `libraryId`; the credential is
+  reissued when the pin differs. Tools are fixed per chat (PO, 2026-12-18).
+- `orchestration-v2/CheckpointService.ts`: `restore` runs inside `keepingLibraryLink`, so going
+  back to an earlier turn keeps the project's current library link.
+- `contracts/rpc.ts`, `contracts/clientRpcPermissions.ts`, `auth/RpcAuthorization.ts` and
+  `observability/RpcInstrumentation.ts`: the `library.*` methods. Readers list and look; changes
+  need operate; `addFiles` and `relink` also need filesystem read, like the media import.
+- `ws.ts` and `server.ts`: thin handlers and the `LibraryService` layer.
+
+## Libraries page (S7V-151)
+
+The page is new code (`apps/web/src/components/libraries/`, `routes/libraries.*.tsx`,
+`state/libraries.ts`, `client-runtime/src/state/libraries.ts`). These upstream files have small,
+additive edits:
+
+- `contracts/assets.ts` adds the `library-item` asset resource; `assets/AssetAccess.ts` serves it
+  like `media-file-exact` (pinned to the file's inode) from the path `LibraryService.locate`
+  resolved inside the library, and `ws.ts` resolves it before issuing the URL. Library music and
+  logos load through the same signed route as media.
+- `contracts/rpc.ts`, `contracts/clientRpcPermissions.ts` and `observability/RpcInstrumentation.ts`:
+  `library.setColour`, `library.renameItem` and `library.locate` (operate).
+- `client-runtime/src/state/runtime.ts` adds `createEnvironmentRpcStreamCommand`, the streaming
+  twin of `createEnvironmentRpcCommand` (for `library.addFiles` progress), and `rpc/client.ts`
+  lists `library.addFiles` as a stream command.
+- Desktop IPC adds `pickLibraryFiles` (`ipc/channels.ts`, `ipc/methods/window.ts`,
+  `ipc/DesktopIpcHandlers.ts`, `preload.ts`, `contracts/ipc.ts`), an open panel for files and
+  folders of any kind; `electron/ElectronDialog.ts` takes an optional `folders`.
+
+## Editor sidebar and project colours (S7V-148)
+
+The editor's sidebar and chat header are new code (`apps/web/src/components/sidebar/EditorSidebar*`,
+`chat/EditorChatBreadcrumb.tsx`, `chat/editorChatMenu.logic.ts`, `ProjectSwatch.tsx`,
+`editorShell.ts`). They show when the brand's `features.editorShell` is on and the Developer setting
+(`showDeveloperSettings`) is off; otherwise T3 Code's `Sidebar.tsx`, header and words are unchanged,
+and `Sidebar.tsx` is not edited. These upstream files have small edits:
+
+- `AppSidebarLayout.tsx` picks the sidebar; `ChatHeader.tsx` adds the breadcrumb lead, the New chat
+  button and the breadcrumb's container class in the editor shell.
+- `useThreadActionMenu.ts` and `useThreadActions.ts` use chat words, and the editor's chat menu,
+  in the editor shell.
+- `ui/sidebar.tsx` adds the `nav` variant of `SidebarMenuButton`.
+- `themePalette.ts` writes the `--project-1..8` variables; `contracts/settings.ts` adds
+  `showDeveloperSettings`.
+- `contracts/project.ts` and `contracts/orchestrationProject.ts` add an optional `colour` (a palette
+  slot, 1..8) to the project and its shell. `orchestration-v2/ProjectStore.ts` reads and writes
+  the `colour` column and gives a new project the least-used slot; `project/ProjectService.ts`
+  passes it on. T3 Code later adds `has_custom_title` to the same statements, so expect a conflict.
+- `persistence/Sqlite.ts` runs s7video's own migrations after T3 Code's (below).
+
+### s7video's database migrations (ADR-010)
+
+s7video's migrations live in `apps/server/src/persistence/s7videoMigrations/`, listed in
+`s7videoMigrations.ts`, numbered from 1 and recorded in their own table, `s7video_sql_migrations`.
+They run after T3 Code's whole list on every start, so T3 Code's `Migrations.ts` stays exactly as
+upstream ships it. To add one, add `s7videoMigrations/NNN_Name.ts` and its entry with the next id.
+Guard any change to T3 Code's tables (`PRAGMA table_info` before `ADD COLUMN`), and check for any
+later T3 migration yours depends on, since T3's always run first. Migration 1 adds
+`projection_projects.colour`.
+
+## Projects page and New video project (S7V-149)
+
+The Projects page, the project page and the New video project dialog are new code
+(`apps/web/src/components/projects/`, `components/libraries/LibraryPicker.tsx`,
+`state/videoProjects.ts`, `apps/server/src/project/VideoProjectService.ts`). They show in the editor
+shell; with the Developer setting on, T3 Code's routes and add-project flow are unchanged. These
+upstream files have small edits:
+
+- `routes/_chat.index.tsx` shows the Projects page as the start page, and
+  `routes/projects.$projectKey.tsx` shows a video project's page instead of the redirect to
+  Settings (kept for code projects). `routes/__root.tsx` mounts the dialog.
+- `commandPaletteBus.ts` and `CommandPalette.tsx`: a request to add a project opens the dialog, and
+  the root list's New project is New video project, with no folder or Git sources.
+- `NoProjectsHero.tsx` says New video project in the editor shell.
+- `assets/AssetAccess.ts` adds the `project-poster` claim for a project's `.s7cache/posters/`.
+- `contracts/rpc.ts`, `contracts/clientRpcPermissions.ts`, `auth/RpcAuthorization.ts`,
+  `observability/RpcInstrumentation.ts`, `ws.ts` and `server.ts`: the `project.summaries`, `project.poster`, `project.createVideo` and `project.setDescription` methods and
+  the `VideoProjectService` layer. Listing and posters need read; creating needs operate.
+- `apps/web/test/fakeEnvironment.ts` takes extra RPC handlers, a server config change and a way to
+  emit shell events, for the projects browser tests.
+
+## Editing words in video projects and the editor's Settings (S7V-103)
+
+The video work log (`apps/web/src/editor/videoWorkLog.ts`, `useVideoWorkLog.ts`,
+`versionRequest.ts`, `components/editor/VersionMarkButton.tsx`), the editor's Settings
+(`components/settings/editorSettings.ts`, `EditorSettingsPanels.tsx`, the `editing`,
+`speech-model` and `folders` routes) and `@t3tools/shared/videoThreadTitle` are new code. In a code
+project, or with the brand's `features.editorShell` off, T3 Code's words and Settings are unchanged.
+These upstream files have small edits:
+
+- `chat/MessagesTimeline.logic.ts` titles a turn and words its work groups from the video work log
+  when one is passed; `MessagesTimeline.tsx`, `timelineRowContext.ts`, `ThreadTimeline.tsx` and
+  `ChatView.tsx` pass it down. `TimelineAssistantRows.tsx` drops the changed-files line with it.
+- `MessagesTimeline.tsx` keeps a turn's title on one line, whole in a tooltip when cut.
+- `chat/useComposerSend.ts` seeds a video project's title without attachment names and skips the
+  GitHub star prompt there. `orchestration-v2/ThreadTitleRegenerationService.ts` does the same for
+  generated titles, and now needs `FileSystem`.
+- `settings/SettingsSidebarNav.tsx` renders its tree from a group list and adds the editor nav;
+  `settingsSearch.ts` adds the editor's paths, labels and `editorOnly` search rows;
+  `useAvailableSettingsSearchItems.ts` filters by the Developer switch; `NotificationSettings.tsx`
+  takes optional wording; `AppearanceSettingsPanel.tsx` and `ProviderSettingsPanel.tsx` hide rows
+  for programmers in the editor shell; `routes/_chat.settings.tsx` opens Editing by default;
+  `SettingsScopeSentence.tsx` lists the editor's pages as this device's and drops the scope line
+  on its quiet pages. `ProviderInstanceCard.tsx` hides Runtime, Environment, session management
+  and Models in the editor shell; `ArchivedThreadsPanel.tsx` says "chats" there.
+- `scripts/dev-replay-agent.ts` runs `tool_call` frames marked `t3DevReplayLiveCall` through the
+  session's `t3-code` MCP server (`acp-mcp-call`), for the `video-showcase` scenario.
+
+## Editor controls and keyboard reach (S7V-104)
+
+The Editor's own files are s7video code. These upstream files have small edits:
+
+- `ui/panel-tab-close-button.tsx` takes a `size` (`roomy` is a 32 px target);
+  `RightPanelTabs.tsx` uses it, with 32 px tabs, in the editor shell.
+- `chat/QueuedRunsControl.tsx`: Send now is an icon button named "Send now", like Edit beside it; the row's
+  icon buttons are 28 px, Send now's tooltip is plain words, and Edit says "chat box", not "composer".
+- `shared/thirdPartyLicenses.ts` labels the `assets` bundle "Sounds and images", so "Assets" is
+  not a word in the app.
+
 ## Editor panel (S7V-029, S7V-030)
 
 The Editor is one more right-panel kind, `editor`, keyed by project. The panel itself is new code
@@ -562,16 +690,55 @@ The Editor is the main view of a video project (S7V-076). These upstream files h
 - `rightPanelStore.ts` adds `openEditorByDefault` and the persisted `editorOpenedByDefault` marker,
   and `openProactive` takes a `keepEditor` flag: in a video project a proactive panel never takes
   the active tab from the Editor.
-- `ChatView.tsx` calls `useVideoProjectLayout` and passes the Editor's 60% default width.
+- `ChatView.tsx` calls `useVideoProjectLayout` and passes the Editor's default width: 60%, or 65%
+  in a window under 1280 px (`useVideoProjectEditorWidthFraction`, S7V-105).
 - `hooks/useProactivePanels.ts` passes whether the thread's project is a video project.
 - `ChatMarkdown.tsx` and `chat/ChatMarkdownMedia.tsx` send a link to a clip in Media to the
   Editor's player (`openMediaLinkInEditor`) before opening the file viewer.
-- `chat/ChatRightPanel.tsx` and `hooks/usePreviewPanelInlineSize.ts` add `defaultWidthFraction`.
+- `chat/ChatRightPanel.tsx` and `hooks/usePreviewPanelInlineSize.ts` add `defaultWidthFraction`. The
+  share follows the row once it settles, so the Editor widens when the sidebar folds away (S7V-105).
 - `ChatMarkdown.browser.test.tsx` adds one case (S7V-099): the agent's caption looks reply, a
   markdown image per look of its preview's path in the project, draws each through the host image
   route. Its paths use the preview layout the agent really writes,
   `captions/previews/<32 hex>/preview-<16 hex>.png` (S7V-109). `ChatMarkdown.tsx` itself is
   unchanged.
+
+A new video project's first minutes (S7V-105) touch these upstream files:
+
+- `server.ts` adds the `SentMediaImport` layer, which imports video and audio sent in a video
+  project's chat into Media at send. `ws.ts` adds the `media.retryAttachment` handler, and
+  `RpcInstrumentation.ts` names it.
+- `chat/TimelineUserMessageRow.tsx` puts `SentMediaStatus` (adding, in Media, or failed with Try
+  again) under each sent video or audio attachment.
+- `chat/DraftHeroHeadline.tsx` shows `VideoDraftHero` (the heading and example requests) on a video
+  project's draft, without T3's project picker line. `chat/MessagesTimeline.tsx` takes an
+  `emptyState`, so `ChatView.tsx` shows it in the empty first chat New video project opens (S7V-149).
+- `AppSidebarLayout.tsx` mounts `FoldSidebarInSmallWindow`. Under 1280 px with the Editor open, it
+  folds the sidebar away and keeps a separate choice for small windows.
+- `ChatView.tsx`: in video projects the chat list fades out above the composer and the "Scroll to
+  end" pill. The pill is rendered after the list rather than inside it, in the same positioned
+  parent, so it isn't faded and doesn't move in code projects.
+
+## Video projects hide the coding UI (S7V-102)
+
+A video project keeps every coding feature; it only stops showing them around the chat. Each
+control is gated by project kind (`useIsVideoProject`), so a code project, and the Developer
+setting's T3 sidebar, look exactly as before. Git still runs underneath for checkpoints, versions
+and undo. Notes is new code in `apps/web/src/components/notes/` and
+`apps/web/src/components/videoProjectSurfaces.ts`; the new-project notes file
+(`ManagedProjectFolders.ts`) is plain text.
+
+### Kept, with reasons
+
+| Item                                                                                                             | Where it is gated                                                                                      | Why it is kept                                                                      |
+| ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
+| The thread details card and its toggle (git block, "Open in" editor picker, project scripts, run context, usage) | `ChatView.tsx` renders neither in a video project; `ThreadDetailsPanel.tsx` is unchanged               | Code projects use them; a video project's history is its versions.                  |
+| Workspace, branch and checkout chips, the "Full access" chip                                                     | `ChatView.tsx` (`showCodingContextStrip`, `permissionsShownInStrip`)                                   | Same. Access still applies; the agent still asks before risky commands.             |
+| Terminal drawer toggle                                                                                           | `ChatView.tsx` (`showTerminalControl`)                                                                 | The terminal opens from "More tools" and its shortcut still works (PO, 2026-11-18). |
+| Terminal, Files, Diff, Browser, pull requests, Device, Side chat in the add menu and empty panel                 | `RightPanelTabs.tsx` folds them under "More tools" (`splitVideoProjectSurfaces`)                       | One click away, keys unchanged. Editor and Notes come first.                        |
+| Sidebar branch label, its tooltip row and the branch-mismatch badge                                              | `sidebar/SidebarThreadRow.tsx`                                                                         | The thread still has its branch; the row just doesn't show it.                      |
+| Provider status text                                                                                             | `chat/ProviderStatusBanner.tsx` shows one plain line with a Settings button                            | Code projects keep the provider's own words.                                        |
+| Composer placeholder and `/` menu order                                                                          | `composerPlaceholder.ts`, `chat/ChatComposer.tsx`, `chat/useComposerMenuItems.ts` (`videoSkillsFirst`) | Every command stays; video skills are listed first.                                 |
 
 ## Edit, export and transcription wiring (S7V-024 to S7V-028, S7V-046)
 
@@ -987,14 +1154,16 @@ git merge upstream/main
    `apps/server/src/server.ts`, `packages/client-runtime/src/providerClients.ts`, the two
    `*-definitions/src/registry.ts` files, `package.json`, `pnpm-workspace.yaml`, `knip.jsonc`,
    `vite.config.ts`, `third-party-licenses.config.json`, and the CI workflows.
-3. Review every change under `packages/provider-*`, `packages/contracts` and
+3. Take T3 Code's new database migrations unchanged; s7video's have their own sequence
+   ([s7video's database migrations](#s7videos-database-migrations-adr-010)).
+4. Review every change under `packages/provider-*`, `packages/contracts` and
    `apps/server/src/provider` by hand: provider-layer and contract changes are where upstream
    behaviour reaches s7video. New upstream providers or hosts are not added unless a ticket asks.
-4. Run `pnpm install` (the lockfile must update cleanly), then `pnpm typecheck`, `pnpm lint`,
+5. Run `pnpm install` (the lockfile must update cleanly), then `pnpm typecheck`, `pnpm lint`,
    `pnpm knip:check`, `pnpm fmt:check` and `pnpm test`, and re-run
    `rg -n "provider-(cursor|fx|grok|muse|opencode|pi)|source-control-(github|gitlab|bitbucket|azure-devops|forgejo|gitcafe)|onepassword|@cursor/sdk|@muse-code/sdk" --hidden -g '!node_modules' -g '!pnpm-lock.yaml'`
    to catch re-introduced references.
-5. Open a PR for the merge branch; it gets the same independent review as any card.
+6. Open a PR for the merge branch; it gets the same independent review as any card.
 
 ## Lockfile drift
 

@@ -1,6 +1,8 @@
 import type { EnvironmentId, PullRequestLinkedThreadsResult } from "@t3tools/contracts";
 
 import { dispatchCommandPalette, isCommandPaletteMounted } from "./commandPaletteStore";
+import { openNewVideoProjectDialog } from "./components/projects/newVideoProjectDialogStore";
+import { isEditorShell } from "./editorShell";
 
 export interface CommandPaletteLinkedThreads {
   readonly environmentId: EnvironmentId;
@@ -14,6 +16,11 @@ export interface CommandPaletteOpenDetail {
 }
 
 export function openCommandPalette(detail: CommandPaletteOpenDetail = {}): void {
+  // s7video (S7V-149): in the editor shell, adding a project is the New video project dialog.
+  if (detail.open === "add-project" && isEditorShell()) {
+    openNewVideoProjectDialog();
+    return;
+  }
   // With no palette on screen (e.g. /pair) the request is dropped; kept in the
   // store, it would pop a stale palette once the app shell mounts.
   if (!isCommandPaletteMounted()) return;

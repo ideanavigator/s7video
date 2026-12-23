@@ -1,4 +1,5 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -20,8 +21,12 @@ vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
   useThreadActionMenu: () => ({ openMenu: () => {}, closeMenu: () => {} }),
 }));
 
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { render } from "../../../test/render";
 import { ChatHeader } from "./ChatHeader";
+
+// T3 Code's header words; the editor shell's are in chat-breadcrumb.browser.test.tsx (S7V-148).
+__setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, showDeveloperSettings: true });
 
 function header(title: string) {
   return (

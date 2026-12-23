@@ -89,6 +89,13 @@ vi.mock(import("../../state/query"), async (original) => ({
     refresh: vi.fn(),
   })) as never,
 }));
+// T3 Code's provider page; the editor shell hides its Advanced section (S7V-103).
+const shell = vi.hoisted(() => ({ editor: false }));
+vi.mock(import("../../editorShell"), async (original) => ({
+  ...(await original()),
+  useEditorShell: () => shell.editor,
+}));
+
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
   useEnvironmentSettings: ((environmentId: string) => {
@@ -359,6 +366,29 @@ describe("EnvironmentProviderSettings routing", () => {
   });
 });
 
+describe("EnvironmentProviderSettings in the editor shell (S7V-103)", () => {
+  it("keeps sign-in and puts Runtime, Environment and Models under Developer", async () => {
+    await setup();
+    await setProviders([{ ...provider(), auth: { status: "unauthenticated" } }]);
+    const heading = (name: string) => page.getByRole("heading", { name, exact: true });
+    {
+      await using _screen = await render(panel({ targetInstanceId: codexId }));
+      await expect.element(heading("Environment")).toBeInTheDocument();
+      await expect.element(heading("Models")).toBeInTheDocument();
+    }
+    shell.editor = true;
+    try {
+      await using _screen = await render(panel({ targetInstanceId: codexId }));
+      await expect.element(page.getByText("Display name", { exact: true })).toBeVisible();
+      expect(heading("Runtime").query()).toBeNull();
+      expect(heading("Environment").query()).toBeNull();
+      expect(heading("Models").query()).toBeNull();
+    } finally {
+      shell.editor = false;
+    }
+  });
+});
+
 describe("EnvironmentProviderSettings health check interval", () => {
   it("commits interval drafts and allows retrying rejected edits", async () => {
     await setup();
@@ -411,5 +441,19 @@ describe("EnvironmentProviderSettings health check interval", () => {
 
     await expect.element(input).toHaveValue("300");
     expect(state.updateSettings).not.toHaveBeenCalled();
+  });
+
+  it("is under Developer in the editor shell (S7V-103)", async () => {
+    await setup();
+    shell.editor = true;
+    try {
+      await using _screen = await render(panel());
+      await expect.element(page.getByText("Advanced", { exact: true })).not.toBeInTheDocument();
+      expect(
+        page.getByRole("textbox", { name: "Provider health check interval in seconds" }).query(),
+      ).toBeNull();
+    } finally {
+      shell.editor = false;
+    }
   });
 });

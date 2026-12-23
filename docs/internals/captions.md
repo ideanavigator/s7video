@@ -8,6 +8,12 @@ SPDX-License-Identifier: MIT
 "Add captions" (S7V-075, the `video_add_captions` tool and `add-captions` skill) writes a caption
 track into `edit.json`. The timeline shows it, the player draws it, and the export burns it in.
 
+**Captions come only from a caption track with items** (PO, 2026-12-23, S7V-179). A transcript
+alone never captions the export, the player, a comment's frame or Export for editors, and Export
+never asks for one. This replaced S7V-046's fallback, which captioned every clip with sound from
+its transcript when no caption track had items (and refused to export without one), so an old
+project with no track now exports without captions until the editor asks for them.
+
 ## The transcript caption track
 
 - One track, `metadata.s7.source = "transcript"`, label "Captions", id `C1` unless that id is
@@ -19,12 +25,11 @@ track into `edit.json`. The timeline shows it, the player draws it, and the expo
   (written by Python) everywhere, and against Python itself where uv is installed (on `PATH` or
   `UV`); there it also checks the reference is current. Change one, change the other, then
   `S7VIDEO_GOLDEN_UPDATE=1` rewrites the reference.
-- Only clips with sound get captions, the same rule the export uses (`captionMediaOf`). A clip
-  with sound and no cached transcript refuses the tool ("Transcribe the clip first"), and nothing
-  changes; the agent transcribes and asks again.
-- Because items follow runs, the export's `caption_chunks` on the track gives exactly the chunks
-  `transcript_chunks` gives without it (golden `caption-track-export`). Old projects with no track
-  still export from the transcripts.
+- Only clips with sound get captions (`captionMediaOf`): a clip without audio can't be
+  transcribed. A clip with sound and no cached transcript refuses the tool ("Transcribe the clip
+  first"), and nothing changes; the agent transcribes and asks again.
+- Items follow runs, so a caption never spans a cut join (golden `caption-track-export` pins the
+  ASS events, unchanged since they equalled S7V-046's transcript chunks).
 
 ## Rebuilt inside every change
 
@@ -46,7 +51,13 @@ worded from the caller's ops only, so a cut still reads "Cut words in the transc
   still shows it; only a split's new half or a delete falls back to another item of the clip, and
   never to one that showed those frames before, so a repeated part keeps both copies. Only a
   word that would share a frame with another caption is dropped,
-  so the track always validates (`captionCarry.test.ts`, 500 seeds with 2-3 unreadable clips). The player names the clip ("No transcript for …").
+  so the track always validates (`captionCarry.test.ts`, 500 seeds with 2-3 unreadable clips).
+- **The player's note** (`missingCaptionTranscripts`) names the clips with sound and no readable
+  transcript, only while the transcript track has items. It says "Transcribe it again" when the
+  track holds captions from that clip's transcript, else "Transcribe it". Closing it keeps it
+  closed for the session, per project, for the clips it named (the editor store, not saved): a
+  shorter list stays closed, a clip it didn't name brings it back, and so does a reload, because
+  those clips' captions are still out of date for the next export.
 - Undo, redo and "make current" restore whole documents, captions included; they never rebuild.
 - Caption rows are read-only on the timeline: a press on one seeks, and split and delete skip
   them (the rows are `locked` in the timeline model).
@@ -140,11 +151,13 @@ The looks are ours: `s7-neutral` (Plain, the default), `s7-box` (Boxed), `s7-kar
   boundaries with `frame_to_ms`, as every chunk does, and they are exactly the stills the player
   needs. A 10-minute talk has at most four times the entries of the plain look, and the reply stays
   under 200 KB (`CaptionStillsService.test.ts`).
-- **Previews** (`captions.preview`) draw a sample line on a flat slate frame at the project's
-  canvas with the same ASS builder and libass, cut to the caption band and shrunk to 240 px, so
-  every shape shows the same text size. Each sits in its look's cache folder as
-  `preview-<16 hex>.png`. Golden `zoom-crop-presets` compares each with the exported frame of the
-  same caption.
+- **Previews** (`captions.preview`) draw a sample line at the project's canvas with the same ASS
+  builder and libass, cut to the caption band and shrunk to 240 px. Every look is cut to one band,
+  sized for the largest look, so a smaller look (Minimal) shows smaller, as in the export
+  (S7V-107). The picture under it is the `background` PNG the server passes, else a flat slate.
+  Each sits in its look's cache folder as `preview-<16 hex>.png`, named by the background's path,
+  size and time too. Golden `zoom-crop-presets` compares each with the exported frame of the same
+  caption, on the slate and over a clip.
 
 ## Captions in the chat (S7V-099)
 
@@ -159,8 +172,17 @@ shapes captions by talking to the agent, through `video_caption_style` and `vide
   Codex threads alike. Not S7V-079's still URL: its token expires, and a chat message is kept for
   good. For the same reason previews live in `.s7cache/captions/previews/<look>/`, which the
   stills' pruning never touches: custom styles add look folders, and four previews would
-  otherwise be pruned after a restyle or two. They draw on a flat slate, not the user's video
-  (a later card).
+  otherwise be pruned after a restyle or two.
+- **Over the user's video** (S7V-107). The server draws the background with `edit.frame` on an
+  edit holding only the first clip, at most 960 px, without captions: the middle of the clip's
+  first spoken line (words until a half-second pause), or of the clip with no words. So the
+  picture is the export's, and a cut or caption elsewhere keeps it. Frames live in
+  `previews/frames/`, named by what the frame shows (clip, source frame, zoom, canvas, rate) and
+  the app's version; the newest 20 stay, never the one in use. Each new frame also adds four small
+  previews (one per look) that are never pruned, so the look folders grow with each new first
+  clip or moment. With no clip, or a frame the engine can't draw or read, the looks draw on the
+  slate. The engine reads the frame as one file (`-pattern_type none`): a `%` in the project
+  folder's name would otherwise make ffmpeg read a numbered sequence.
 - **Styles in words.** `custom` holds `textColor`, `highlightColor`, `boxColor` (`#RRGGBB`),
   `size` (0.6–1.6) and `position` (`top`, `middle`, `bottom`) on the caption track, beside its
   look. `captions_ass.styled` applies it to the look's file before the ASS is built, so the
@@ -217,14 +239,8 @@ The player shows stills drawn by the export's own renderer, so the preview canno
 export (PO, 2026-11-06). Spike A4 measured HTML text against libass at 0.86 SSIM in the caption
 band; the same ASS through the same libass is pixel-equal before scaling.
 
-- With no caption items, the export burns in captions from the clips' transcripts (S7V-046), so
-  the player shows those too: the server passes the same transcripts the export would
-  (`transcriptMediaFor`), and the engine picks the chunks with the export's own `export_chunks`.
-  A clip whose transcript says its picture shows captions (`burnedInCaptions.found`) is left out
-  of this fallback in the export, Export for editors and the player alike, so it keeps only its
-  own; once the transcript track captions it with the user's yes, the track's items show
-  (S7V-109).
-  A track and the fallback on the same edit give the same stills (`test_captions.py`).
+- The engine picks the chunks with the export's own `export_chunks`: the caption items, and
+  nothing without them (`test_captions.py`).
 - The engine's `captions.render` builds the export's chunks and its ASS events in the edit's look
   (`cues`, `build_cues`), retimes one event per second, and has FFmpeg's `subtitles` filter draw
   them twice, over black and over white, as the export draws them over the video. The two give

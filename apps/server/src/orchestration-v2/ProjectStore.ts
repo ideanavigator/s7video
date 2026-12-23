@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { leastUsedProjectColour } from "@t3tools/shared/projectColour";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -41,6 +42,8 @@ export const ProjectRow = Schema.Struct({
   scripts: Schema.Array(ProjectScript),
   pinnedAt: Schema.NullOr(IsoDateTime),
   archivedAt: Schema.NullOr(IsoDateTime),
+  // Optional so rows built outside the database (older fixtures) need not name it.
+  colour: Schema.optional(Schema.NullOr(Schema.Int)),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   deletedAt: Schema.NullOr(IsoDateTime),
@@ -69,6 +72,7 @@ function toShell(row: ProjectRow): OrchestrationProjectShell {
     scripts: row.scripts,
     pinnedAt: row.pinnedAt,
     archivedAt: row.archivedAt,
+    ...(row.colour == null ? {} : { colour: row.colour }),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -126,6 +130,7 @@ export const make = Effect.gen(function* () {
         scripts_json AS "scripts",
         pinned_at AS "pinnedAt",
         archived_at AS "archivedAt",
+        colour,
         created_at AS "createdAt",
         updated_at AS "updatedAt",
         deleted_at AS "deletedAt"
@@ -158,6 +163,7 @@ export const make = Effect.gen(function* () {
             scripts_json,
             pinned_at,
             archived_at,
+            colour,
             created_at,
             updated_at,
             deleted_at
@@ -174,6 +180,7 @@ export const make = Effect.gen(function* () {
             ${encoded.scripts},
             ${encoded.pinnedAt},
             ${encoded.archivedAt},
+            ${encoded.colour ?? null},
             ${encoded.createdAt},
             ${encoded.updatedAt},
             ${encoded.deletedAt}
@@ -190,6 +197,7 @@ export const make = Effect.gen(function* () {
             scripts_json = excluded.scripts_json,
             pinned_at = excluded.pinned_at,
             archived_at = excluded.archived_at,
+            colour = excluded.colour,
             created_at = excluded.created_at,
             updated_at = excluded.updated_at,
             deleted_at = excluded.deleted_at
@@ -224,10 +232,18 @@ export const make = Effect.gen(function* () {
       mapError("findActiveByWorkspaceRoot"),
     );
 
+  // Projects that exist now, by colour; inside the commit, so creates in a row see each other.
+  const selectUsedColours = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: Schema.Struct({ colour: Schema.NullOr(Schema.Int) }),
+    execute: () => sql`SELECT colour FROM projection_projects WHERE deleted_at IS NULL`,
+  });
+
   const apply: ProjectStoreV2["Service"]["apply"] = Effect.fn("ProjectStoreV2.apply")(
     function* (event) {
       if (event.type === "project.created") {
         const payload = event.payload;
+        const used = yield* selectUsedColours(undefined).pipe(mapError("apply"));
         return yield* upsertRow({
           projectId: payload.projectId,
           title: payload.title,
@@ -240,6 +256,7 @@ export const make = Effect.gen(function* () {
           scripts: payload.scripts,
           pinnedAt: null,
           archivedAt: null,
+          colour: leastUsedProjectColour(used.map((row) => row.colour)),
           createdAt: payload.createdAt,
           updatedAt: payload.updatedAt,
           deletedAt: null,

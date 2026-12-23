@@ -19,6 +19,8 @@ export interface McpCredentialRequest {
   readonly browserToolsAvailable?: boolean;
   readonly capabilities?: ReadonlySet<McpInvocationContext.McpCapability>;
   readonly subagent?: boolean;
+  /** s7video (S7V-150): the project's linked library as the session opens. */
+  readonly libraryId?: string | undefined;
 }
 
 export interface McpIssuedCredential {
@@ -116,6 +118,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           ...(request.capabilities ?? (browserToolsAvailable ? (["preview"] as const) : [])),
         ]),
         issuedAt,
+        ...(request.libraryId === undefined ? {} : { libraryId: request.libraryId }),
       };
       yield* SynchronizedRef.update(state, ({ records }) => {
         const next = new Map(records);

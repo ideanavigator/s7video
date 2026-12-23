@@ -49,7 +49,8 @@ export const editEnvironment = {
   edit: createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
     label: "environment-data:edit:subscribe",
     tag: WS_METHODS.editSubscribe,
-    transform: (stream) => stream.pipe(Stream.mapAccum(() => -1, acceptNewerSnapshot)),
+    transform: (stream) =>
+      stream.pipe(Stream.mapAccum((): EditSnapshot | null => null, acceptNewerSnapshot)),
   }),
   jobs: createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
     label: "environment-data:engine:jobs",
@@ -188,6 +189,13 @@ export function useIsVideoProject(ref: ScopedProjectRef | null): boolean {
   return useAtomValue(projectEditAtom(ref === null ? "" : scopedProjectKey(ref)))._tag === "ready";
 }
 
+/** Where the project's edit is, as `revision:version`; null until it loads or with no project. */
+export function useProjectEditMark(ref: ScopedProjectRef | null): string | null {
+  return useAtomValue(projectEditAtom(ref === null ? "" : scopedProjectKey(ref)), (edit) =>
+    edit._tag === "ready" ? `${edit.snapshot.revision}:${edit.snapshot.version ?? ""}` : null,
+  );
+}
+
 /** The edit as last read, for a click handler; loading unless something keeps it subscribed. */
 export function readProjectEdit(ref: ScopedProjectRef): ProjectEditState {
   return appAtomRegistry.get(projectEditAtom(scopedProjectKey(ref)));
@@ -229,6 +237,35 @@ export function useProjectVersions(ref: ScopedProjectRef): ProjectVersionsState 
     return { _tag: "unavailable", message: unavailableMessage(result.cause) };
   }
   return VERSIONS_LOADING;
+}
+
+/**
+ * A video project's versions and frame rate for its chat log (S7V-103); null for a code project, a
+ * draft or while loading, so a code project never asks for versions.
+ */
+const videoChatVersionsAtom = Atom.family((key: string) =>
+  Atom.make(
+    (
+      get,
+    ): {
+      readonly versions: ReadonlyArray<EditVersion>;
+      readonly fps: EditSnapshot["document"]["fps"];
+    } | null => {
+      const ref = parseScopedProjectKey(key);
+      const edit = get(projectEditAtom(key));
+      if (ref === null || edit._tag !== "ready") return null;
+      const result = get(
+        versionsQuery({ environmentId: ref.environmentId, input: { projectId: ref.projectId } }),
+      );
+      return AsyncResult.isSuccess(result)
+        ? { versions: result.value.versions, fps: edit.snapshot.document.fps }
+        : null;
+    },
+  ).pipe(Atom.withLabel(`web-video-chat-versions:${key}`)),
+);
+
+export function useVideoChatVersions(ref: ScopedProjectRef | null) {
+  return useAtomValue(videoChatVersionsAtom(ref === null ? "" : scopedProjectKey(ref)));
 }
 
 export function refreshProjectVersions(ref: ScopedProjectRef): void {
@@ -496,12 +533,26 @@ interface EditPlayerStore {
   /** What each project's player plays: the edit, or one clip picked in Assets. */
   readonly sourceByProjectKey: Readonly<Record<string, PlayerSource>>;
   setSource: (projectKey: string, source: PlayerSource) => void;
+  /**
+   * The clips whose missing-transcript note was closed, per project (S7V-179). Kept for the
+   * session, not saved: the note shows again after a reload, or when a clip not in here joins it.
+   */
+  readonly closedTranscriptNotes: Readonly<Record<string, ReadonlyArray<string>>>;
+  closeTranscriptNote: (projectKey: string, clips: ReadonlyArray<string>) => void;
 }
 
 export const useEditPlayerStore = create<EditPlayerStore>()((set) => ({
   sourceByProjectKey: {},
   setSource: (projectKey, source) =>
     set((state) => ({ sourceByProjectKey: { ...state.sourceByProjectKey, [projectKey]: source } })),
+  closedTranscriptNotes: {},
+  closeTranscriptNote: (projectKey, clips) =>
+    set((state) => ({
+      closedTranscriptNotes: {
+        ...state.closedTranscriptNotes,
+        [projectKey]: [...new Set([...(state.closedTranscriptNotes[projectKey] ?? []), ...clips])],
+      },
+    })),
 }));
 
 export function selectPlayerSource(

@@ -246,3 +246,20 @@ it("should still drag a tab to its new place while the Editor has the keys", asy
   expect(moved).toHaveBeenCalledWith("editor", 1);
   expect(document.activeElement).toBe(timeline());
 });
+
+// S7V-104 AC-8: in the editor's shell, Close Editor is a 32 px target, inside the tab strip.
+it.each([
+  [1440, 900],
+  [1180, 760],
+] as const)("should give Close Editor a 32 px target at %ix%i", async (w, h) => {
+  await page.viewport(w, h);
+  await using _screen = await renderPanel({ typed: [], splits: [] });
+  const close = page.getByRole("button", { name: "Close Editor" }).element();
+  const box = close.getBoundingClientRect();
+  expect(box.width).toBeGreaterThanOrEqual(32);
+  expect(box.height).toBeGreaterThanOrEqual(32);
+  const strip = document.querySelector<HTMLElement>("[data-right-panel-tab-list]")!;
+  const room = strip.getBoundingClientRect();
+  expect(box.top).toBeGreaterThanOrEqual(room.top - 0.5);
+  expect(box.bottom).toBeLessThanOrEqual(room.bottom + 0.5);
+});

@@ -23,14 +23,19 @@ import {
   type ProjectEditState,
   type ProjectExport,
   type ProjectVersionsState,
+  selectPlayerSource,
   subscribePlayerSeek,
   useEditPlayerStore,
+  useSpeechModelRequests,
 } from "../../editor/editStore";
 import type { MediaLibraryState } from "../../state/media";
 
 const state = vi.hoisted(() => ({
   edit: { _tag: "loading" } as ProjectEditState,
   library: { _tag: "loading" } as MediaLibraryState,
+  /** What the Media tab's own subscription reads, when it lags the Editor's (S7V-152 R8). */
+  mediaTabLibrary: null as MediaLibraryState | null,
+  mediaTabListeners: new Set<() => void>(),
   export: { job: null, status: null } as ProjectExport,
   urlRevisions: [] as Array<string | null | undefined>,
   urlVariants: [] as Array<string | undefined>,
@@ -106,10 +111,22 @@ vi.mock(import("../../editor/exportFiles"), async (importOriginal) => ({
     path === null ? null : state.exportFile.size,
   useExportFileCheck: () => async () => state.exportFile.check,
 }));
-vi.mock(import("../../state/media"), () => ({
-  useMediaLibrary: () => state.library,
-  mediaEnvironment: { plan: { label: "environment-data:media:import-plan" } } as never,
-}));
+vi.mock(import("../../state/media"), async () => {
+  const { useSyncExternalStore } = await import("react");
+  const subscribe = (listener: () => void) => {
+    state.mediaTabListeners.add(listener);
+    return () => void state.mediaTabListeners.delete(listener);
+  };
+  return {
+    // The Media tab subscribes on its own, so it can still be loading after the Editor has the
+    // library; its caller is told apart by the stack, and follows `mediaTabLibrary`.
+    useMediaLibrary: () => {
+      if (!new Error().stack?.includes("AssetsTab.tsx")) return state.library;
+      return useSyncExternalStore(subscribe, () => state.mediaTabLibrary) ?? state.library;
+    },
+    mediaEnvironment: { plan: { label: "environment-data:media:import-plan" } } as never,
+  };
+});
 vi.mock(import("../../state/use-atom-command"), () => ({
   useAtomCommand: ((command: { label: string } | undefined) =>
     command?.label.endsWith("export:start")
@@ -164,7 +181,9 @@ import EditorPanel, {
   PLAYER_SHARE,
 } from "./EditorPanel";
 import { EXPORT_GONE, latestEditorsFilesStorageKey, latestExportStorageKey } from "./ExportResult";
-import { SPEECH_MODEL_PROMPT } from "./SpeechModelPrompt";
+import { requestEditorMedia, useEditorMediaRequestStore } from "./editorMediaRequest";
+import { createWorkspaceFocusController } from "../../lib/workspaceFocus";
+const SPEECH_MODEL_PROMPT = /^Captions and cutting pauses need the speech model/u;
 
 const FPS = { num: 30, den: 1 };
 const projectId = ProjectId.make("project-1");
@@ -185,6 +204,11 @@ const asset = (id: string, overrides: Partial<MediaAsset> = {}): MediaAsset => (
   proxy: { status: "none" },
   ...overrides,
 });
+
+const setMediaTabLibrary = (library: MediaLibraryState | null) => {
+  state.mediaTabLibrary = library;
+  for (const listener of state.mediaTabListeners) listener();
+};
 
 const setState = (items: ReadonlyArray<MediaAsset>, cut: boolean) => {
   state.library = { _tag: "ready", snapshot: { projectId, fps: FPS, items, importing: [] } };
@@ -262,13 +286,216 @@ describe("EditorPanel", () => {
     window.desktopBridge = {} as NonNullable<typeof window.desktopBridge>;
     try {
       await using screen = await renderPanel();
-      await expect.element(screen.getByText("Drop a clip here or into the chat.")).toBeVisible();
+      await expect
+        .element(screen.getByText("Drop a video here or into the chat.").first())
+        .toBeVisible();
       await expect.element(screen.getByRole("button", { name: "Add media" }).first()).toBeEnabled();
       expect(screen.getByText(BROWSER_ADD_MEDIA_HINT).query()).toBeNull();
       expect(document.querySelector("video")).toBeNull();
     } finally {
       delete window.desktopBridge;
     }
+  });
+
+  describe("a clip Search opened (S7V-152)", () => {
+    const projectKey = scopedProjectKey({ environmentId: EnvironmentId.make("env-1"), projectId });
+    const clips = () => Array.from({ length: 12 }, (_, index) => asset(`clip-${index}`));
+    const focusedMediaId = () =>
+      document.activeElement?.closest("[data-media-id]")?.getAttribute("data-media-id");
+    const playerSource = () =>
+      selectPlayerSource(useEditPlayerStore.getState().sourceByProjectKey, projectKey);
+    /** Puts the player store back after the test, as the tests below expect the edit playing. */
+    const keepPlayerStore = (): Disposable => {
+      const saved = useEditPlayerStore.getState();
+      return {
+        [Symbol.dispose]: () => {
+          useEditPlayerStore.setState(saved, true);
+          useEditorMediaRequestStore.setState({ request: null });
+        },
+      };
+    };
+
+    it("shows it when the Editor opens: Media tab, its row focused, the clip in the player", async () => {
+      using _player = keepPlayerStore();
+      setState(clips(), true);
+      // Search asks once it has opened the chat, so the Editor may mount after the request.
+      requestEditorMedia({ projectKey, mediaId: "clip-11" });
+      await using screen = await renderPanel(TALL_PX);
+      await expect
+        .element(screen.getByRole("tab", { name: "Media" }))
+        .toHaveAttribute("aria-selected", "true");
+      await expect.poll(focusedMediaId).toBe("clip-11");
+      expect(playerSource()).toEqual({ kind: "clip", mediaId: "clip-11" });
+      await expect.element(screen.getByLabelText("clip-11.mov", { exact: true })).toBeVisible();
+      expect(useEditorMediaRequestStore.getState().request).toBeNull();
+    });
+
+    // In the app, Search opens the Editor as a user action, so the workspace also asks to focus
+    // the panel. On a chat's first open the Editor mounts while its panel is still settling and
+    // is mounted again, with the speech-model notice up; the clip's row must still end with focus.
+    it("keeps focus on its row the first time a chat's Editor opens for it", async () => {
+      using _player = keepPlayerStore();
+      setState(clips(), true);
+      state.speech = {
+        profiles: {
+          default: { sizeBytes: 3_744_329_895, downloadedBytes: 0, ready: false },
+          light: { sizeBytes: 2_287_244_626, downloadedBytes: 0, ready: false },
+        },
+        recommended: "default",
+        consent: "unasked",
+        loadedProfile: null,
+      } as TranscribeModelsStatus;
+      // Since S7V-105 the notice shows once something needs the model.
+      useSpeechModelRequests.getState().request(EnvironmentId.make("env-1"));
+      const workspace = createWorkspaceFocusController(document);
+      try {
+        const area = sized(TALL_PX);
+        Object.assign(area.dataset, { workspaceArea: "panel", workspaceOrder: "4" });
+        workspace.request({ area: "panel" });
+        requestEditorMedia({ projectKey, mediaId: "clip-11" });
+        // The first Editor has no room to draw rows yet, and is replaced before it does.
+        area.style.display = "none";
+        const first = await render(panel(), { container: area, router: false });
+        await expect.poll(playerSource).toEqual({ kind: "clip", mediaId: "clip-11" });
+        await first.unmount();
+        area.style.display = "";
+        await using screen = await render(panel(), { container: area, router: false });
+        // The panel's first control, where the workspace's own request would leave the keys.
+        await expect
+          .element(screen.getByRole("button", { name: /^Download the speech model/ }))
+          .toBeVisible();
+        await expect
+          .element(screen.getByRole("tab", { name: "Media" }))
+          .toHaveAttribute("aria-selected", "true");
+        await expect.poll(focusedMediaId).toBe("clip-11");
+        expect(useEditorMediaRequestStore.getState().request).toBeNull();
+      } finally {
+        workspace.dispose();
+        state.speech = null;
+        useSpeechModelRequests.getState().clear(EnvironmentId.make("env-1"));
+      }
+    });
+
+    it("shows it in an Editor that is already open", async () => {
+      using _player = keepPlayerStore();
+      setState(clips(), true);
+      await using screen = await renderPanel(TALL_PX);
+      await expect
+        .element(screen.getByRole("tab", { name: "Versions" }))
+        .toHaveAttribute("aria-selected", "true");
+      act(() => requestEditorMedia({ projectKey, mediaId: "clip-3" }));
+      await expect
+        .element(screen.getByRole("tab", { name: "Media" }))
+        .toHaveAttribute("aria-selected", "true");
+      await expect.poll(focusedMediaId).toBe("clip-3");
+      expect(playerSource()).toEqual({ kind: "clip", mediaId: "clip-3" });
+    });
+
+    it("drops the request on a key or click made while Media is still loading", async () => {
+      using _player = keepPlayerStore();
+      for (const input of ["keydown", "pointerdown"] as const) {
+        setState(clips(), true);
+        state.library = { _tag: "loading" };
+        const field = document.createElement("input");
+        document.body.append(field);
+        try {
+          field.focus();
+          requestEditorMedia({ projectKey, mediaId: "clip-11" });
+          await using screen = await renderPanel(TALL_PX);
+          // The user goes on before the project's media arrives.
+          field.dispatchEvent(
+            input === "keydown"
+              ? new KeyboardEvent("keydown", { key: "a", bubbles: true })
+              : new PointerEvent("pointerdown", { bubbles: true }),
+          );
+          expect(useEditorMediaRequestStore.getState().request).toBeNull();
+          setState(clips(), true);
+          await screen.rerender(panel());
+          await expect
+            .element(screen.getByRole("tab", { name: "Versions" }))
+            .toHaveAttribute("aria-selected", "true");
+          expect(document.activeElement).toBe(field);
+        } finally {
+          field.remove();
+        }
+      }
+    });
+
+    it.each([
+      { input: "keydown", what: "key" },
+      { input: "pointerdown", what: "click" },
+    ] as const)(
+      "leaves focus where a $what made before the Media list drew put it",
+      async ({ input }) => {
+        using _player = keepPlayerStore();
+        using _timers = fakeTimers();
+        setState(clips(), true);
+        // The Editor has the project's media; the Media tab's list is still loading.
+        setMediaTabLibrary({ _tag: "loading" });
+        const field = document.createElement("input");
+        document.body.append(field);
+        try {
+          field.focus();
+          requestEditorMedia({ projectKey, mediaId: "clip-5" });
+          await using screen = await renderPanel(TALL_PX);
+          await expect
+            .element(screen.getByRole("tab", { name: "Media" }))
+            .toHaveAttribute("aria-selected", "true");
+          const row = () =>
+            document.querySelector('#editor-tabpanel-media [data-media-id="clip-5"]');
+          expect(row()).toBeNull();
+          field.dispatchEvent(
+            input === "keydown"
+              ? new KeyboardEvent("keydown", { key: "a", bubbles: true })
+              : new PointerEvent("pointerdown", { bubbles: true }),
+          );
+          expect(useEditorMediaRequestStore.getState().request).toBeNull();
+          // The list draws its rows.
+          await act(() => setMediaTabLibrary(null));
+          await vi.waitFor(() => expect(row()?.getClientRects().length ?? 0).toBeGreaterThan(0));
+          // Past the list's own 2 s limit, a step at a time so the page can draw between steps.
+          let advanced = 0;
+          await vi.waitFor(() => {
+            vi.advanceTimersByTime(200);
+            advanced += 200;
+            expect(advanced).toBeGreaterThan(2500);
+          });
+          expect(document.activeElement).toBe(field);
+        } finally {
+          setMediaTabLibrary(null);
+          field.remove();
+        }
+      },
+    );
+
+    it("drops a request no Editor showed once its time is up", async () => {
+      using _timers = fakeTimers();
+      requestEditorMedia({ projectKey, mediaId: "clip-11" });
+      vi.advanceTimersByTime(4999);
+      expect(useEditorMediaRequestStore.getState().request?.mediaId).toBe("clip-11");
+      vi.advanceTimersByTime(1);
+      expect(useEditorMediaRequestStore.getState().request).toBeNull();
+    });
+
+    it("drops a request for a clip the project no longer has, and one for another project", async () => {
+      using _player = keepPlayerStore();
+      setState(clips(), true);
+      const other = scopedProjectKey({
+        environmentId: EnvironmentId.make("env-1"),
+        projectId: ProjectId.make("project-2"),
+      });
+      requestEditorMedia({ projectKey: other, mediaId: "clip-3" });
+      await using screen = await renderPanel(TALL_PX);
+      await expect
+        .element(screen.getByRole("tab", { name: "Versions" }))
+        .toHaveAttribute("aria-selected", "true");
+      expect(useEditorMediaRequestStore.getState().request?.projectKey).toBe(other);
+      act(() => requestEditorMedia({ projectKey, mediaId: "removed" }));
+      await expect.poll(() => useEditorMediaRequestStore.getState().request).toBeNull();
+      await expect
+        .element(screen.getByRole("tab", { name: "Versions" }))
+        .toHaveAttribute("aria-selected", "true");
+    });
   });
 
   it("the empty player explains how to add a clip in the browser", async () => {
@@ -278,13 +505,13 @@ describe("EditorPanel", () => {
     expect(player).not.toBeNull();
     const button = page.elementLocator(player!).getByRole("button", { name: "Add media" });
     await expect.element(button).toBeDisabled();
-    await expect.element(button).toHaveAccessibleDescription(BROWSER_ADD_MEDIA_HINT);
-    expect(screen.getByText("Drop a clip here", { exact: false }).query()).toBeNull();
+    await expect.element(button).toHaveAccessibleDescription("Drop a video into the chat.");
+    expect(screen.getByText("Drop a video here", { exact: false }).query()).toBeNull();
     // The player and the Media tab each say it once; Media's "Add media" is in the tab bar
     // (S7V-122), off, with the hint as its description.
     await screen.getByRole("tab", { name: "Media" }).click();
     const assets = page.elementLocator(document.getElementById("editor-tabpanel-media")!);
-    expect(assets.getByText(BROWSER_ADD_MEDIA_HINT).elements()).toHaveLength(1);
+    expect(assets.getByText("Drop a video into the chat.").elements()).toHaveLength(1);
     const tabBar = screen.getByTestId("editor-tab-bar");
     await expect
       .element(tabBar.getByRole("button", { name: "Add media" }))
@@ -470,6 +697,133 @@ describe("EditorPanel", () => {
       (await notNow.findElement()).focus();
       await userEvent.keyboard("{Enter}");
       expect(commands.historyDismiss).toHaveBeenCalledTimes(1);
+    });
+
+    // S7V-108: the question goes at once now, and must not take the Editor's keys with it.
+    it("hands focus on when a notice's own button takes it away", async () => {
+      withCleanup({ versions: 51, bytes: 1024 * 1024 });
+      const ready = state.edit as Extract<ProjectEditState, { _tag: "ready" }>;
+      const notice = "That change was not kept; the edit is back to its last saved version.";
+      state.edit = { _tag: "ready", snapshot: { ...ready.snapshot, notice } };
+      commands.historyDismiss.mockReset();
+      commands.historyDismiss.mockResolvedValueOnce({ _tag: "Success", value: {} });
+      await using screen = await renderPanel(TALL_PX);
+      // The refusal is dismissed by keyboard: focus moves to the old-versions question.
+      (await screen.getByRole("button", { name: "Dismiss" }).findElement()).focus();
+      await userEvent.keyboard("{Enter}");
+      const question = banner(screen).element().closest("[data-notice]");
+      await expect.poll(() => document.activeElement).toBe(question);
+      // "Not now" by keyboard; the server's snapshot takes the question away. Focus stays in the
+      // Editor, where its keys work, not on the page.
+      (await screen.getByRole("button", { name: "Not now" }).findElement()).focus();
+      await userEvent.keyboard("{Enter}");
+      withCleanup();
+      await screen.rerender(panel());
+      await expect
+        .poll(() => document.activeElement?.closest("[data-editor-keys]") ?? null)
+        .not.toBeNull();
+      expect(document.activeElement?.closest("[data-notice]")).toBeNull();
+      // Focus that later falls to the page is left there when a notice arrives. Any focus move
+      // is a frame later: fake the timers and run that frame.
+      (document.activeElement as HTMLElement).blur();
+      using _timers = fakeTimers();
+      const current = state.edit as Extract<ProjectEditState, { _tag: "ready" }>;
+      state.edit = {
+        _tag: "ready",
+        snapshot: { ...current.snapshot, revision: current.snapshot.revision + 1, notice },
+      };
+      await screen.rerender(panel());
+      await expect.element(screen.getByText(notice)).toBeVisible();
+      await act(() => vi.runOnlyPendingTimers());
+      expect(document.activeElement).toBe(document.body);
+    });
+
+    it("hands focus on after Remove all, and leaves focus that is elsewhere alone", async () => {
+      withCleanup({ versions: 51, bytes: 1024 * 1024 });
+      const freed = { removedVersions: 50, removedSteps: 50, freedBytes: 1024 * 1024 };
+      commands.historyClean.mockReset();
+      commands.historyClean.mockResolvedValueOnce({ _tag: "Success", value: freed });
+      // The server publishes the snapshot before it replies: the question goes while the
+      // confirmation is still open.
+      let reply: (value: unknown) => void = () => {};
+      commands.historyClean.mockReturnValueOnce(new Promise((resolve) => (reply = resolve)));
+      await using screen = await renderPanel(TALL_PX);
+      // Another popup opened and closed first: closing this one must not send focus back to its
+      // button once the question has gone.
+      await screen.getByRole("button", { name: "Export for editors" }).click();
+      await expect
+        .element(screen.getByRole("dialog", { name: "Export for editors" }))
+        .toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await expect
+        .element(screen.getByRole("dialog", { name: "Export for editors" }))
+        .not.toBeInTheDocument();
+      (await screen.getByRole("button", { name: "Remove all old versions" }).findElement()).focus();
+      await userEvent.keyboard("{Enter}");
+      const confirm = screen.getByRole("button", { name: "Remove all", exact: true });
+      await expect.element(confirm).toBeEnabled();
+      (await confirm.findElement()).focus();
+      await userEvent.keyboard("{Enter}");
+      withCleanup();
+      await screen.rerender(panel());
+      await act(async () => reply({ _tag: "Success", value: freed }));
+      await expect.element(screen.getByRole("alertdialog")).not.toBeInTheDocument();
+      // No notice is left: focus goes to the player.
+      const player = document.querySelector('[data-testid=editor-player-area] [tabindex="0"]');
+      await expect.poll(() => document.activeElement).toBe(player);
+      // Asked again, then taken away by the chat while focus is on Export: it stays there.
+      withCleanup({ versions: 51, bytes: 1024 * 1024 });
+      await screen.rerender(panel());
+      const exportButton = (await screen
+        .getByRole("button", { name: "Export" })
+        .findElement()) as HTMLElement;
+      exportButton.focus();
+      using _timers = fakeTimers();
+      withCleanup();
+      await screen.rerender(panel());
+      await act(() => vi.runOnlyPendingTimers());
+      expect(document.activeElement).toBe(exportButton);
+      // Only the question's own buttons hand focus on: with focus on the page, it stays there.
+      withCleanup({ versions: 51, bytes: 1024 * 1024 });
+      await screen.rerender(panel());
+      await expect.element(banner(screen)).toBeVisible();
+      exportButton.blur();
+      withCleanup();
+      await screen.rerender(panel());
+      await act(() => vi.runOnlyPendingTimers());
+      expect(document.activeElement).toBe(document.body);
+    });
+
+    it("returns focus to Remove all when the question stays after a clean", async () => {
+      // Kept tagged and exported versions can leave the question up after either clean.
+      withCleanup({ versions: 120, bytes: 1024 * 1024 });
+      const freed = { removedVersions: 40, removedSteps: 40, freedBytes: 1024 * 1024 };
+      commands.historyClean.mockReset();
+      commands.historyClean.mockResolvedValue({ _tag: "Success", value: freed });
+      await using screen = await renderPanel(TALL_PX);
+      const removeAll = screen.getByRole("button", { name: "Remove all old versions" });
+      const confirmation = screen.getByRole("alertdialog");
+      // "Keep recent" leaves it up; then the confirmation is opened and closed with Escape.
+      (await screen.getByRole("button", { name: "Keep recent" }).findElement()).focus();
+      await userEvent.keyboard("{Enter}");
+      withCleanup({ versions: 80, bytes: 1024 * 1024 });
+      await screen.rerender(panel());
+      (await removeAll.findElement()).focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(confirmation).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(confirmation).not.toBeInTheDocument();
+      await expect.poll(() => document.activeElement).toBe(removeAll.element());
+      // "Remove all" succeeds and the question stays: focus is back on its button too.
+      await userEvent.keyboard("{Enter}");
+      const confirm = screen.getByRole("button", { name: "Remove all", exact: true });
+      await expect.element(confirm).toBeEnabled();
+      (await confirm.findElement()).focus();
+      await userEvent.keyboard("{Enter}");
+      withCleanup({ versions: 60, bytes: 1024 * 1024 });
+      await screen.rerender(panel());
+      await expect.element(confirmation).not.toBeInTheDocument();
+      await expect.poll(() => document.activeElement).toBe(removeAll.element());
     });
   });
 
@@ -1107,69 +1461,30 @@ describe("EditorPanel", () => {
         }
       },
     );
-
-    it("closes the start error when Export without captions is pressed", async () => {
-      setState([asset("clip-0")], true);
-      toasts.add.mockReset();
-      toasts.add.mockReturnValue("toast-1");
-      toasts.close.mockReset();
-      commands.start.mockReset();
-      commands.start
-        .mockResolvedValueOnce({
-          _tag: "Failure",
-          cause: Cause.fail(new ExportStartError({ projectId, reason: "no-transcript" })),
-        })
-        .mockResolvedValueOnce({
-          _tag: "Success",
-          value: { jobId: EngineJobId.make("job-2"), path: "exports/edit.mp4" },
-        });
-      try {
-        await using screen = await renderPanel();
-        await screen.getByRole("button", { name: "Export" }).click();
-        await vi.waitFor(() => expect(toasts.add).toHaveBeenCalledTimes(1));
-        await act(async () => toasts.add.mock.calls[0]![0].actionProps.onClick());
-        expect(toasts.close).toHaveBeenCalledWith("toast-1");
-      } finally {
-        toasts.add.mockReset();
-        reset();
-      }
-    });
   });
 
-  it("offers to export without captions when the clip has no transcript", async () => {
+  // S7V-179: Export no longer asks for a transcript, so its start error offers no way around one.
+  it("shows why an export couldn't start, with no captions action", async () => {
     setState([asset("clip-0")], true);
     toasts.add.mockReset();
     commands.start.mockReset();
-    commands.start
-      .mockResolvedValueOnce({
-        _tag: "Failure",
-        cause: Cause.fail(new ExportStartError({ projectId, reason: "no-transcript" })),
-      })
-      .mockResolvedValueOnce({
-        _tag: "Success",
-        value: { jobId: EngineJobId.make("job-2"), path: "exports/edit.mp4" },
-      });
+    commands.start.mockResolvedValueOnce({
+      _tag: "Failure",
+      cause: Cause.fail(new ExportStartError({ projectId, reason: "exports-folder" })),
+    });
     await using screen = await renderPanel();
     await screen.getByRole("button", { name: "Export" }).click();
-    // Captions are on by default: the first request does not turn them off.
     expect(commands.start).toHaveBeenNthCalledWith(1, {
       environmentId: EnvironmentId.make("env-1"),
       input: { projectId },
     });
     await vi.waitFor(() => expect(toasts.add).toHaveBeenCalledTimes(1));
     const toast = toasts.add.mock.calls[0]![0];
-    expect(toast).toMatchObject({
+    expect(toast).toEqual({
       type: "error",
       title: "Couldn't start the export",
-      description: "Transcribe the clip first, or export without captions.",
-      actionProps: { children: "Export without captions" },
+      description: "Could not create the project's exports folder.",
     });
-    await act(async () => toast.actionProps.onClick());
-    expect(commands.start).toHaveBeenNthCalledWith(2, {
-      environmentId: EnvironmentId.make("env-1"),
-      input: { projectId, captions: false },
-    });
-    await expect.element(screen.getByRole("progressbar", { name: "Export" })).toBeVisible();
   });
 
   it("lists what won't carry over before an export for editors, then starts it", async () => {
@@ -1266,7 +1581,7 @@ describe("EditorPanel", () => {
     commands.interchange
       .mockResolvedValueOnce({
         _tag: "Failure",
-        cause: Cause.fail(new ExportStartError({ projectId, reason: "no-transcript" })),
+        cause: Cause.fail(new ExportStartError({ projectId, reason: "exports-folder" })),
       })
       .mockResolvedValueOnce({ _tag: "Success", value: { files: [], dropped: ["zooms"] } });
     await using screen = await renderPanel();
@@ -1274,7 +1589,7 @@ describe("EditorPanel", () => {
     const dialog = screen.getByRole("dialog", { name: "Export for editors" });
     await dialog.getByRole("button", { name: "Next" }).click();
     await expect
-      .element(dialog.getByText("Transcribe the clip first, or export without captions."))
+      .element(dialog.getByText("Could not create the project's exports folder."))
       .toBeVisible();
     // Still choosing: the user can turn the captions file off and check again.
     await dialog.getByRole("radio", { name: /No captions file/u }).click();
@@ -1285,7 +1600,7 @@ describe("EditorPanel", () => {
     });
     await expect.element(dialog.getByText("What won't carry over to Final Cut Pro:")).toBeVisible();
     await expect
-      .element(dialog.getByText("Transcribe the clip first, or export without captions."))
+      .element(dialog.getByText("Could not create the project's exports folder."))
       .not.toBeInTheDocument();
   });
 
@@ -1451,7 +1766,7 @@ describe("EditorPanel", () => {
     const scroller = document.querySelector<HTMLElement>("[data-testid=timeline-scroller]")!;
     const ppf = Number(scroller.dataset.pxPerFrame);
     await userEvent.click(ruler, { position: { x: 12.5 * ppf, y: 10 } });
-    await toolbar.getByRole("button", { name: "Split" }).click();
+    await toolbar.getByRole("button", { name: "Split at the playhead" }).click();
     await vi.waitFor(() =>
       expect(commands.apply).toHaveBeenCalledWith({
         environmentId: EnvironmentId.make("env-1"),
@@ -1473,7 +1788,9 @@ describe("EditorPanel", () => {
         input: { projectId },
       }),
     );
-    await expect.element(toolbar.getByRole("button", { name: "Redo" })).toBeDisabled();
+    await expect
+      .element(toolbar.getByRole("button", { name: "Redo" }))
+      .toHaveAttribute("aria-disabled", "true");
   });
 
   // S7V-101: the Editor owns its keys; the composer's type-to-focus takes them only outside it.
@@ -1772,7 +2089,7 @@ describe("EditorPanel", () => {
       await using screen = await renderPanel();
       await screen.getByRole("tab", { name: "Media" }).click();
       const list = page.elementLocator(document.getElementById("editor-tabpanel-media")!);
-      await drag(list.getByText("No clips yet").element(), clip(), "drop");
+      await drag(list.getByText("No clips yet.").element(), clip(), "drop");
       await vi.waitFor(() => expect(commands.plan).toHaveBeenCalled());
       expect(commands.plan).toHaveBeenCalledTimes(1);
     });
@@ -1955,6 +2272,7 @@ describe("EditorPanel", () => {
             consent: "unasked",
             loadedProfile: null,
           } as TranscribeModelsStatus;
+          useSpeechModelRequests.getState().request(EnvironmentId.make("env-1"));
           const exportKey = latestExportStorageKey({
             environmentId: EnvironmentId.make("env-1"),
             projectId,
@@ -2105,6 +2423,7 @@ describe("EditorPanel", () => {
           } finally {
             state.versions = { _tag: "loading" };
             state.speech = null;
+            useSpeechModelRequests.getState().clear(EnvironmentId.make("env-1"));
             localStorage.removeItem(exportKey);
           }
         },
@@ -2132,6 +2451,7 @@ describe("EditorPanel", () => {
           consent: "unasked",
           loadedProfile: null,
         } as TranscribeModelsStatus;
+        useSpeechModelRequests.getState().request(EnvironmentId.make("env-1"));
         const exportKey = latestExportStorageKey({
           environmentId: EnvironmentId.make("env-1"),
           projectId,
@@ -2183,6 +2503,7 @@ describe("EditorPanel", () => {
         } finally {
           state.versions = { _tag: "loading" };
           state.speech = null;
+          useSpeechModelRequests.getState().clear(EnvironmentId.make("env-1"));
           localStorage.removeItem(exportKey);
         }
       });
@@ -2206,6 +2527,7 @@ describe("EditorPanel", () => {
           consent: "unasked",
           loadedProfile: null,
         } as TranscribeModelsStatus;
+        useSpeechModelRequests.getState().request(EnvironmentId.make("env-1"));
         const layoutUi = () => (
           <div className="flex h-screen w-screen bg-background text-foreground">
             <div className="w-[255px] shrink-0 border-r">Sidebar (stand-in)</div>
@@ -2282,6 +2604,7 @@ describe("EditorPanel", () => {
           await expect.poll(refusalInView).toBe(true);
         } finally {
           state.speech = null;
+          useSpeechModelRequests.getState().clear(EnvironmentId.make("env-1"));
         }
       });
 
@@ -2304,6 +2627,7 @@ describe("EditorPanel", () => {
           consent: "unasked",
           loadedProfile: null,
         } as TranscribeModelsStatus;
+        useSpeechModelRequests.getState().request(EnvironmentId.make("env-1"));
         const layoutUi = () => (
           <div className="flex h-screen w-screen bg-background text-foreground">
             <div className="w-[255px] shrink-0 border-r">Sidebar (stand-in)</div>
@@ -2352,6 +2676,7 @@ describe("EditorPanel", () => {
           expect(document.activeElement).toBe(exportButton);
         } finally {
           state.speech = null;
+          useSpeechModelRequests.getState().clear(EnvironmentId.make("env-1"));
         }
       });
 
@@ -2372,8 +2697,8 @@ describe("EditorPanel", () => {
             await using screen = await layout();
             await expect.element(screen.getByText("Main", { exact: true })).toBeVisible();
             await expect
-              .element(screen.getByRole("button", { name: "Make main, version 5" }))
-              .toBeVisible();
+              .element(screen.getByRole("button", { name: "Make v5 the main version" }))
+              .toBeInTheDocument();
             await page.screenshot({ path: `${SHOTS}/layout-versions-${theme}-${w}.png` });
             await drag(await videoOf(screen), clip(), "dragover");
             await expect
@@ -2386,6 +2711,122 @@ describe("EditorPanel", () => {
           }
         },
       );
+
+      // S7V-104 AC-7: the version list is one Tab stop, so the timeline is as near with 20
+      // versions as with 2; the tabs are one stop too, with the arrows between them.
+      it("reaches the timeline in the same Tab presses with 2 or 20 versions", async () => {
+        await page.viewport(1440, 900);
+        using _tracks = withTracks();
+        const presses: number[] = [];
+        for (const count of [2, 20]) {
+          setState([asset("clip-0")], true);
+          state.versions = {
+            _tag: "ready",
+            versions: Array.from({ length: count }, (_, index) => ({
+              n: count - index,
+              revision: count - index + 1,
+              at: at(index),
+              author: "you" as const,
+              changes: [`Trimmed clip ${index}`],
+              current: index === 0,
+            })),
+          };
+          try {
+            await using screen = await layout();
+            await expect.element(screen.getByText("Main", { exact: true })).toBeVisible();
+            (screen.getByRole("tab", { name: "Versions" }).element() as HTMLElement).focus();
+            let steps = 0;
+            while (
+              document.activeElement?.getAttribute("data-testid") !== "timeline-scroller" &&
+              steps < 40
+            ) {
+              await userEvent.tab();
+              steps += 1;
+              // No other tab is a stop on the way.
+              expect(document.activeElement?.getAttribute("role")).not.toBe("tab");
+            }
+            expect(document.activeElement?.getAttribute("data-testid")).toBe("timeline-scroller");
+            presses.push(steps);
+          } finally {
+            state.versions = { _tag: "loading" };
+          }
+        }
+        expect(presses[0]).toBe(presses[1]);
+        expect(presses[0]).toBeLessThanOrEqual(10);
+      });
+
+      it("moves between the Editor's tabs with the arrows, and T jumps to the timeline", async () => {
+        await page.viewport(1440, 900);
+        using _tracks = withTracks();
+        setState([asset("clip-0")], true);
+        state.versions = versions;
+        try {
+          await using screen = await layout();
+          const tab = (name: string) => screen.getByRole("tab", { name, exact: true });
+          await expect.element(tab("Versions")).toHaveAttribute("tabindex", "0");
+          await expect.element(tab("Media")).toHaveAttribute("tabindex", "-1");
+          (tab("Versions").element() as HTMLElement).focus();
+          await userEvent.keyboard("{ArrowRight}");
+          await expect.element(tab("Comments")).toHaveFocus();
+          await expect.element(tab("Comments")).toHaveAttribute("aria-selected", "true");
+          await userEvent.keyboard("{End}");
+          await expect.element(tab("Media")).toHaveFocus();
+          await userEvent.keyboard("{ArrowRight}");
+          await expect.element(tab("Versions")).toHaveFocus();
+          await userEvent.keyboard("{ArrowLeft}");
+          await expect.element(tab("Media")).toHaveAttribute("aria-selected", "true");
+          await userEvent.keyboard("{Home}");
+          await expect.element(tab("Versions")).toHaveAttribute("aria-selected", "true");
+          // T from anywhere in the Editor: here, a version row.
+          (screen.getByRole("listitem").first().element() as HTMLElement).focus();
+          await userEvent.keyboard("t");
+          const scroller = document.activeElement as HTMLElement;
+          expect(scroller.getAttribute("data-testid")).toBe("timeline-scroller");
+          // Its ring is drawn on all four sides, above the sticky ruler and track names.
+          const ring = document.querySelector<HTMLElement>("[data-testid=timeline-focus-ring]")!;
+          expect(getComputedStyle(ring).display).toBe("block");
+          expect(Number(getComputedStyle(ring).zIndex)).toBeGreaterThan(30);
+          const [box, drawn] = [scroller.getBoundingClientRect(), ring.getBoundingClientRect()];
+          expect([drawn.top, drawn.left, drawn.width]).toEqual([box.top, box.left, box.width]);
+          // The timeline says so on hover.
+          const hint = document.querySelector<HTMLElement>("[data-timeline-key-hint]")!;
+          await userEvent.hover(hint);
+          await expect
+            .poll(() => document.querySelector("[data-slot=tooltip-popup]")?.textContent ?? null)
+            .toBe("Jump to timeline (T)");
+        } finally {
+          state.versions = { _tag: "loading" };
+        }
+      });
+
+      // S7V-104 AC-8: the player's buttons and the Editor's icon buttons are 28 px or more.
+      it.each([
+        [1440, 900],
+        [1180, 760],
+      ] as const)("gives every icon button a 28 px target at %ix%i", async (w, h) => {
+        await page.viewport(w, h);
+        using _tracks = withTracks();
+        setState([asset("clip-0")], true);
+        state.versions = versions;
+        try {
+          await using screen = await layout();
+          await expect.element(screen.getByRole("button", { name: "Play" })).toBeVisible();
+          const icons = [
+            ...document.querySelectorAll<HTMLElement>("[data-testid=editor-panel] button"),
+          ].filter((button) => button.textContent?.trim() === "" && button.querySelector("svg"));
+          const names = icons.map((button) => button.getAttribute("aria-label"));
+          for (const name of ["Play", "Previous frame", "Next frame", "Split at the playhead"]) {
+            expect(names).toContain(name);
+          }
+          for (const button of icons) {
+            const rect = button.getBoundingClientRect();
+            expect(rect.width, button.getAttribute("aria-label") ?? "").toBeGreaterThanOrEqual(28);
+            expect(rect.height, button.getAttribute("aria-label") ?? "").toBeGreaterThanOrEqual(28);
+          }
+        } finally {
+          state.versions = { _tag: "loading" };
+        }
+      });
 
       // S7V-099: captions are shaped in the chat; the header keeps only Export.
       it.each([

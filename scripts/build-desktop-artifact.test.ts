@@ -577,6 +577,12 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       });
       assert.equal((mac.mac as { minimumSystemVersion: string }).minimumSystemVersion, "14.0");
       assert.include(mac.files as ReadonlyArray<string>, "!engine-runtime/**/*");
+      // The set-up's sample clip ships once, beside app.asar (S7V-147).
+      assert.deepInclude(mac.extraResources as ReadonlyArray<unknown>, {
+        from: "apps/desktop/resources/sample",
+        to: "sample",
+      });
+      assert.include(mac.files as ReadonlyArray<string>, "!apps/desktop/resources/sample/**/*");
       const linux = yield* createBuildConfig(
         "linux",
         "AppImage",

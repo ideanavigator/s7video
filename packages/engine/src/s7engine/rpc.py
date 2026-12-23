@@ -37,6 +37,8 @@ MEDIA_ERROR = 1002
 CANCELLED = 1003
 MISSING_TOOL = 1004
 OUTPUT_ERROR = 1005
+# A tool hit its time limit on a busy machine: not the file's fault, so it is not MEDIA_ERROR (S7V-106).
+TOOL_TIMEOUT = 1012
 
 log = logging.getLogger("s7engine")
 

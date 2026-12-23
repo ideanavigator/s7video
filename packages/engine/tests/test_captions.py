@@ -17,11 +17,11 @@ from typing import Any
 
 import pytest
 from engine_support import FFMPEG, Wire
-from export_support import make_edit
+from export_support import make_edit, transcript_caption_items
 
-from s7engine import captions_ass, captions_from_words
+from s7engine import captions_ass
 from s7engine.jobs import JobContext
-from s7engine.rpc import MEDIA_ERROR, RpcError
+from s7engine.rpc import FILE_NOT_FOUND, MEDIA_ERROR, RpcError
 from s7engine.methods import captions, export
 
 W, H = 288, 512
@@ -37,23 +37,6 @@ def _transcript(words: list[tuple[str, int, int]]) -> dict[str, Any]:
     return {"media": "cam", "fps": {"num": 30, "den": 1}, "words": [{"text": t, "startFrame": s, "endFrame": e} for t, s, e in words]}
 
 
-def _track_items(plan: export.Plan, transcript: dict[str, Any]) -> list[dict[str, Any]]:
-    """The caption items "add captions" writes: one per uncut run, words in timeline frames."""
-    items = []
-    for index, group in enumerate(captions_from_words.map_words(plan.segments, {"cam": transcript}, plan.rate)):
-        start, end = group[0].start, max(word.end for word in group)
-        items.append(
-            {
-                "id": f"c{index + 1}",
-                "start": start,
-                "duration": end - start,
-                "text": " ".join(word.text for word in group),
-                "words": [{"text": word.text, "start": word.start, "duration": word.end - word.start} for word in group],
-            }
-        )
-    return items
-
-
 SPOKEN = [("So", 0, 5), ("today", 6, 11), ("we", 12, 17), ("cut", 18, 23), ("the", 24, 29), ("silences.", 30, 35),
           ("Then", 66, 71), ("across", 85, 125), ("we", 130, 135), ("add", 136, 141), ("captions", 142, 147)]
 
@@ -61,13 +44,12 @@ SPOKEN = [("So", 0, 5), ("today", 6, 11), ("we", 12, 17), ("cut", 18, 23), ("the
 def test_render_chunks_equal_the_export_chunks(tmp_path: Path) -> None:
     edit = _edit(tmp_path, [(0, 40), (60, 90), (120, 160)], [])
     plan = export.plan_segments(edit, W, H)
-    transcript = _transcript(SPOKEN)
-    fallback = export.export_chunks(edit, plan, {"transcripts": [transcript]})
-    edit["tracks"][1]["items"] = _track_items(plan, transcript)
-    # The track has one item per uncut run, so its chunks are the transcript fallback's (AC-7).
-    assert export.export_chunks(edit, plan, {}) == fallback
-    assert captions.chunks_of(edit) == fallback
-    assert [c.text for c in fallback][:2] == ["So today we", "cut the silences."]
+    # S7V-179: no caption items, no captions, in the player as in the export.
+    assert captions.chunks_of(edit) == export.export_chunks(edit, plan) == []
+    edit["tracks"][1]["items"] = transcript_caption_items(plan, {"cam": _transcript(SPOKEN)})
+    chunks = export.export_chunks(edit, plan)
+    assert captions.chunks_of(edit) == chunks
+    assert [c.text for c in chunks][:2] == ["So today we", "cut the silences."]
 
 
 def test_muted_caption_track_gives_no_chunks(tmp_path: Path) -> None:
@@ -82,11 +64,8 @@ def test_chunks_end_with_the_timeline(tmp_path: Path) -> None:
     assert [(c.start, c.end) for c in captions.chunks_of(edit)] == [(20, 30)]
 
 
-def _render(edit: dict[str, Any], cache: Path, transcripts: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    params: dict[str, Any] = {"edit": edit, "cacheDir": str(cache)}
-    if transcripts is not None:
-        params["transcripts"] = transcripts
-    return captions._render(params, JobContext.detached())
+def _render(edit: dict[str, Any], cache: Path) -> dict[str, Any]:
+    return captions._render({"edit": edit, "cacheDir": str(cache)}, JobContext.detached())
 
 
 def test_no_captions_writes_no_stills(tmp_path: Path) -> None:
@@ -258,7 +237,7 @@ def test_karaoke_draws_one_still_per_word_state(tmp_path: Path) -> None:
     assert len({(folder / c["png"]).read_bytes() for c in chunks}) == 3
     # The export draws the same events: one per word state, on the same frames.
     plan = export.plan_segments(edit, W, H)
-    cues = captions_ass.cues(export.export_chunks(edit, plan, {}), export.caption_style(edit))
+    cues = captions_ass.cues(export.export_chunks(edit, plan), export.caption_style(edit))
     assert [(cue.start, cue.end, cue.lit) for cue in cues] == [(0, 10, 0), (10, 15, 1), (15, 25, 2)]
 
 
@@ -296,23 +275,19 @@ def test_prune_keeps_the_newest_looks_and_never_counts_temp_folders(tmp_path: Pa
 
 
 @pytest.mark.usefixtures("tools")
-def test_fallback_stills_equal_the_stills_of_an_added_track(tmp_path: Path) -> None:
-    """With transcripts and no caption track the export burns in transcript captions; so does the player."""
+def test_stills_are_the_export_chunks_of_the_track(tmp_path: Path) -> None:
+    """The player shows the transcript track's captions exactly as the export burns them in."""
     edit = _edit(tmp_path, [(0, 40), (60, 90), (120, 160)], [])
-    transcript = _transcript(SPOKEN)
     cache = tmp_path / "cache"
-    fallback = _render(edit, cache, [transcript])
-    assert len(fallback["chunks"]) >= 4
     plan = export.plan_segments(edit, W, H)
-    assert [(c["start"], c["end"]) for c in fallback["chunks"]] == [
-        (c.start, c.end) for c in export.export_chunks(edit, plan, {"transcripts": [transcript]})
-    ]
-    edit["tracks"][1]["items"] = _track_items(plan, transcript)
-    tracked = _render(edit, cache, [transcript])
-    assert tracked["chunks"] == fallback["chunks"] and tracked["drawn"] == 0
+    edit["tracks"][1]["items"] = transcript_caption_items(plan, {"cam": _transcript(SPOKEN)})
+    tracked = _render(edit, cache)
+    assert len(tracked["chunks"]) >= 4
+    assert [(c["start"], c["end"]) for c in tracked["chunks"]] == [(c.start, c.end) for c in export.export_chunks(edit, plan)]
+    assert _render(edit, cache)["drawn"] == 0
     # A muted caption track means no captions, in the export and the player.
     edit["tracks"][1]["muted"] = True
-    assert _render(edit, cache, [transcript])["chunks"] == []
+    assert _render(edit, cache)["chunks"] == []
 
 
 @pytest.mark.usefixtures("tools")
@@ -334,8 +309,9 @@ def test_reply_size_for_a_ten_minute_edit(tmp_path: Path) -> None:
             text = real[(index + repeat * 5) % len(real)][0]
             if repeat * loop + end < minutes * 60 * 30:
                 spoken.append((text, repeat * loop + start, repeat * loop + end))
+    edit["tracks"][1]["items"] = transcript_caption_items(export.plan_segments(edit, 1080, 1920), {"cam": _transcript(spoken)})
     started = time.perf_counter()
-    result = _render(edit, tmp_path / "cache", [_transcript(spoken)])
+    result = _render(edit, tmp_path / "cache")
     seconds = time.perf_counter() - started
     folder = tmp_path / "cache" / result["folder"]
     names = {chunk["png"] for chunk in result["chunks"]}
@@ -349,7 +325,7 @@ def test_reply_size_for_a_ten_minute_edit(tmp_path: Path) -> None:
     assert reply < 32_000_000
     # S7V-037: the highlighted look has one entry per word being said; the server's 200 KB reply
     # test (CaptionStillsService.test.ts) allows 4 per chunk, the looks' maxWords.
-    chunks = captions.chunks_of(edit, [_transcript(spoken)])
+    chunks = captions.chunks_of(edit)
     states = captions_ass.cues(chunks, "s7-karaoke")
     print(f"10-minute edit in s7-karaoke: {len(states)} word states for {len(chunks)} chunks")
     assert len(states) <= 4 * len(chunks)
@@ -403,6 +379,86 @@ def test_preview_band_frames_the_sample_line() -> None:
             assert (right - left) % 2 == (bottom - top) % 2 == 0
             # The line's bottom edge is inside the band, with room above for its height.
             assert top < height - layout.margin_bottom - layout.font_size < height - layout.margin_bottom < bottom
+
+
+def _bright_extent(path: Path) -> int:
+    """How many columns the white text of a preview spans."""
+    assert FFMPEG is not None
+    width, height, _ = _png_size_and_mode(path)
+    gray = subprocess.run(
+        [FFMPEG, "-v", "error", "-i", str(path), "-vf", "format=gray", "-f", "rawvideo", "-"], check=True, capture_output=True
+    ).stdout
+    columns = [x for x in range(width) if any(gray[y * width + x] > 200 for y in range(height))]
+    return columns[-1] - columns[0] + 1
+
+
+def _frame_png(path: Path, source: str, size: str) -> Path:
+    assert FFMPEG is not None
+    subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", f"{source}=size={size}:rate=1", "-frames:v", "1", "-y", str(path)], check=True)
+    return path
+
+
+@pytest.mark.usefixtures("tools")
+@pytest.mark.parametrize(("width", "height"), [(1080, 1920), (1920, 1080)])
+def test_previews_share_one_strip_and_a_smaller_look_shows_smaller(tmp_path: Path, width: int, height: int) -> None:
+    """S7V-107: every look is cut at the same size, so Minimal reads smaller than Plain, as in the export."""
+    cache = tmp_path / "cache"
+    bands = {preset: captions.preview_band(width, height, preset) for preset in captions_ass.presets()}
+    assert len({(right - left, bottom - top) for left, top, right, bottom in bands.values()}) == 1
+    drawn = {}
+    for preset in ("s7-neutral", "s7-minimal"):
+        result = captions._preview({"preset": preset, "width": width, "height": height, "cacheDir": str(cache)}, JobContext.detached())
+        drawn[preset] = cache / captions.PREVIEWS_DIR / result["folder"] / result["png"]
+    assert _png_size_and_mode(drawn["s7-neutral"])[:2] == _png_size_and_mode(drawn["s7-minimal"])[:2]
+    assert _bright_extent(drawn["s7-minimal"]) < 0.9 * _bright_extent(drawn["s7-neutral"])
+
+
+@pytest.mark.parametrize(("width", "height"), [(1080, 1920), (1920, 1080), (1080, 1080), (1080, 1350), (1280, 720), (720, 1280)])
+def test_every_look_has_the_same_even_strip_on_every_canvas(width: int, height: int) -> None:
+    """S7V-107: one strip size per canvas, in even pixels, so no look is a row taller than another."""
+    bands = [captions.preview_band(width, height, preset) for preset in captions_ass.presets()]
+    assert len({(right - left, bottom - top) for left, top, right, bottom in bands}) == 1
+    assert all(value % 2 == 0 for band in bands for value in band)
+    assert all(0 <= left < right <= width and 0 <= top < bottom <= height for left, top, right, bottom in bands)
+
+
+@pytest.mark.usefixtures("tools")
+def test_preview_reads_a_frame_whose_folder_name_has_a_percent_sign(tmp_path: Path) -> None:
+    """S7V-107: the project folder is the user's to name; "50%design" is a file, not a numbered sequence."""
+    folder = tmp_path / "50%design"
+    folder.mkdir(parents=True)
+    frame = _frame_png(tmp_path / "frame.png", "testsrc2", "1920x1080").rename(folder / "frame.png")
+    params = {"preset": "s7-neutral", "width": 1080, "height": 1920, "cacheDir": str(tmp_path / "cache"), "background": str(frame)}
+    drawn = captions._preview(params, JobContext.detached())
+    assert (tmp_path / "cache" / captions.PREVIEWS_DIR / drawn["folder"] / drawn["png"]).is_file()
+
+
+@pytest.mark.usefixtures("tools")
+def test_preview_draws_over_the_frame_it_is_given_and_is_named_by_it(tmp_path: Path) -> None:
+    """S7V-107: over a frame of the user's clip, fitted to the canvas; a new frame is a new preview."""
+    cache = tmp_path / "cache"
+    params = {"preset": "s7-neutral", "width": 1080, "height": 1920, "cacheDir": str(cache)}
+    slate = captions._preview(params, JobContext.detached())
+    # A 16:9 frame for a 9:16 canvas: fitted as the export fits the clip.
+    frame = _frame_png(tmp_path / "frame.png", "testsrc2", "1920x1080")
+    over = captions._preview({**params, "background": str(frame)}, JobContext.detached())
+    assert over["folder"] == slate["folder"] and over["png"] != slate["png"]
+    picture = cache / captions.PREVIEWS_DIR / over["folder"] / over["png"]
+    assert _png_size_and_mode(picture)[:2] == _png_size_and_mode(cache / captions.PREVIEWS_DIR / slate["folder"] / slate["png"])[:2]
+    assert picture.read_bytes() != (cache / captions.PREVIEWS_DIR / slate["folder"] / slate["png"]).read_bytes()
+    # The same frame reads the cache; another picture at the same path draws anew.
+    assert captions._preview({**params, "background": str(frame)}, JobContext.detached()) == over
+    _frame_png(frame, "smptebars", "1080x1920")
+    assert captions._preview({**params, "background": str(frame)}, JobContext.detached())["png"] != over["png"]
+
+
+def test_preview_refuses_a_background_it_cannot_read(tmp_path: Path) -> None:
+    params = {"preset": "s7-neutral", "width": 1080, "height": 1920, "cacheDir": str(tmp_path)}
+    with pytest.raises(RpcError, match="must be absolute"):
+        captions._preview({**params, "background": "frame.png"}, JobContext.detached())
+    with pytest.raises(RpcError, match="was not found") as missing:
+        captions._preview({**params, "background": str(tmp_path / "gone.png")}, JobContext.detached())
+    assert missing.value.code == FILE_NOT_FOUND
 
 
 def test_preview_refuses_a_look_that_is_not_ours(tmp_path: Path) -> None:

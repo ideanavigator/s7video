@@ -330,24 +330,23 @@ describe("EditFrameService (S7V-082)", () => {
     ),
   );
 
-  it.effect("with no caption items, sends the transcripts and follows every cut", () =>
-    withFrames(({ projectId, root, calls, frames, edits }) =>
-      Effect.gen(function* () {
-        writeTranscript(root);
-        yield* apply(edits, projectId, video);
-        const first = yield* frames.render(projectId, 100);
-        assert.deepStrictEqual(
-          calls.frames[0]!.transcripts?.map((entry) => entry.media),
-          ["cam"],
-        );
-        assert.deepStrictEqual(yield* frames.render(projectId, 100), first);
-        // Transcript captions are placed through the cuts, so a cut elsewhere redraws.
-        yield* apply(edits, projectId, [
-          { _tag: "trimItem", itemId: "v1", edge: "end", frame: 80 },
-        ]);
-        assert.strictEqual(noteOf((yield* frames.render(projectId, 100)).pngBase64), "render 2");
-      }),
-    ),
+  // S7V-179: a transcript alone never captions the edit, so the frame doesn't depend on it.
+  it.effect(
+    "S7V-179: with no caption items, sends no transcripts and keeps the frame on a cut",
+    () =>
+      withFrames(({ projectId, root, calls, frames, edits }) =>
+        Effect.gen(function* () {
+          writeTranscript(root);
+          yield* apply(edits, projectId, video);
+          const first = yield* frames.render(projectId, 100);
+          assert.isUndefined(calls.frames[0]!.transcripts);
+          yield* apply(edits, projectId, [
+            { _tag: "trimItem", itemId: "v1", edge: "end", frame: 80 },
+          ]);
+          assert.deepStrictEqual(yield* frames.render(projectId, 100), first);
+          assert.strictEqual(calls.frames.length, 1);
+        }),
+      ),
   );
 
   it.effect("passes the engine's refusal on, and a gap's picture never answers past the end", () =>
@@ -507,4 +506,30 @@ describe.skipIf(!realEngineAvailable)("EditFrameService with the real engine", (
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+});
+
+describe("posterFrameOf (S7V-149)", () => {
+  const edit = (items: ReadonlyArray<{ start: number; duration: number }>) =>
+    ({
+      version: 1,
+      fps: { num: 30, den: 1 },
+      canvas: { width: 1080, height: 1920 },
+      media: [],
+      tracks: [
+        {
+          kind: "video",
+          id: "V1",
+          items: items.map((item, index) => ({ id: `v${index}`, media: "cam", in: 0, ...item })),
+        },
+      ],
+      markers: [],
+      metadata: {},
+    }) as unknown as Parameters<typeof EditFrameService.posterFrameOf>[0];
+
+  it("is about one second in, the last frame of a shorter edit, or a clip's first after a gap", () => {
+    assert.strictEqual(EditFrameService.posterFrameOf(edit([{ start: 0, duration: 300 }])), 30);
+    assert.strictEqual(EditFrameService.posterFrameOf(edit([{ start: 0, duration: 12 }])), 11);
+    assert.strictEqual(EditFrameService.posterFrameOf(edit([{ start: 45, duration: 60 }])), 45);
+    assert.strictEqual(EditFrameService.posterFrameOf(edit([])), null);
+  });
 });

@@ -63,8 +63,41 @@ export const MediaRelinkInput = Schema.Struct({
 });
 export type MediaRelinkInput = typeof MediaRelinkInput.Type;
 
+/** "Try again" on a sent attachment whose import failed (S7V-105). */
+export const MediaRetryAttachmentInput = Schema.Struct({
+  projectId: ProjectId,
+  attachmentId: TrimmedNonEmptyString,
+});
+export type MediaRetryAttachmentInput = typeof MediaRetryAttachmentInput.Type;
+
 export const MediaLibraryInput = Schema.Struct({ projectId: ProjectId });
 export type MediaLibraryInput = typeof MediaLibraryInput.Type;
+
+/** Search's Media filter (S7V-152): file names across video projects. An empty query lists all. */
+export const MediaSearchInput = Schema.Struct({
+  query: Schema.String.check(Schema.isMaxLength(200)),
+  /** Every project when absent. */
+  projectIds: Schema.optionalKey(Schema.Array(ProjectId).check(Schema.isMaxLength(500))),
+});
+export type MediaSearchInput = typeof MediaSearchInput.Type;
+
+/** At most this many matches come back from one environment. */
+export const MEDIA_SEARCH_LIMIT = 50;
+
+export const MediaSearchMatch = Schema.Struct({
+  projectId: ProjectId,
+  mediaId: EditId,
+  label: Schema.String,
+  kind: EditMediaKind,
+});
+export type MediaSearchMatch = typeof MediaSearchMatch.Type;
+
+export const MediaSearchResult = Schema.Struct({
+  matches: Schema.Array(MediaSearchMatch),
+  /** More matched than `MEDIA_SEARCH_LIMIT`; only the first ones came back. */
+  truncated: Schema.Boolean,
+});
+export type MediaSearchResult = typeof MediaSearchResult.Type;
 
 export const MediaProxyState = Schema.Struct({
   status: Schema.Literals(["none", "preparing", "ready", "failed"]),
@@ -178,12 +211,28 @@ export const MediaImporting = Schema.Struct({
 });
 export type MediaImporting = typeof MediaImporting.Type;
 
+/**
+ * A video or audio file sent in a video project's chat, imported when the message was sent
+ * (S7V-105). Kept for this server run, by the attachment's id.
+ */
+export const MediaAttachmentImport = Schema.Struct({
+  attachmentId: TrimmedNonEmptyString,
+  status: Schema.Literals(["importing", "done", "failed"]),
+  progress: Schema.optional(Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
+  mediaId: Schema.optional(EditId),
+  /** Why it failed, in plain words. */
+  explanation: Schema.optional(Schema.String),
+});
+export type MediaAttachmentImport = typeof MediaAttachmentImport.Type;
+
 export const MediaLibrarySnapshot = Schema.Struct({
   projectId: ProjectId,
   /** The document fps, for timecodes of audio-only media. */
   fps: EditRational,
   items: Schema.Array(MediaAsset),
   importing: Schema.Array(MediaImporting),
+  /** Optional so lists built before S7V-105 still decode. */
+  attachments: Schema.optional(Schema.Array(MediaAttachmentImport)),
 });
 export type MediaLibrarySnapshot = typeof MediaLibrarySnapshot.Type;
 
@@ -196,6 +245,8 @@ export const MediaLibraryErrorReason = Schema.Literals([
   "different-file",
   "unknown-media",
   "edit-failed",
+  /** The engine was busy or restarting, twice: the file may be fine, so adding it again can work (S7V-106). */
+  "busy",
 ]);
 export type MediaLibraryErrorReason = typeof MediaLibraryErrorReason.Type;
 

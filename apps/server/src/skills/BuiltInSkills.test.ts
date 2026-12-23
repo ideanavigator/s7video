@@ -6,7 +6,13 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { REDO_CHANGE, restoredChange, UNDO_CHANGE } from "../edit/EditDocumentService.ts";
+import {
+  REDO_CHANGE,
+  REDO_PREFIX,
+  restoredChange,
+  UNDO_CHANGE,
+  UNDO_PREFIX,
+} from "../edit/EditDocumentService.ts";
 import { MORE_CHANGES } from "../edit/EditHistoryService.ts";
 import { EDIT_FILE, PROJECT_FILE, projectFileContents } from "../edit/EditProjectLayout.ts";
 import { planClaudeSkillDispatch } from "../provider/Drivers/ClaudeSkillDispatch.ts";
@@ -214,7 +220,7 @@ it.layer(NodeServices.layer)("built-in skills", (it) => {
       }
       assert.include(
         flat,
-        `An "${UNDO_CHANGE}" cancels the change just before it and a "${REDO_CHANGE}" brings it back, so an undone change is not one to put back.`,
+        `A "${UNDO_PREFIX}..." line (or "${UNDO_CHANGE}") cancels the change it names and a "${REDO_PREFIX}..." line (or "${REDO_CHANGE}") brings it back, so an undone change is not one to put back.`,
       );
       assert.include(flat, "you can't see every change since the cut.");
       assert.include(
@@ -233,7 +239,7 @@ it.layer(NodeServices.layer)("built-in skills", (it) => {
       );
       // S7V-097: the cut's reply asks to re-duck ducked music, and the skill follows it.
       assert.include(flat, "If its result says to run `video_duck_music` again, do it");
-      // S7V-061: editing never exports; captions come with the export the user asks for.
+      // S7V-061: editing never exports; the export is the user's to ask for.
       assert.include(flat, "Do not export.");
       assert.include(flat, "Call `video_export` only when this message asks for a video file");
       assert.include(flat, "Call `video_canvas` only when the user names a shape");

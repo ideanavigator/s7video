@@ -69,6 +69,8 @@ export * from "./resourceTelemetry.ts";
 export * from "./engine.ts";
 export * from "./transcript.ts";
 export * from "./media.ts";
+export * from "./library.ts";
+export * from "./videoProject.ts";
 export * from "./comments.ts";
 export * from "./rpc.ts";
 export * from "./worktreeSetup.ts";

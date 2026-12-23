@@ -47,6 +47,8 @@ export const HistoryEntry = Schema.Struct({
   files: HistoryFiles,
   /** When the step was saved, epoch milliseconds. */
   at: Schema.Int,
+  /** The step's version line, so an undo or redo can name it (S7V-104); older logs lack it. */
+  change: Schema.optionalKey(Schema.String),
 });
 export type HistoryEntry = typeof HistoryEntry.Type;
 
@@ -72,6 +74,9 @@ export const EditVersionRecord = Schema.Struct({
   restoredFrom: Schema.optionalKey(Schema.Int),
   /** An export of this version finished; cleanup keeps it (S7V-050). */
   exported: Schema.optionalKey(Schema.Boolean),
+  /** The edit's length in frames when saved, and before its first change (S7V-103). */
+  frames: Schema.optionalKey(Schema.Int),
+  framesBefore: Schema.optionalKey(Schema.Int),
 });
 export type EditVersionRecord = typeof EditVersionRecord.Type;
 

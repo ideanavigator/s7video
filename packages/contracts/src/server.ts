@@ -662,6 +662,8 @@ export const ServerConfig = Schema.Struct({
    */
   systemGit: Schema.optionalKey(Schema.Boolean),
   newProjectsRoot: Schema.optionalKey(TrimmedNonEmptyString),
+  /** The bundled sample clip for "Try a sample clip" (S7V-147); absent when this copy has none. */
+  sampleClipPath: Schema.optionalKey(TrimmedNonEmptyString),
   /**
    * The latest stall long enough to notice, sent only for a few minutes after
    * it. A client that reconnects reads it to say why the host stopped

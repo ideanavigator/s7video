@@ -37,6 +37,7 @@ import {
   ASSET_ROUTE_PREFIX,
   issueAssetUrl,
   issueCaptionStillsUrl,
+  issueProjectPosterUrl,
   readMcpAppHtml,
   resolveAsset,
 } from "./AssetAccess.ts";
@@ -286,6 +287,38 @@ describe("AssetAccess", () => {
       expect(yield* resolveAsset(fresh, "cam.mp4")).toMatchObject({ path: clip });
       recordedProjectMedia.delete("project-a/cam/original");
       expect(yield* resolveAsset(fresh, "cam.mp4")).toBeNull();
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("library-item token serves only the file its library located (S7V-151)", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const folder = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "t3-library-item-" }),
+      );
+      const song = path.join(folder, "theme.mp3");
+      yield* fs.writeFileString(song, "not really audio");
+      const resource = {
+        _tag: "library-item" as const,
+        libraryId: "acme-studio-a1b2c3",
+        itemId: "theme",
+      };
+      const issued = yield* issueAssetUrl({ resource, libraryItemPath: song });
+      const suffix = issued.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+      const token = suffix.slice(0, suffix.indexOf("/"));
+      expect(yield* resolveAsset(token, "theme.mp3")).toMatchObject({
+        kind: "file",
+        path: song,
+        mimeType: "audio/mpeg",
+      });
+      // Without a located file there is no URL.
+      const refused = yield* issueAssetUrl({ resource }).pipe(Effect.flip);
+      expect(refused._tag).toBe("AssetWorkspaceAssetNotFoundError");
+      // A file swapped in at the same path is refused by the pinned inode.
+      yield* fs.remove(song);
+      yield* fs.writeFileString(song, "a replacement");
+      expect(yield* resolveAsset(token, "theme.mp3")).toBeNull();
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -1785,6 +1818,50 @@ describe("AssetAccess", () => {
         yield* fs.symlink(rootOf("a"), alias);
         projectRoots.set(projectA, alias);
         expect(yield* resolveAsset(token, still)).not.toBeNull();
+      }).pipe(Effect.provide(layerTest)),
+    );
+  });
+
+  describe("project posters (S7V-149)", () => {
+    const poster = `${"b".repeat(32)}.png`;
+    const projectA = ProjectId.make("project-a");
+    const projectB = ProjectId.make("project-b");
+
+    it.effect("serves only that project's posters, by the frame service's names", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const base = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "s7v-posters-" }),
+        );
+        for (const name of ["a", "b"]) {
+          const folder = path.join(base, name, ".s7cache", "posters");
+          yield* fs.makeDirectory(folder, { recursive: true });
+          yield* fs.writeFileString(path.join(folder, poster), `poster of ${name}`);
+        }
+        yield* fs.writeFileString(path.join(base, "a", ".s7cache", "posters", "notes.png"), "x");
+        projectRoots.clear();
+        projectRoots.set(projectA, path.join(base, "a"));
+        projectRoots.set(projectB, path.join(base, "b"));
+
+        expect(yield* issueProjectPosterUrl(projectA, "../edit.json")).toBeNull();
+        const url = yield* issueProjectPosterUrl(projectA, poster);
+        expect(url?.endsWith(`/${poster}`)).toBe(true);
+        const token = url!.slice(`${ASSET_ROUTE_PREFIX}/`.length, -(poster.length + 1));
+        const asset = yield* resolveAsset(token, poster);
+        expect(asset).toMatchObject({
+          kind: "file",
+          path: path.join(base, "a", ".s7cache", "posters", poster),
+          mimeType: "image/png",
+        });
+        if (asset?.kind !== "file") throw new Error("Expected a file asset");
+        const response = HttpServerResponse.toWeb(yield* assetFileResponse(asset));
+        expect(yield* Effect.promise(() => response.text())).toBe("poster of a");
+        // Another name in the folder, a climb out of it, or a removed project: nothing.
+        expect(yield* resolveAsset(token, "notes.png")).toBeNull();
+        expect(yield* resolveAsset(token, `../posters/${poster}`)).toBeNull();
+        projectRoots.delete(projectA);
+        expect(yield* resolveAsset(token, poster)).toBeNull();
       }).pipe(Effect.provide(layerTest)),
     );
   });

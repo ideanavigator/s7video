@@ -16,7 +16,9 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
+import { EditorShellSearch } from "../components/search/SearchDialog";
 import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
+import { NewVideoProjectDialogHost } from "../components/projects/NewVideoProjectDialog";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { DevReplayHost } from "../components/DevReplayHost";
@@ -156,6 +158,7 @@ function RootRouteBranch() {
             <Outlet />
           </AppSidebarLayout>
         </CommandPalette>
+        <EditorShellSearch />
       </>
     );
   }
@@ -165,11 +168,14 @@ function RootRouteBranch() {
   }
 
   const appShell = (
-    <CommandPalette>
-      <AppSidebarLayout>
-        <Outlet />
-      </AppSidebarLayout>
-    </CommandPalette>
+    <>
+      <CommandPalette>
+        <AppSidebarLayout>
+          <Outlet />
+        </AppSidebarLayout>
+      </CommandPalette>
+      <EditorShellSearch />
+    </>
   );
 
   return (
@@ -190,6 +196,7 @@ function RootRouteBranch() {
         <CustomSnoozeDialogHost />
         <ProjectCloneToastCoordinator />
         <AddProjectToMachineDialogHost />
+        <NewVideoProjectDialogHost />
         {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
         {primaryEnvironmentAuthenticated ? (
           <EventRouter skipInitialBootstrapNavigation={returningFromWelcome} />

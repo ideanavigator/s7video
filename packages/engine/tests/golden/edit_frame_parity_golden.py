@@ -3,8 +3,8 @@
 """Golden ``edit-frame-parity`` (S7V-082): ``edit.frame``'s picture is the export's frame.
 
 **Real footage.** ``talking-head-01`` cut to 21 ranges at 24000/1001 (the S7V-075 caption edit),
-with a 12-frame gap, a still zoom and a ramped zoom, at 9:16, 1:1 and 16:9; captioned by its
-caption track (9:16 and 1:1) or by its transcript (16:9). Sampled frames: the first and last, each
+with a 12-frame gap, a still zoom and a ramped zoom, at 9:16, 1:1 and 16:9; captioned by the
+caption track "add captions" writes (S7V-179: the 16:9 case's transcript fallback is gone). Sampled frames: the first and last, each
 side of a cut, in the gap, a caption's first frame and the frame before it, a zoomed frame, three
 frames of the ramp, and late in the last range.
 
@@ -60,8 +60,7 @@ from typing import Any
 
 import harness
 import pytest
-from caption_track_export_golden import track_items
-from export_support import keep_ranges, make_edit, reference_stills, still_pixels
+from export_support import keep_ranges, make_edit, reference_stills, still_pixels, transcript_caption_items
 
 from s7engine.jobs import JobContext
 from s7engine.methods import edit_frame, export
@@ -73,7 +72,7 @@ SEGMENTS, TOTAL = 21, 1438
 GAP_BEFORE, GAP_FRAMES = 10, 12
 STILL_ZOOM = (3, {"scale": 1.5, "anchorX": 0.45, "anchorY": 0.3, "rampFrames": 0})
 RAMP_ZOOM = (6, {"scale": 2.0, "anchorX": 0.5, "anchorY": 0.35, "rampFrames": 6})
-CANVASES = [(1080, 1920, "track"), (1080, 1080, "track"), (1920, 1080, "transcript")]
+CANVASES = [(1080, 1920), (1080, 1080), (1920, 1080)]
 LOOSE_SSIM = 0.95
 MAX_SECONDS = 1.0
 #: S7V-117 AC-1: a picture 20 minutes into a long 1080p MPEG-TS clip.
@@ -135,8 +134,8 @@ def _say(capsys: pytest.CaptureFixture[str], what: str, scores: dict[int, float]
         print(f"\nedit-frame-parity {what}; SSIM against H.264 {min(scores.values()):.4f} to {max(scores.values()):.4f}")
 
 
-def _talking_head_edit(source: Path, width: int, height: int, captions_from: str) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The edit and the extra ``export.render`` params (the transcript, when it gives the captions)."""
+def _talking_head_edit(source: Path, width: int, height: int) -> dict[str, Any]:
+    """The edit, captioned from the clip's transcript by its caption track."""
     stored = json.loads(TRANSCRIPT.read_text(encoding="utf-8"))
     transcript = {
         "media": "cam",
@@ -145,7 +144,7 @@ def _talking_head_edit(source: Path, width: int, height: int, captions_from: str
     }
     ranges = keep_ranges(SOURCE_FRAMES, SEGMENTS, TOTAL)
     plain = make_edit(source=source, ranges=ranges, fps=RATE, duration_frames=SOURCE_FRAMES, width=width, height=height)
-    items = track_items(export.plan_segments(plain, width, height), transcript) if captions_from == "track" else None
+    items = transcript_caption_items(export.plan_segments(plain, width, height), {"cam": transcript})
     edit = make_edit(source=source, ranges=ranges, fps=RATE, duration_frames=SOURCE_FRAMES, width=width, height=height, captions=items)
     video = edit["tracks"][0]["items"]
     # The gap moves the video only, so the captions that were over the next range play over black.
@@ -153,16 +152,16 @@ def _talking_head_edit(source: Path, width: int, height: int, captions_from: str
         item["start"] += GAP_FRAMES
     for index, value in (STILL_ZOOM, RAMP_ZOOM):
         video[index]["zoom"] = value
-    return edit, ({} if captions_from == "track" else {"transcripts": [transcript]})
+    return edit
 
 
-@pytest.mark.parametrize(("width", "height", "captions_from"), CANVASES, ids=["9x16", "1x1", "16x9"])
-def test_stills_are_the_exports_frames(media, tmp_path: Path, capsys: pytest.CaptureFixture[str], width: int, height: int, captions_from: str) -> None:
-    edit, extra = _talking_head_edit(media("talking-head-01"), width, height, captions_from)
+@pytest.mark.parametrize(("width", "height"), CANVASES, ids=["9x16", "1x1", "16x9"])
+def test_stills_are_the_exports_frames(media, tmp_path: Path, capsys: pytest.CaptureFixture[str], width: int, height: int) -> None:
+    edit = _talking_head_edit(media("talking-head-01"), width, height)
     plan = export.plan_segments(edit, width, height)
     assert plan.total_frames == TOTAL + GAP_FRAMES
     video = edit["tracks"][0]["items"]
-    chunks = export.export_chunks(edit, plan, extra)
+    chunks = export.export_chunks(edit, plan)
     assert len(chunks) > 40
     gap_start = video[GAP_BEFORE]["start"] - GAP_FRAMES
     caption = next(chunk for chunk in chunks if chunk.start > video[1]["start"] and chunks[chunks.index(chunk) - 1].end < chunk.start)
@@ -185,12 +184,12 @@ def test_stills_are_the_exports_frames(media, tmp_path: Path, capsys: pytest.Cap
     frames = sorted(set(samples.values()))
     assert len(frames) == len(samples)
     around = sorted({near for frame in frames for near in (frame - 1, frame, frame + 1) if 0 <= near < plan.total_frames})
-    reference = reference_stills(edit, around, tmp_path, **extra)
+    reference = reference_stills(edit, around, tmp_path)
 
     stills: dict[int, Path] = {}
     seconds: list[float] = []
     for frame in frames:
-        stills[frame], took = _still(edit, frame, tmp_path, maxSide=edit_frame.MAX_SIDE, **extra)
+        stills[frame], took = _still(edit, frame, tmp_path, maxSide=edit_frame.MAX_SIDE)
         seconds.append(took)
     pixels = {frame: still_pixels(path) for frame, path in stills.items()}
     # (a) Bit for bit the export graph's frame, and not a neighbour's (the gap's black aside).
@@ -205,11 +204,11 @@ def test_stills_are_the_exports_frames(media, tmp_path: Path, capsys: pytest.Cap
     assert pixels[samples["a caption's first frame"]] != pixels[samples["before a caption"]]
 
     # (b) Loosely the H.264 export's frame.
-    scores = _assert_loose(stills, _exported_frames(edit, frames, tmp_path, **extra))
+    scores = _assert_loose(stills, _exported_frames(edit, frames, tmp_path))
 
     # The default size is the same frame, scaled down last.
-    small, _ = _still(edit, samples["a caption's first frame"], tmp_path, **extra)
-    wanted = reference_stills(edit, [samples["a caption's first frame"]], tmp_path, max_side=edit_frame.DEFAULT_MAX_SIDE, **extra)
+    small, _ = _still(edit, samples["a caption's first frame"], tmp_path)
+    wanted = reference_stills(edit, [samples["a caption's first frame"]], tmp_path, max_side=edit_frame.DEFAULT_MAX_SIDE)
     assert still_pixels(small) == wanted[samples["a caption's first frame"]]
     assert max(edit_frame._png_size(str(small))) == edit_frame.DEFAULT_MAX_SIDE
 

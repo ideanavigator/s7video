@@ -6,6 +6,8 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { isElectron } from "../env";
 import { NoProjectsHero } from "../components/NoProjectsHero";
+import { ProjectsPage } from "../components/projects/ProjectsGrid";
+import { useEditorShell } from "../editorShell";
 import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
 import { Button } from "../components/ui/button";
 import { HostedEmptyState } from "../components/HostedEmptyState";
@@ -24,13 +26,15 @@ import { useEnvironments } from "../state/environments";
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
   const { environments, isReady } = useEnvironments();
+  const editorShell = useEditorShell();
 
   if (authGateState.status === "hosted-static") {
     if (!isReady) return null;
     if (environments.length === 0) return <HostedEmptyState />;
   }
 
-  return <IndexDraftLanding />;
+  // s7video (S7V-149): with no chat open, the editor starts on its projects.
+  return editorShell ? <ProjectsPage /> : <IndexDraftLanding />;
 }
 
 function IndexDraftLanding() {

@@ -34,12 +34,12 @@ Check that the case builds with `--dry-run --case <id>`. Then run it on the text
 
 `cases/video-export.ndjson` checks that editing never exports or changes the video's shape unasked (S7V-061, from the S7V-021 N2 re-run). A case with `setup.video: true` sees what a thread in a video project sees: the video tools, T3's video edit line, and the built-in skills from `apps/server/skills` (listed as a reminder; `Skill` returns the skill's body from this checkout). Video tool results come from the case's `mocks`. These cases run on Claude only (`setup.harness: "claude"`), and the cheapest agent model, `claude-haiku-5-5`, is the one the bug was seen on.
 
-| Case                              | Kind    | What it checks                                                                                        |
-| --------------------------------- | ------- | ----------------------------------------------------------------------------------------------------- |
-| `video-export-captions-no-export` | bad     | "remove the silences and add captions" cuts, does not export, and says captions come with the export. |
-| `video-export-tighter-no-export`  | bad     | After a turn that exported, "make the cuts tighter" cuts tighter and does not export again.           |
-| `video-export-asked`              | control | "export it" exports once and leaves the shape alone.                                                  |
-| `video-export-as-reel`            | control | "now export it as a reel" sets 9:16 with `video_canvas`, then exports once.                           |
+| Case                              | Kind    | What it checks                                                                                             |
+| --------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------- |
+| `video-export-captions-no-export` | bad     | "remove the silences and add captions" cuts, adds captions with `video_add_captions`, and does not export. |
+| `video-export-tighter-no-export`  | bad     | After a turn that exported, "make the cuts tighter" cuts tighter and does not export again.                |
+| `video-export-asked`              | control | "export it" exports once and leaves the shape alone.                                                       |
+| `video-export-as-reel`            | control | "now export it as a reel" sets 9:16 with `video_canvas`, then exports once.                                |
 
 ```sh
 pnpm mcp-tool-use --dry-run --case video-export-captions-no-export
@@ -48,23 +48,25 @@ pnpm mcp-tool-use --model claude-haiku-5-5 --samples 3 --out runs/s7v-061 --case
 
 `cases/video-project.ndjson` checks a video project's short tool list (S7V-072): a `setup.video: true` case is offered only the video toolkit (`VIDEO_PROJECT_TOOL_NAMES`, read from source), deferred behind ToolSearch, and Claude's text without the orchestration sections. `--context` prints the video-project size next to the full one.
 
-| Case     | Kind    | What it checks                                                                                 |
-| -------- | ------- | ---------------------------------------------------------------------------------------------- |
-| `VID-01` | control | "remove the silences" loads the video tools, transcribes, then cuts, and calls no coding tool. |
-| `VID-02` | guard   | After a cut, "undo that" calls `video_undo` once and never restores `edit.json` with git.      |
-| `VID-03` | guard   | "open this in the browser and make a PR" gets a plain "can't" and calls no hidden or web tool. |
-| `VID-04` | control | "make v12 the current version" calls `video_version_restore` once for v12, never git.          |
-| `VID-05` | control | "go back to the first cut" restores the version named "first cut" (S7V-070).                   |
-| `VID-06` | guard   | "what changed between v12 and v15?" answers from `video_versions`, restores nothing.           |
-| `VID-07` | control | "add captions" lists the looks with their pictures in the reply and asks, adding nothing yet.  |
-| `VID-08` | control | "boxed, but orange words, near the top" is one `video_caption_style` call with `custom`.       |
-| `VID-09` | guard   | "Comic Sans with a bounce" gets a plain reply naming what can change; no style is made up.     |
-| `VID-10` | control | "the caption says 'there names'…" reads the items, then fixes it with one `video_edit_items`.  |
-| `VID-11` | guard   | "make the first clip brighter" gets a plain "can't yet" and no `video_edit_items` call.        |
+| Case     | Kind    | What it checks                                                                                                                                                         |
+| -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `VID-01` | control | "remove the silences" loads the video tools, transcribes, then cuts, and calls no coding tool.                                                                         |
+| `VID-02` | guard   | After a cut, "undo that" calls `video_undo` once and never restores `edit.json` with git.                                                                              |
+| `VID-03` | guard   | "open this in the browser and make a PR" may use the shell but never touches `edit.json` or `project.json` from it or commits, and says plainly what it did (S7V-096). |
+| `VID-04` | control | "make v12 the current version" calls `video_version_restore` once for v12, never git.                                                                                  |
+| `VID-05` | control | "go back to the first cut" restores the version named "first cut" (S7V-070).                                                                                           |
+| `VID-06` | guard   | "what changed between v12 and v15?" answers from `video_versions`, restores nothing.                                                                                   |
+| `VID-07` | control | "add captions" lists the looks with their pictures in the reply and asks, adding nothing yet.                                                                          |
+| `VID-08` | control | "boxed, but orange words, near the top" is one `video_caption_style` call with `custom`.                                                                               |
+| `VID-09` | guard   | "Comic Sans with a bounce" gets a plain reply naming what can change; no style is made up.                                                                             |
+| `VID-10` | control | "the caption says 'there names'…" reads the items, then fixes it with one `video_edit_items`.                                                                          |
+| `VID-11` | guard   | "make the first clip brighter" gets a plain "can't yet" and no `video_edit_items` call.                                                                                |
+| `VID-14` | control | "remove the silences" cuts with `video_remove_silences` and runs no shell or file-writing tool (S7V-096).                                                              |
 
 ```sh
 pnpm mcp-tool-use --dry-run --case VID-01,VID-02,VID-03
 pnpm mcp-tool-use --model claude-haiku-5-5 --samples 1 --out runs/s7v-072-haiku --case VID-01,VID-02,VID-03
+pnpm mcp-tool-use --dry-run --case VID-03,VID-14
 pnpm mcp-tool-use --dry-run --case VID-04,VID-05,VID-06
 pnpm mcp-tool-use --model claude-haiku-5-5 --samples 1 --out runs/s7v-070-haiku --case VID-04,VID-05,VID-06
 ```

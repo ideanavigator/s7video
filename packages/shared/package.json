@@ -39,6 +39,10 @@
       "types": "./src/projectFavicon.ts",
       "import": "./src/projectFavicon.ts"
     },
+    "./projectColour": {
+      "types": "./src/projectColour.ts",
+      "import": "./src/projectColour.ts"
+    },
     "./model": {
       "types": "./src/model.ts",
       "import": "./src/model.ts"
@@ -90,6 +94,10 @@
     "./videoCommentContext": {
       "types": "./src/videoCommentContext.ts",
       "import": "./src/videoCommentContext.ts"
+    },
+    "./videoThreadTitle": {
+      "types": "./src/videoThreadTitle.ts",
+      "import": "./src/videoThreadTitle.ts"
     },
     "./commentAnchors": {
       "types": "./src/commentAnchors.ts",
@@ -286,6 +294,10 @@
     "./mediaPreview": {
       "types": "./src/mediaPreview.ts",
       "import": "./src/mediaPreview.ts"
+    },
+    "./sentMedia": {
+      "types": "./src/sentMedia.ts",
+      "import": "./src/sentMedia.ts"
     },
     "./filePreview": {
       "types": "./src/filePreview.ts",

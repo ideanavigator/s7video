@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 /**
  * One track lane (S7V-033): the clips inside the visible window are mounted; clips under 4 px
- * (`lod.ts`) are drawn into one canvas strip for the lane instead.
+ * (`lod.ts`) are drawn into one canvas strip for the lane instead, unless they have room to draw
+ * at the 12 px minimum (S7V-104).
  */
 import type { EditRational, EnvironmentId, MediaAsset, ProjectId } from "@t3tools/contracts";
 import { useLayoutEffect, useRef } from "react";
@@ -10,7 +11,7 @@ import { useLayoutEffect, useRef } from "react";
 import { formatPlaybackClock } from "../../../editor/editPlayback";
 import { drawClipStrip } from "./ClipCanvasStrip";
 import { SPAN_ATTRIBUTE, spanX } from "./laneGeometry";
-import { splitByDetail } from "./lod";
+import { mayDrawWide, splitByDetail } from "./lod";
 import { firstItemEndingAfter, type TimelineRow } from "./timelineModel";
 import type { VisibleWindow } from "./timelineViewport";
 import { TimelineClip } from "./TimelineClip";
@@ -99,6 +100,7 @@ export function TimelineTrack(props: {
             projectId={props.projectId}
             asset={item.mediaId === null ? undefined : props.mediaById?.get(item.mediaId)}
             selected={props.highlighted?.has(item.id) === true}
+            mayDrawWide={mayDrawWide(item.duration, props.detailScale)}
           />
         );
       })}

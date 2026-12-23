@@ -6,7 +6,10 @@ import {
   EnvironmentId,
   EventId,
   ExecutionEnvironmentDescriptor,
+  isOlderSettledThreadShell,
+  MediaLibraryError,
   MessageId,
+  OrchestrationV2GetShellSnapshotError,
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
@@ -19,6 +22,7 @@ import {
   WsRpcGroup,
   type VcsStatusStreamEvent,
   type OrchestrationProjectShell,
+  type OrchestrationV2Command,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2Run,
   type OrchestrationV2ShellStreamItem,
@@ -26,7 +30,12 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
+  type ServerConfigStreamEvent,
   type TerminalMetadataStreamEvent,
+  type MediaSearchInput,
+  type MediaSearchMatch,
+  type OrchestrationV2GetOlderSettledThreadsInput,
+  type OrchestrationV2SearchThreadsInput,
 } from "@t3tools/contracts";
 import type {
   ConnectionAttemptError,
@@ -185,6 +194,12 @@ function run(threadId: ThreadId, id: RunId, ordinal: number, userMessageId: stri
 export interface FakeThread {
   /** Makes this a side chat of that thread. */
   readonly sideChatOf?: ThreadId;
+  /** Defaults to the one project, PROJECT_ID. */
+  readonly projectId?: ProjectId;
+  /** When the user last wrote; defaults to the fixtures' shared time. */
+  readonly latestUserMessageAt?: string;
+  /** Shell fields to set over the defaults, such as `pinnedAt` or a running `status`. */
+  readonly shell?: Partial<OrchestrationV2ThreadShell>;
   readonly id: ThreadId;
   readonly title: string;
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
@@ -214,11 +229,20 @@ export function threadWithHistory(name: string, turns: number): FakeThread {
   return { id, title: `Thread ${name}`, runs, items };
 }
 
+/** Another project for multi-project scenarios; `title` is what the app shows. */
+export function fakeProject(
+  id: string,
+  title: string,
+  extra: Partial<OrchestrationProjectShell> = {},
+): OrchestrationProjectShell {
+  return { ...project, id: ProjectId.make(id), title, workspaceRoot: `/workspace/${id}`, ...extra };
+}
+
 function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
   const latest = thread.runs.at(-1);
   return {
     id: thread.id,
-    projectId: PROJECT_ID,
+    projectId: thread.projectId ?? PROJECT_ID,
     title: thread.title,
     providerInstanceId: CODEX,
     modelSelection: MODEL,
@@ -242,7 +266,9 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     status: latest ? "completed" : "idle",
     pendingRuntimeRequest: null,
     latestVisibleMessage: null,
-    latestUserMessageAt: AT,
+    latestUserMessageAt: thread.latestUserMessageAt
+      ? DateTime.makeUnsafe(thread.latestUserMessageAt)
+      : AT,
     hasActionableProposedPlan: false,
     itemCount: thread.items.length,
     visibleItemCount: thread.items.length,
@@ -253,6 +279,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     settledAt: null,
     lastVisitedAt: AT,
     deletedAt: null,
+    ...thread.shell,
   };
 }
 
@@ -318,8 +345,78 @@ const json = (body: unknown, status = 200) =>
 const threadSubscribers = new Map<string, Queue.Queue<OrchestrationV2ThreadStreamItem>>();
 let terminalMetadataSubscriber: Queue.Queue<TerminalMetadataStreamEvent> | null = null;
 let threads: ReadonlyArray<FakeThread> = [];
+let projects: ReadonlyArray<OrchestrationProjectShell> = [project];
+let dispatched: OrchestrationV2Command[] = [];
+let searchableMessages: ReadonlyArray<FakeSearchMessage> = [];
+let searchableMedia: ReadonlyArray<MediaSearchMatch> | "fails" = [];
+
+/**
+ * A server that leaves threads settled before `before` out of the shell (`shellOlderSettled`) and
+ * serves them in pages. With `failPages`, page reads fail until `serveOlderSettledPages()`.
+ */
+export interface FakeOlderSettled {
+  readonly before: string;
+  readonly failPages?: boolean;
+}
+let olderSettled: { readonly beforeMs: number; readonly before: string } | null = null;
+let olderSettledPagesFail = false;
+
+/** Lets page reads of older settled threads succeed from now on. */
+export function serveOlderSettledPages(): void {
+  olderSettledPagesFail = false;
+}
+
+const configNow = (): ServerConfig => {
+  const config = currentServerConfig();
+  return olderSettled === null
+    ? config
+    : { ...config, shellOlderSettled: true, shellThreadFamilies: true };
+};
+
+const isOlder = (shell: OrchestrationV2ThreadShell) =>
+  olderSettled !== null && isOlderSettledThreadShell(shell, olderSettled.beforeMs);
+
+/** Older settled shells, newest settle first then by id, as the server pages them. */
+const olderShells = (projectIds: ReadonlyArray<ProjectId> | undefined) =>
+  threads
+    .map(shellOf)
+    .filter(
+      (shell) =>
+        isOlder(shell) && (projectIds === undefined || projectIds.includes(shell.projectId)),
+    )
+    .toSorted(
+      (left, right) =>
+        DateTime.toEpochMillis(right.settledAt!) - DateTime.toEpochMillis(left.settledAt!) ||
+        (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
+    );
+
+const olderCounts = (shells: ReadonlyArray<OrchestrationV2ThreadShell>) => {
+  const counts = new Map<ProjectId, number>();
+  for (const shell of shells) counts.set(shell.projectId, (counts.get(shell.projectId) ?? 0) + 1);
+  return [...counts].map(([projectId, count]) => ({ projectId, count }));
+};
+
+/** A message thread search can find: the fake matches it by case-insensitive substring. */
+export interface FakeSearchMessage {
+  readonly threadId: ThreadId;
+  readonly projectId: ProjectId;
+  readonly source: "user" | "assistant";
+  readonly text: string;
+}
+
+const includesFolded = (text: string, query: string) =>
+  text.toLowerCase().includes(query.trim().toLowerCase());
 let sequence = 1;
 let vcsStatusSubscriber: Queue.Queue<VcsStatusStreamEvent> | null = null;
+let shellSubscriber: Queue.Queue<OrchestrationV2ShellStreamItem> | null = null;
+let extraHandlers: FakeRpcHandlers = {};
+let onDispatch: ((command: OrchestrationV2Command) => void) | undefined;
+let configChange: ((config: ServerConfig) => ServerConfig) | undefined;
+const currentServerConfig = () => configChange?.(serverConfig) ?? serverConfig;
+const serverConfigSubscribers = new Set<Queue.Queue<ServerConfigStreamEvent>>();
+
+/** Answers for RPCs the fixtures above leave pending, keyed by method (S7V-149). */
+export type FakeRpcHandlers = Readonly<Record<string, (input: never) => unknown>>;
 
 const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>) => () => void) =>
   Stream.unwrap(
@@ -334,7 +431,88 @@ const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>
     }),
   );
 
+/** The config snapshot, then whatever `emitProviderStatuses` sends while subscribed. */
+const subscribeServerConfig = () =>
+  subscribe<ServerConfigStreamEvent>(
+    [{ version: 1, type: "snapshot", config: configNow() }],
+    (queue) => {
+      serverConfigSubscribers.add(queue);
+      return () => serverConfigSubscribers.delete(queue);
+    },
+  );
+
 const handlers: Record<string, (input: never) => unknown> = {
+  // Commands are recorded and accepted; the shell does not change, as no events follow.
+  [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) => {
+    dispatched.push(command);
+    onDispatch?.(command);
+    return Effect.succeed({ sequence });
+  },
+  [ORCHESTRATION_V2_WS_METHODS.searchThreads]: (input: OrchestrationV2SearchThreadsInput) => {
+    const matches = searchableMessages
+      .filter((message) => includesFolded(message.text, input.query))
+      .map((message) => ({
+        threadId: message.threadId,
+        projectId: message.projectId,
+        source: message.source,
+        snippet: message.text,
+        messageCreatedAt: null,
+      }));
+    if (input.olderSettledBefore === undefined) return Effect.succeed({ matches });
+    // The rows of older settled threads whose title or messages match, which the shell left out.
+    const hits = new Set(matches.map((match) => match.threadId));
+    return Effect.succeed({
+      matches,
+      snapshotSequence: sequence,
+      threads: olderShells(input.projectIds).filter(
+        (shell) => hits.has(shell.id) || includesFolded(shell.title, input.query),
+      ),
+    });
+  },
+  [ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads]: (
+    input: OrchestrationV2GetOlderSettledThreadsInput,
+  ) => {
+    const cursorMs = Date.parse(input.before.settledAt);
+    const below = olderShells(input.projectIds).filter((shell) => {
+      const settledMs = DateTime.toEpochMillis(shell.settledAt!);
+      return (
+        settledMs < cursorMs ||
+        (settledMs === cursorMs &&
+          input.before.threadId !== undefined &&
+          shell.id > input.before.threadId)
+      );
+    });
+    if (input.limit === 0) {
+      return Effect.succeed({
+        snapshotSequence: sequence,
+        threads: [],
+        counts: olderCounts(below),
+      });
+    }
+    if (olderSettledPagesFail) {
+      return Effect.fail(
+        new OrchestrationV2GetShellSnapshotError({ message: "Could not read older threads." }),
+      );
+    }
+    return Effect.succeed({
+      snapshotSequence: sequence,
+      threads: below.slice(0, input.limit),
+      counts: [],
+    });
+  },
+  [WS_METHODS.mediaSearch]: (input: MediaSearchInput) =>
+    searchableMedia === "fails"
+      ? Effect.fail(
+          new MediaLibraryError({ reason: "unreadable", explanation: "Could not search media." }),
+        )
+      : Effect.succeed({
+          matches: searchableMedia.filter(
+            (media) =>
+              includesFolded(media.label, input.query) &&
+              (input.projectIds === undefined || input.projectIds.includes(media.projectId)),
+          ),
+          truncated: false,
+        }),
   [WS_METHODS.subscribeTerminalMetadata]: () =>
     subscribe<TerminalMetadataStreamEvent>([{ type: "snapshot", terminals: [] }], (queue) => {
       terminalMetadataSubscriber = queue;
@@ -343,19 +521,36 @@ const handlers: Record<string, (input: never) => unknown> = {
       };
     }),
   [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () =>
-    subscribe<OrchestrationV2ShellStreamItem>([
-      {
-        kind: "snapshot",
-        snapshot: {
-          schemaVersion: 1,
-          snapshotSequence: sequence,
-          projects: [project],
-          threads: threads.map(shellOf),
-          archivedThreads: [],
+    subscribe<OrchestrationV2ShellStreamItem>(
+      [
+        {
+          kind: "snapshot",
+          snapshot: {
+            schemaVersion: 1,
+            snapshotSequence: sequence,
+            projects: [...projects],
+            threads: threads.map(shellOf).filter((shell) => !isOlder(shell)),
+            archivedThreads: [],
+            ...(olderSettled === null
+              ? {}
+              : {
+                  olderSettled: {
+                    before: olderSettled.before,
+                    asOfSequence: sequence,
+                    counts: olderCounts(olderShells(undefined)),
+                  },
+                }),
+          },
         },
+        { kind: "synchronized" },
+      ],
+      (queue) => {
+        shellSubscriber = queue;
+        return () => {
+          if (shellSubscriber === queue) shellSubscriber = null;
+        };
       },
-      { kind: "synchronized" },
-    ]),
+    ),
   [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: { readonly threadId: ThreadId }) => {
     const thread = threads.find((candidate) => candidate.id === input.threadId);
     if (!thread) return Stream.never;
@@ -381,13 +576,13 @@ const handlers: Record<string, (input: never) => unknown> = {
         if (vcsStatusSubscriber === queue) vcsStatusSubscriber = null;
       };
     }),
-  [WS_METHODS.subscribeServerConfig]: () =>
-    subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig }]),
+  [WS_METHODS.subscribeServerConfig]: () => subscribeServerConfig(),
 };
 
 // Unanswered calls stay pending, like a server that has not replied yet.
 const client = new Proxy(handlers, {
   get: (target, method: string) =>
+    extraHandlers[method] ??
     target[method] ??
     (() => {
       const rpc = WsRpcGroup.requests.get(method);
@@ -397,9 +592,8 @@ const client = new Proxy(handlers, {
 
 const session: EnvironmentConnectionLease["session"] = {
   client: client as unknown as WsRpcProtocolClient,
-  initialConfig: Effect.succeed(serverConfig),
-  subscribeServerConfig: () =>
-    subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig }]),
+  initialConfig: Effect.sync(configNow),
+  subscribeServerConfig: () => subscribeServerConfig(),
   ready: Effect.void,
   probe: Effect.void,
   inboundFrames: Effect.succeed(0),
@@ -433,8 +627,37 @@ const encodedDescriptor = Schema.encodeSync(ExecutionEnvironmentDescriptor)(
 );
 
 /** Serves the environment's HTTP API and these threads until disposed. */
-export function installFakeEnvironment(fixtures: ReadonlyArray<FakeThread>): Disposable {
+export function installFakeEnvironment(
+  fixtures: ReadonlyArray<FakeThread>,
+  options: {
+    readonly projects?: ReadonlyArray<OrchestrationProjectShell>;
+    /** Answers for other RPCs; read on each call, so a test can change them as it goes. */
+    readonly rpc?: FakeRpcHandlers;
+    /** Sees each dispatched command, for example to send the shell event a server would. */
+    readonly onDispatch?: (command: OrchestrationV2Command) => void;
+    /** Changes the server config; read when the app first connects, so once per test file. */
+    readonly serverConfig?: (config: ServerConfig) => ServerConfig;
+    /** Messages that thread search finds; none by default. */
+    readonly messages?: ReadonlyArray<FakeSearchMessage>;
+    /** Clips that media search finds, none by default; "fails" makes every media search fail. */
+    readonly media?: ReadonlyArray<MediaSearchMatch> | "fails";
+    /** Leave older settled threads out of the shell; off by default. */
+    readonly olderSettled?: FakeOlderSettled;
+  } = {},
+): Disposable {
   threads = fixtures;
+  projects = options.projects ?? [project];
+  searchableMessages = options.messages ?? [];
+  searchableMedia = options.media ?? [];
+  olderSettled =
+    options.olderSettled === undefined
+      ? null
+      : { before: options.olderSettled.before, beforeMs: Date.parse(options.olderSettled.before) };
+  olderSettledPagesFail = options.olderSettled?.failPages ?? false;
+  dispatched = [];
+  extraHandlers = options.rpc ?? {};
+  onDispatch = options.onDispatch;
+  configChange = options.serverConfig;
   globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
     if (url.origin !== window.location.origin) return realFetch(input, init);
@@ -456,11 +679,24 @@ export function installFakeEnvironment(fixtures: ReadonlyArray<FakeThread>): Dis
     [Symbol.dispose]: () => {
       globalThis.fetch = realFetch;
       threads = [];
+      projects = [project];
+      extraHandlers = {};
+      onDispatch = undefined;
+      configChange = undefined;
+      searchableMessages = [];
+      searchableMedia = [];
+      olderSettled = null;
+      olderSettledPagesFail = false;
     },
   };
 }
 
 type ThreadEvent = Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }>["event"];
+
+/** The commands the app sent since the environment was installed, oldest first. */
+export function dispatchedCommands(): ReadonlyArray<OrchestrationV2Command> {
+  return dispatched;
+}
 
 export async function emitTerminalMetadata(event: TerminalMetadataStreamEvent): Promise<void> {
   if (terminalMetadataSubscriber === null) throw new Error("No terminal metadata subscription");
@@ -502,4 +738,25 @@ export { userItem };
 export async function emitVcsStatus(event: VcsStatusStreamEvent): Promise<void> {
   if (vcsStatusSubscriber === null) throw new Error("No VCS status subscription");
   await Effect.runPromise(Queue.offer(vcsStatusSubscriber, event));
+}
+
+/** Sends new provider statuses, as the server does after a sign-in or a refresh (S7V-147). */
+export async function emitProviderStatuses(providers: ServerConfig["providers"]): Promise<void> {
+  if (serverConfigSubscribers.size === 0) throw new Error("No server config subscription");
+  for (const queue of serverConfigSubscribers) {
+    await Effect.runPromise(
+      Queue.offer(queue, { version: 1, type: "providerStatuses", payload: { providers } }),
+    );
+  }
+}
+
+/** Sends a shell update, as the server does when a project or chat changes (S7V-149). */
+export async function emitShell(item: OrchestrationV2ShellStreamItem): Promise<void> {
+  if (shellSubscriber === null) throw new Error("No shell subscription is open.");
+  await Effect.runPromise(Queue.offer(shellSubscriber, item));
+}
+
+/** The shell the server would send for this thread. */
+export function fakeThreadShell(thread: FakeThread): OrchestrationV2ThreadShell {
+  return shellOf(thread);
 }

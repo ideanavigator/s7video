@@ -120,6 +120,29 @@ from; the per-ticket entries and how this file is compiled are in
   a short note and shows the version that fixed it. Review comments only answers them. (S7V-085)
 - Review your cut in one pass: leave comments with marks on the video, send them to the assistant
   to fix or review, and see which version fixed each one. (S7V-080)
+- `pnpm e2e`: end-to-end checks on the web build in a throwaway data folder with a sample project
+  and free replayed turns, a network log of the browser and the server's Node processes that fails
+  on T3, Clerk or analytics hosts, and dark and light screenshots at both window sizes in
+  `test-results/ux/`. (S7V-019)
+- Keep a library per client or brand (logos, colours, fonts, templates, music); link one to each
+  project and the assistant uses it. (S7V-150)
+- The sidebar shows New video project, Search, Projects, Libraries, pinned projects and chats, and
+  your latest chats from every project, each in its project's own colour; every chat's header shows
+  its project. (S7V-148)
+- The Libraries page lists every library with its colour and the projects that use it, and shows
+  its brand (logos, colours, fonts), After Effects templates and music. Drop files or a folder to
+  add them, play music, copy a hex, rename, recolour or delete a library, and find a missing file.
+  (S7V-151)
+- A Projects page with a card per project, a page for each project with its chats, latest cut, media
+  and library, and a short New video project dialog that links a library. (S7V-149)
+- Clips dropped in the chat appear in Media straight away; empty screens suggest what to say; the
+  speech model is asked for only when needed; small windows fold the project list away. (S7V-105)
+- The caption looks the assistant shows are drawn over a moment from your own clip, each at the
+  size it will really be, so Minimal shows smaller than Plain. (S7V-107)
+- Search lists all your chats from every project, labelled by project, and finds chats, projects
+  and media by what you type. (S7V-152)
+- A four-step set-up: welcome, pick ChatGPT or Claude, an optional first library, and your first
+  video from your footage or a sample clip. (S7V-147)
 
 ### Changed
 
@@ -181,6 +204,17 @@ from; the per-ticket entries and how this file is compiled are in
   several rows and Media lists your clips, comment rows say what happened in plain words, comment
   tags follow the video's order, and rare problems with long camcorder clips and caption fixes
   are gone. (S7V-121)
+- Video projects look like a video editor: no branch, commit, "Open in" or terminal buttons around
+  the chat, Editor and the new Notes first in the panel menu, and the coding tools one click away
+  under "More tools". Code projects are unchanged. (S7V-102)
+- In a video project, each turn is titled by what it changed in your video, with the length change;
+  its activity counts changes, not files and commands; each edit links to the version it made; chats
+  are named from your words, never a clip's file name. Settings shows Editing, Assistant, Speech
+  model, Appearance and Storage, with programmer settings in a closed Developer section. (S7V-103)
+- The Editor's buttons are icons with tooltips that name their version or key; the version list
+  says what changed in your video and what undo took back; short sounds stay visible and clickable;
+  lengths under 10 s read "0.7 s"; the version list, tabs and timeline toolbar are one Tab stop each,
+  T jumps to the timeline, and focus no longer looks like a choice. (S7V-104)
 
 ### Removed
 
@@ -273,6 +307,27 @@ from; the per-ticket entries and how this file is compiled are in
   time out after 14 minutes into such a clip. (S7V-117)
 - Muting a camcorder clip no longer shifts its picture by a frame in the export. The picture
   should not depend on whether the sound is on. (S7V-118)
+- In a video project the assistant edits your video only through the editing tools, so every
+  change is a version you can undo, and it says in one sentence what any other command did. It
+  keeps its full power to run commands. (S7V-096)
+- "Not now" on the old-versions message hides it straight away, instead of after a reload.
+  (S7V-108)
+- A clip dragged onto a taken spot says why it went back and what to ask the assistant instead.
+  A file added while s7video was busy is tried again, and if it still can't be added, Media says
+  so plainly with Try again, rather than calling a good file unreadable. (S7V-106)
+- When the assistant brings in a clip you already sent in the chat, it gets that clip back without
+  needing free space for a second copy, so it can place and trim it and the chat row says what
+  changed. (S7V-177)
+- A library's Used by list and its delete warning stay right after you link a project to it or
+  unlink one, with no reload. They used to say no projects used it. (S7V-180)
+- No change for users. The automatic check for smooth hand-over between clips now runs alone on a
+  quiet computer and says when the computer was too busy to judge, instead of blaming a join.
+  (S7V-178)
+- Captions are burned in only when you ask for them. A first cut no longer shows a "No transcript"
+  note over the picture, and Export starts without asking for a transcript. A project without
+  captions now exports without them. When your captions can't follow a clip because it has no
+  transcript, the note says so, says "Transcribe it" or "Transcribe it again", and can be closed
+  with a click or Space; it stays closed until another clip joins it or you reload. (S7V-179)
 
 ### Security
 

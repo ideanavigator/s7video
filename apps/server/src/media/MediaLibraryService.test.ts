@@ -5,8 +5,10 @@ import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  ENGINE_RPC_ERROR_CODES,
   EngineError,
   EngineJobId,
+  MEDIA_SEARCH_LIMIT,
   type MediaFilmstripInput,
   type MediaPeaksInput,
   type MediaProbeResult,
@@ -105,8 +107,12 @@ interface FakeEngine {
   proxyOutcome: Deferred.Deferred<"succeed" | "cancelled" | "failed">;
   readonly proxies: Array<MediaProxyInput>;
   readonly probed: Array<string>;
+  /** Errors the next probes fail with, in order, before probing works again (S7V-106). */
+  probeErrors?: Array<EngineError>;
   /** When set, probing `path` settles `seen`. */
   probeWatch?: { readonly path: string; readonly seen: Deferred.Deferred<void> };
+  /** When set, probing `path` waits for `release` after `probeWatch`. */
+  probeHold?: { readonly path: string; readonly release: Deferred.Deferred<void> };
   /** Media-data jobs asked for; each writes its index files unless `mediaDataOutcome` says no. */
   readonly mediaData: Array<{ peaks?: MediaPeaksInput; filmstrip?: MediaFilmstripInput }>;
   mediaDataOutcome?: Deferred.Deferred<"succeed" | "cancelled" | "failed">;
@@ -124,10 +130,14 @@ const layerFakeEngine = (fake: FakeEngine) =>
         fake.probed.push(path);
         if (fake.probeWatch?.path === path)
           yield* Deferred.succeed(fake.probeWatch.seen, undefined);
+        if (fake.probeHold?.path === path) yield* Deferred.await(fake.probeHold.release);
+        const queued = fake.probeErrors?.shift();
+        if (queued !== undefined) return yield* queued;
         if (NodeFS.statSync(path).size === 0) {
           return yield* new EngineError({
             reason: "rpc_error",
             method: "media.probe",
+            rpcCode: ENGINE_RPC_ERROR_CODES.mediaError,
             rpcMessage: "ffprobe could not read the media",
           });
         }
@@ -310,6 +320,22 @@ const fileState = (file: string) => {
   return { bytes: NodeFS.readFileSync(file), mtimeMs: info.mtimeMs, ino: info.ino };
 };
 
+/** edit.json, project.json and every history file, by path: what an edit write would change. */
+const editState = (root: string) => {
+  const files = ["edit.json", "project.json"];
+  const history = NodePath.join(root, ".s7history");
+  if (NodeFS.existsSync(history)) {
+    for (const entry of NodeFS.readdirSync(history, { recursive: true, encoding: "utf8" })) {
+      if (NodeFS.statSync(NodePath.join(history, entry)).isFile()) {
+        files.push(NodePath.join(".s7history", entry));
+      }
+    }
+  }
+  return Object.fromEntries(
+    files.toSorted().map((file) => [file, NodeFS.readFileSync(NodePath.join(root, file), "utf8")]),
+  );
+};
+
 describe("MediaLibraryService", () => {
   it.effect("fingerprint hashes first and last MiB plus size", () =>
     Effect.gen(function* () {
@@ -428,6 +454,104 @@ describe("MediaLibraryService", () => {
           [],
         );
         assert.deepEqual(fileState(clip), before);
+      }),
+    ),
+  );
+
+  it.effect("searches file names across projects without starting media work", () =>
+    withLibrary(({ projectId, desktop, library, fake, newProject }) =>
+      Effect.gen(function* () {
+        const other = yield* newProject();
+        yield* library.import({
+          projectId,
+          sourcePath: writeClip(desktop, "Founder Interview.mp4"),
+          mode: "reference",
+        });
+        yield* library.import({
+          projectId: other,
+          sourcePath: writeClip(desktop, "b-roll street.mp4", 2),
+          mode: "reference",
+        });
+        const probed = fake.probed.length;
+        const proxies = fake.proxies.length;
+        const mediaData = fake.mediaData.length;
+
+        const interview = yield* library.search({ query: "interview" });
+        assert.deepEqual(interview.matches, [
+          {
+            projectId,
+            mediaId: "founder-interview",
+            label: "Founder Interview.mp4",
+            kind: "video",
+          },
+        ]);
+        // Every word must be in the name, in any order and case.
+        assert.lengthOf((yield* library.search({ query: "STREET roll" })).matches, 1);
+        assert.lengthOf((yield* library.search({ query: "street interview" })).matches, 0);
+        const all = yield* library.search({ query: "" });
+        assert.sameMembers(
+          all.matches.map((match) => match.projectId),
+          [projectId, other],
+        );
+        const scoped = yield* library.search({ query: "", projectIds: [other] });
+        assert.deepEqual(
+          scoped.matches.map((match) => match.label),
+          ["b-roll street.mp4"],
+        );
+        assert.equal(fake.probed.length, probed);
+        assert.equal(fake.proxies.length, proxies);
+        assert.equal(fake.mediaData.length, mediaData);
+      }),
+    ),
+  );
+
+  it.effect("search leaves an edit changed outside the app, or a broken one, as it is", () =>
+    withLibrary(({ projectId, root, desktop, library }) =>
+      Effect.gen(function* () {
+        yield* library.import({
+          projectId,
+          sourcePath: writeClip(desktop, "Founder Interview.mp4"),
+          mode: "reference",
+        });
+        const edit = editJson(root);
+        // As an agent or a turn revert writing the file directly would; a read records this.
+        const renamed = edit.media.map((media) => ({ ...media, label: "Renamed outside.mp4" }));
+        NodeFS.writeFileSync(
+          NodePath.join(root, "edit.json"),
+          JSON.stringify({ ...edit, media: renamed }, null, 2),
+        );
+        const changed = editState(root);
+        const found = yield* library.search({ query: "outside" });
+        assert.deepEqual(
+          found.matches.map((match) => match.label),
+          ["Renamed outside.mp4"],
+        );
+        assert.deepEqual(editState(root), changed);
+
+        // A read would put the last accepted edit back over this one.
+        NodeFS.writeFileSync(NodePath.join(root, "edit.json"), "{ broken");
+        const broken = editState(root);
+        assert.deepEqual(yield* library.search({ query: "" }), { matches: [], truncated: false });
+        assert.deepEqual(editState(root), broken);
+      }),
+    ),
+  );
+
+  it.effect("search says when more files match than it returns", () =>
+    withLibrary(({ projectId, desktop, library }) =>
+      Effect.gen(function* () {
+        for (let index = 0; index <= MEDIA_SEARCH_LIMIT; index += 1) {
+          yield* library.import({
+            projectId,
+            sourcePath: writeClip(desktop, `Take ${index}.mp4`, index, 64 * 1024),
+            mode: "reference",
+          });
+        }
+        const all = yield* library.search({ query: "take" });
+        assert.lengthOf(all.matches, MEDIA_SEARCH_LIMIT);
+        assert.isTrue(all.truncated);
+        const one = yield* library.search({ query: "take 7" });
+        assert.isFalse(one.truncated);
       }),
     ),
   );
@@ -734,6 +858,94 @@ describe("MediaLibraryService", () => {
     ),
   );
 
+  describe("a probe that fails for the engine's sake (S7V-106)", () => {
+    const probeError = (
+      reason: "timeout" | "crashed" | "start_failed" | "rpc_error",
+      rpcCode?: number,
+    ) =>
+      new EngineError({
+        reason,
+        method: "media.probe",
+        ...(rpcCode === undefined ? {} : { rpcCode, rpcMessage: "engine said no" }),
+      });
+
+    it("calls a file unreadable only for the engine's media error", () => {
+      const media = MediaLibraryService.probeFailure(
+        probeError("rpc_error", ENGINE_RPC_ERROR_CODES.mediaError),
+        "bed.wav",
+      );
+      assert.deepInclude(media, {
+        reason: "unreadable",
+        explanation: "s7video could not read this file as video or audio.",
+      });
+      const missing = MediaLibraryService.probeFailure(
+        probeError("rpc_error", ENGINE_RPC_ERROR_CODES.fileNotFound),
+        "bed.wav",
+      );
+      assert.deepInclude(missing, { reason: "not-found", explanation: "That file was not found." });
+      for (const error of [
+        probeError("timeout"),
+        probeError("crashed"),
+        probeError("start_failed"),
+        probeError("rpc_error", -32603),
+        probeError("rpc_error", ENGINE_RPC_ERROR_CODES.toolTimeout),
+        probeError("rpc_error"),
+      ]) {
+        assert.isTrue(MediaLibraryService.isTransientProbeError(error), error.reason);
+        assert.deepInclude(MediaLibraryService.probeFailure(error, "bed.wav"), {
+          reason: "busy",
+          explanation: "Couldn't add bed.wav just now.",
+        });
+      }
+    });
+
+    it.effect("tries once more and imports as if nothing happened", () =>
+      withLibrary(({ projectId, root, desktop, fake, library }) =>
+        Effect.gen(function* () {
+          const bed = writeClip(desktop, "bed.wav", 150, 200_000);
+          fake.probeErrors = [probeError("timeout")];
+          const result = yield* library.import({ projectId, sourcePath: bed, mode: "reference" });
+          assert.equal(result.mediaId, "bed");
+          assert.deepEqual(fake.probed, [bed, bed]);
+          assert.equal(editJson(root).media.length, 1);
+        }),
+      ),
+    );
+
+    it.effect('says "just now" after two busy tries, and adds nothing', () =>
+      withLibrary(({ projectId, root, desktop, fake, library }) =>
+        Effect.gen(function* () {
+          const bed = writeClip(desktop, "bed.wav", 150, 200_000);
+          fake.probeErrors = [probeError("crashed"), probeError("rpc_error", -32603)];
+          const error = yield* library
+            .import({ projectId, sourcePath: bed, mode: "copy", label: "Music bed.wav" })
+            .pipe(Effect.flip);
+          assert.equal(error.reason, "busy");
+          assert.equal(error.explanation, "Couldn't add Music bed.wav just now.");
+          assert.deepEqual(fake.probed, [bed, bed]);
+          assert.deepEqual(editJson(root).media, []);
+          // Adding it again works once the engine is free.
+          yield* library.import({ projectId, sourcePath: bed, mode: "copy" });
+          assert.equal(editJson(root).media.length, 1);
+        }),
+      ),
+    );
+
+    it.effect("does not try again for a file the engine can't read", () =>
+      withLibrary(({ projectId, desktop, fake, library }) =>
+        Effect.gen(function* () {
+          const notVideo = NodePath.join(desktop, "notes.mp4");
+          NodeFS.writeFileSync(notVideo, "");
+          const error = yield* library
+            .import({ projectId, sourcePath: notVideo, mode: "copy" })
+            .pipe(Effect.flip);
+          assert.equal(error.reason, "unreadable");
+          assert.deepEqual(fake.probed, [notVideo]);
+        }),
+      ),
+    );
+  });
+
   it.effect("should import audio dropped in chat", () =>
     withLibrary(({ projectId, desktop, library }) =>
       Effect.gen(function* () {
@@ -976,7 +1188,7 @@ describe("MediaLibraryService", () => {
           _tag: "EditUnavailableError",
           reason: "library-conflict",
           explanation:
-            'This undo would clash with the clip "cam". Remove that clip from Assets first, then undo again.',
+            'This undo would clash with the clip "cam". Remove that clip from Media first, then undo again.',
         });
         // Nothing moved: the clip is still listed and redo still works.
         assert.deepEqual(
@@ -1425,5 +1637,189 @@ describe("MediaLibraryService", () => {
         assert.isTrue(Exit.isFailure(yield* Effect.exit(issueAssetUrl({ resource }))));
       }),
     ),
+  );
+});
+
+describe("MediaLibraryService sent attachments (S7V-105)", () => {
+  it.effect("an attachment shows at once, and the assistant's import of it reuses the entry", () =>
+    withLibrary(({ projectId, root, desktop, fake, library }) =>
+      Effect.gen(function* () {
+        const clip = writeClip(desktop, "thread-a-clip.mp4");
+        const seen = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        fake.probeWatch = { path: clip, seen };
+        fake.probeHold = { path: clip, release };
+        const sent = yield* library
+          .importAttachment({
+            projectId,
+            attachmentId: "thread-a-clip",
+            name: "Interview.mp4",
+            sourcePath: clip,
+          })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(seen);
+        // The row is there while the file is still being read, before any model turn.
+        const during = yield* library.list(projectId);
+        assert.deepEqual(during.attachments, [
+          { attachmentId: "thread-a-clip", status: "importing", progress: 0 },
+        ]);
+        assert.deepEqual(
+          during.importing.map(({ key, label }) => ({ key, label })),
+          [{ key: "attachment-thread-a-clip", label: "Interview.mp4" }],
+        );
+        // The assistant imports the same attachment while it is still on its way in.
+        const agent = yield* library
+          .import({ projectId, sourcePath: clip, mode: "copy", origin: "agent" })
+          .pipe(Effect.forkChild);
+        yield* Deferred.succeed(release, undefined);
+        const first = yield* Fiber.join(sent);
+        const second = yield* Fiber.join(agent);
+        assert.equal(second.mediaId, first.mediaId);
+        // And again after it landed.
+        const third = yield* library.import({ projectId, sourcePath: clip, mode: "copy" });
+        assert.equal(third.mediaId, first.mediaId);
+        assert.equal(editJson(root).media.length, 1);
+        assert.equal(editJson(root).media[0]?.label, "Interview.mp4");
+        const after = yield* library.list(projectId);
+        assert.deepEqual(after.attachments, [
+          { attachmentId: "thread-a-clip", status: "done", mediaId: first.mediaId },
+        ]);
+        assert.deepEqual(after.importing, []);
+      }),
+    ),
+  );
+
+  it.effect("an unreadable attachment fails in plain words, and Try again imports it", () =>
+    withLibrary(({ projectId, root, desktop, library }) =>
+      Effect.gen(function* () {
+        const empty = NodePath.join(desktop, "thread-b-clip.mp4");
+        NodeFS.writeFileSync(empty, "");
+        const source = {
+          projectId,
+          attachmentId: "thread-b-clip",
+          name: "Broken.mp4",
+          sourcePath: empty,
+        };
+        const failed = yield* library.importAttachment(source).pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(failed));
+        const listed = yield* library.list(projectId);
+        assert.deepEqual(listed.attachments, [
+          {
+            attachmentId: "thread-b-clip",
+            status: "failed",
+            explanation: "s7video could not read this file as video or audio.",
+          },
+        ]);
+        assert.deepEqual(listed.importing, []);
+        writeClip(desktop, "thread-b-clip.mp4");
+        const retried = yield* library.retryAttachment({
+          projectId,
+          attachmentId: "thread-b-clip",
+        });
+        assert.equal(editJson(root).media.length, 1);
+        assert.deepEqual((yield* library.list(projectId)).attachments, [
+          { attachmentId: "thread-b-clip", status: "done", mediaId: retried.mediaId },
+        ]);
+        const unknown = yield* library
+          .retryAttachment({ projectId, attachmentId: "thread-b-other" })
+          .pipe(Effect.flip);
+        assert.equal(unknown.reason, "not-found");
+      }),
+    ),
+  );
+
+  it.effect("an attachment with no room to copy fails and is never referenced", () =>
+    withLibrary(
+      ({ projectId, root, desktop, library }) =>
+        Effect.gen(function* () {
+          const clip = writeClip(desktop, "thread-c-clip.mp4");
+          const error = yield* library
+            .importAttachment({
+              projectId,
+              attachmentId: "thread-c-clip",
+              name: "Big.mp4",
+              sourcePath: clip,
+            })
+            .pipe(Effect.flip);
+          assert.equal(error.reason, "copy-failed");
+          assert.match(
+            error.explanation,
+            /^Adding this clip needs .+ (GB|MB) free, and this Mac has .+ (GB|MB)\./u,
+          );
+          assert.equal(editJson(root).media.length, 0);
+          assert.equal((yield* library.list(projectId)).attachments?.[0]?.status, "failed");
+        }),
+      { attachmentFreeMarginBytes: Number.MAX_SAFE_INTEGER },
+    ),
+  );
+
+  it("words no room with what's needed rounded up and what's free rounded down", () => {
+    const GIB = 1024 ** 3;
+    // A 30 MB clip and the 1 GB kept free, with 0.97 GB free: never "1.0 GB" twice.
+    assert.equal(
+      MediaLibraryService.noRoomForAttachment(GIB + 30 * MIB, 0.97 * GIB),
+      "Adding this clip needs 1.1 GB free, and this Mac has 993 MB. Free some space, then try again.",
+    );
+    assert.equal(
+      MediaLibraryService.noRoomForAttachment(1.04 * GIB, 1.03 * GIB),
+      "Adding this clip needs 1.1 GB free, and this Mac has 1.0 GB. Free some space, then try again.",
+    );
+    assert.match(MediaLibraryService.noRoomForAttachment(GIB, 512 * 1024), /has 0 MB\./u);
+  });
+
+  it.effect("a sent clip is copied whenever it fits, not only with 15 GB to spare", () =>
+    withLibrary(
+      ({ projectId, root, desktop, library }) =>
+        Effect.gen(function* () {
+          const clip = writeClip(desktop, "thread-d-clip.mp4");
+          const sent = yield* library.importAttachment({
+            projectId,
+            attachmentId: "thread-d-clip",
+            name: "Small.mp4",
+            sourcePath: clip,
+          });
+          const media = editJson(root).media;
+          assert.equal(media.length, 1);
+          assert.equal(media[0]?.id, sent.mediaId);
+          assert.match(String(media[0]?.path), /^assets\//u);
+        }),
+      // The planner would suggest using the file in place for the assistant's imports.
+      { copyFreeMarginBytes: Number.MAX_SAFE_INTEGER, attachmentFreeMarginBytes: 0 },
+    ),
+  );
+
+  it.effect(
+    "S7V-177: a same-bytes copy of a sent clip needs no room and imports as that clip",
+    () =>
+      withLibrary(
+        ({ projectId, root, desktop, library }) =>
+          Effect.gen(function* () {
+            const clip = writeClip(desktop, "thread-e-clip.mp4");
+            const sent = yield* library.importAttachment({
+              projectId,
+              attachmentId: "thread-e-clip",
+              name: "talking-head-01.mp4",
+              sourcePath: clip,
+            });
+            const showcase = NodePath.join(root, "showcase.mp4");
+            NodeFS.copyFileSync(clip, showcase);
+            // Nothing would be copied, so a short disk does not turn the assistant's import away.
+            const plan = yield* library.plan({ projectId, sourcePaths: [showcase] });
+            assert.deepInclude(plan, { suggestedMode: "copy", totalBytes: 3 * MIB });
+            const fresh = writeClip(desktop, "fresh.mp4", 2);
+            const mixed = yield* library.plan({ projectId, sourcePaths: [showcase, fresh] });
+            assert.deepInclude(mixed, { suggestedMode: "reference", totalBytes: 6 * MIB });
+            const imported = yield* library.import({
+              projectId,
+              sourcePath: showcase,
+              mode: "copy",
+              origin: "agent",
+            });
+            assert.equal(imported.mediaId, sent.mediaId);
+            assert.equal(editJson(root).media.length, 1);
+            assert.notInclude(NodeFS.readdirSync(NodePath.join(root, "assets")), "showcase.mp4");
+          }),
+        { copyFreeMarginBytes: Number.MAX_SAFE_INTEGER, attachmentFreeMarginBytes: 0 },
+      ),
   );
 });

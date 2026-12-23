@@ -17,11 +17,13 @@ the target's.
 long words, in each look: every caption, its box, outline or shadow included, stays inside the
 safe zone, each still switches on its own frames (±1), the highlighted look once per word, and
 each look's whole ASS file (its style and its events) matches the stored reference, no two looks
-alike. Transcript-derived captions on an edit with no caption items switch on the transcript's
-word frames (±1) too.
+alike. The captions "add captions" makes from a transcript switch on the transcript's word frames
+(±1) too.
 
 **Previews.** Each look's ``captions.preview`` matches the exported frame of the same sample
-caption on the same flat frame, cut and shrunk the same way: SSIM ≥ 0.98.
+caption, cut and shrunk the same way: SSIM ≥ 0.98. On the flat frame, and over a frame of a
+16:9 ``testsrc2`` clip that ``edit.frame`` drew without captions, as the server draws the
+background (S7V-107).
 
 Record a new reference with ``S7VIDEO_GOLDEN_UPDATE=1`` and say why in the PR. Run with
 ``pnpm test:golden -- zoom-crop-presets``.
@@ -40,11 +42,11 @@ from typing import Any
 
 import harness
 import pytest
-from export_support import keep_ranges, make_edit
+from export_support import keep_ranges, make_edit, transcript_caption_items
 
 from s7engine import captions_ass, zoom
 from s7engine.jobs import JobContext
-from s7engine.methods import captions, export
+from s7engine.methods import captions, edit_frame, export
 
 REFERENCE = Path(__file__).parent / "references" / "zoom-crop-presets.json"
 UPDATE = os.environ.get("S7VIDEO_GOLDEN_UPDATE") == "1"
@@ -141,10 +143,8 @@ def _split_and_zoom(edit: dict[str, Any], start: int, end: int, value: dict[str,
     track["items"] = items
 
 
-def _render(edit: dict[str, Any], out: Path, project: Path, burn: bool, transcripts: list[dict[str, Any]] | None = None) -> Path:
+def _render(edit: dict[str, Any], out: Path, project: Path, burn: bool) -> Path:
     params: dict[str, Any] = {"edit": edit, "projectDir": str(project), "outputPath": str(out), "captions": burn}
-    if transcripts is not None:
-        params["transcripts"] = transcripts
     export._render(params, JobContext.detached())
     return out
 
@@ -345,7 +345,7 @@ def test_every_look_stays_in_the_safe_zone_and_on_its_frames(synth_clip, tmp_pat
     _record(f"looks-{width}x{height}", observed, box_px=1)
 
 
-def test_transcript_captions_switch_on_the_word_frames(synth_clip, tmp_path: Path) -> None:
+def test_transcript_track_captions_switch_on_the_word_frames(synth_clip, tmp_path: Path) -> None:
     total = 240
     source = synth_clip({"name": "zoom-presets-1080x1920", "fps": "30/1", "width": W, "height": H,
                          "audio": [{"seconds": CHUNKS * (4 * WORD_FRAMES + GAP_FRAMES) / 30 + 1, "toneHz": 440}]})
@@ -355,13 +355,14 @@ def test_transcript_captions_switch_on_the_word_frames(synth_clip, tmp_path: Pat
         words.append({"text": LONG_WORDS[index % len(LONG_WORDS)] + ("." if index % 4 == 3 else ""), "startFrame": at, "endFrame": at + 7})
         at += 8 if index % 4 != 3 else 20
     transcript = {"media": "cam", "fps": {"num": 30, "den": 1}, "words": words}
-    # The transcript caption track before its first rebuild: empty, but it names the look.
-    edit["tracks"].append({"kind": "caption", "id": "C1", "style": "s7-karaoke", "items": [], "metadata": {"s7": {"source": "transcript"}}})
     plan = export.plan_segments(edit, W, H)
-    cues = captions_ass.cues(export.export_chunks(edit, plan, {"transcripts": [transcript]}), "s7-karaoke")
+    # The track "add captions" writes, in the highlighted look (S7V-179: only it captions the edit).
+    items = transcript_caption_items(plan, {"cam": transcript})
+    edit["tracks"].append({"kind": "caption", "id": "C1", "style": "s7-karaoke", "items": items, "metadata": {"s7": {"source": "transcript"}}})
+    cues = captions_ass.cues(export.export_chunks(edit, plan), "s7-karaoke")
     # Every word state starts on its word's own frame (the first word of each chunk too).
     assert [cue.start for cue in cues] == [word["startFrame"] for word in words]
-    captioned = _render(edit, tmp_path / "captioned.mp4", tmp_path, burn=True, transcripts=[transcript])
+    captioned = _render(edit, tmp_path / "captioned.mp4", tmp_path, burn=True)
     plain = _render(edit, tmp_path / "plain.mp4", tmp_path, burn=False)
     safe = captions_ass.layout_for(W, H, captions_ass.load_style("s7-karaoke")).safe
     offsets = _assert_switches(_masks(captioned, plain, safe), sorted({edge for cue in cues for edge in (cue.start, cue.end)}), total)
@@ -371,11 +372,16 @@ def test_transcript_captions_switch_on_the_word_frames(synth_clip, tmp_path: Pat
 
 # --- Previews ------------------------------------------------------------------------------------
 
+#: The server's `PREVIEW_FRAME_MAX_SIDE` (`CaptionStillsService.ts`).
+PREVIEW_FRAME_MAX_SIDE = 960
 
+
+@pytest.mark.parametrize("background", ["flat", "clip"])
 @pytest.mark.parametrize("style", PRESETS)
-def test_preview_matches_the_exported_frame(tmp_path: Path, style: str) -> None:
+def test_preview_matches_the_exported_frame(tmp_path: Path, style: str, background: str) -> None:
     flat = tmp_path / "flat.mp4"
-    _ffmpeg("-f", "lavfi", "-i", f"color=c={captions.PREVIEW_BACKGROUND}:s={W}x{H}:r=30:d=2", "-f", "lavfi", "-i",
+    picture = f"color=c={captions.PREVIEW_BACKGROUND}:s={W}x{H}:r=30:d=2" if background == "flat" else "testsrc2=s=1920x1080:r=30:d=2"
+    _ffmpeg("-f", "lavfi", "-i", picture, "-f", "lavfi", "-i",
             "anullsrc=r=48000:cl=stereo", "-t", "2", "-c:v", "h264_videotoolbox", "-b:v", "8M", "-pix_fmt", "yuv420p", "-c:a", "aac", str(flat))
     # The sample caption, its words timed so frame 30 shows the preview's lit word.
     words = [{"text": word, "start": 10 * index, "duration": 10} for index, word in enumerate(captions.PREVIEW_WORDS)]
@@ -385,11 +391,19 @@ def test_preview_matches_the_exported_frame(tmp_path: Path, style: str) -> None:
     edit["tracks"][1]["style"] = style
     lit_frame = 10 * captions.PREVIEW_LIT + 5
     exported = _frames(_render(edit, tmp_path / "out.mp4", tmp_path, burn=True), [lit_frame], tmp_path / "frames")[lit_frame]
-    preview = captions._preview({"preset": style, "width": W, "height": H, "cacheDir": str(tmp_path / "cache")}, JobContext.detached())
+    params = {"preset": style, "width": W, "height": H, "cacheDir": str(tmp_path / "cache")}
+    if background == "clip":
+        # The frame under the caption, without it, as the server asks `edit.frame` for it: at most
+        # 960 px on its long side (`PREVIEW_FRAME_MAX_SIDE`), drawn up to the canvas by the preview.
+        bare = {**edit, "tracks": [track for track in edit["tracks"] if track["kind"] != "caption"]}
+        frame = tmp_path / "frame.png"
+        edit_frame._frame({"edit": bare, "projectDir": str(tmp_path), "timelineFrame": lit_frame, "outputPath": str(frame), "maxSide": PREVIEW_FRAME_MAX_SIDE}, JobContext.detached())
+        params["background"] = str(frame)
+    preview = captions._preview(params, JobContext.detached())
     drawn = tmp_path / "cache" / captions.PREVIEWS_DIR / preview["folder"] / preview["png"]
     left, top, right, bottom = captions.preview_band(W, H, style)
     shrunk = tmp_path / "shrunk.png"
     _ffmpeg("-i", str(exported), "-vf", f"crop={right - left}:{bottom - top}:{left}:{top},scale={captions.PREVIEW_WIDTH}:-2:flags=area,format=rgb24", str(shrunk))
     score = _ssim(drawn, shrunk)
-    print(f"zoom-crop-presets preview {style}: SSIM {score:.4f}")
+    print(f"zoom-crop-presets preview {style} on the {background} frame: SSIM {score:.4f}")
     assert score >= MIN_SSIM, score

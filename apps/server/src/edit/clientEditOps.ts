@@ -4,7 +4,7 @@ import { type EditOp, EditOpError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 const CLIENT_PUT_MEDIA_REFUSED =
-  "Media is added in Assets, not through an edit. Import the file there, or relink it.";
+  "Media is added in the Media tab, not through an edit. Import the file there, or relink it.";
 
 /**
  * The edit.apply RPC needs only operate scope, but `putMedia` can name any file on this machine

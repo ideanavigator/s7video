@@ -358,6 +358,8 @@ function AssistantChangedFilesSectionInner({
   );
   const onFileContextMenu = useFileContextMenuHandler(ctx.activeThreadEnvironmentId);
 
+  // S7V-103: a video project's fold row already says what changed in the video.
+  if (ctx.videoWorkLog) return null;
   return (
     <ChangedFilesCard
       runId={turnSummary.runId}

@@ -99,6 +99,9 @@ import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as NativeAppIconResolver from "./assets/NativeAppIconResolver.ts";
 import * as MediaLibraryService from "./media/MediaLibraryService.ts";
+import * as SentMediaImport from "./media/SentMediaImport.ts";
+import * as LibraryService from "./library/LibraryService.ts";
+import * as VideoProjectService from "./project/VideoProjectService.ts";
 import * as AntigravityInstallation from "./provider/AntigravityInstallation.ts";
 import * as CodexInstallation from "./provider/CodexInstallation.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
@@ -614,7 +617,14 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
 
 // Export and transcription resolve projects and their edit documents, so they sit above both;
 // imports and the project-media asset route share one library (S7V-025).
-const layerRuntimeDependencies = MediaLibraryService.layer.pipe(
+// Libraries copy music and sound into projects through the media import (S7V-150).
+// Video projects (S7V-149) and clips sent in their chats (S7V-105) also go through the library.
+const layerLibraries = Layer.mergeAll(VideoProjectService.layer, SentMediaImport.layer).pipe(
+  Layer.provideMerge(LibraryService.layer),
+  Layer.provideMerge(MediaLibraryService.layer),
+);
+
+const layerRuntimeDependencies = layerLibraries.pipe(
   Layer.provideMerge(SilenceCutService.layer),
   // What the assistant's comment tools may do (S7V-085). It reads the comment store, which the
   // reactor below merges in, so it sits above it.

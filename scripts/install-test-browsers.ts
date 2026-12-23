@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 s7video contributors
 // SPDX-License-Identifier: MIT
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off - A dev install script; no Effect runtime.
-// `pnpm test:browsers:install`: installs the Chromium builds the web browser tests (`playwright`)
-// and the server's browser tests (`playwright-core`) launch into s7video's own Playwright folder
+// `pnpm test:browsers:install`: installs the Chromium builds the web browser tests and `pnpm e2e`
+// (`playwright`) and the server's browser tests (`playwright-core`) launch into s7video's own Playwright folder
 // (S7V-125), then prints the folder and its size. Run once per machine, and again after a
 // Playwright upgrade; a second run downloads nothing.
 import * as NodeChildProcess from "node:child_process";
@@ -21,6 +21,7 @@ const ROOT = NodePath.resolve(import.meta.dirname, "..");
 const BROWSER_TEST_PACKAGES = [
   { packageJson: NodePath.join(ROOT, "apps/web/package.json"), playwright: "playwright" },
   { packageJson: NodePath.join(ROOT, "apps/server/package.json"), playwright: "playwright-core" },
+  { packageJson: NodePath.join(ROOT, "e2e/package.json"), playwright: "playwright" },
 ] as const;
 
 /** Disk use as `du` counts it: the app bundles inside hold symlinks and cloned files. */

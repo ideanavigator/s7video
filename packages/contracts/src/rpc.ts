@@ -66,7 +66,7 @@ import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
-import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import {
   ProviderAuthCancelInput,
   ProviderAuthCompleteInput,
@@ -390,7 +390,41 @@ import {
   MediaLibraryInput,
   MediaLibrarySnapshot,
   MediaRelinkInput,
+  MediaRetryAttachmentInput,
+  MediaSearchInput,
+  MediaSearchResult,
 } from "./media.ts";
+import {
+  Library,
+  LibraryAddFilesEvent,
+  LibraryAddFilesInput,
+  LibraryCreateInput,
+  LibraryDeleteInput,
+  LibraryDeleteResult,
+  LibraryError,
+  LibraryInput,
+  LibraryItemInput,
+  LibraryLinkProjectInput,
+  LibraryProjectInput,
+  LibraryProjectLink,
+  LibraryRelinkInput,
+  LibraryLocateInput,
+  LibraryLocation,
+  LibraryRenameInput,
+  LibraryRenameItemInput,
+  LibrarySetBrandColoursInput,
+  LibrarySetColourInput,
+  LibrarySummary,
+} from "./library.ts";
+import {
+  VideoProjectCreateInput,
+  VideoProjectCreateResult,
+  VideoProjectError,
+  VideoProjectInput,
+  VideoProjectPoster,
+  VideoProjectSetDescriptionInput,
+  VideoProjectSummary,
+} from "./videoProject.ts";
 import {
   EditApplyInput,
   EditOpError,
@@ -705,6 +739,29 @@ export const WS_METHODS = {
   mediaList: "media.list",
   mediaSubscribe: "media.subscribe",
   mediaRelink: "media.relink",
+  mediaRetryAttachment: "media.retryAttachment",
+  mediaSearch: "media.search",
+  // Libraries (S7V-150, ADR-009)
+  libraryList: "library.list",
+  libraryGet: "library.get",
+  libraryCreate: "library.create",
+  libraryRename: "library.rename",
+  libraryDelete: "library.delete",
+  libraryAddFiles: "library.addFiles",
+  libraryRemoveItem: "library.removeItem",
+  librarySetBrandColours: "library.setBrandColours",
+  libraryRelink: "library.relink",
+  libraryLinkProject: "library.linkProject",
+  libraryLinkedProjects: "library.linkedProjects",
+  libraryProjectLink: "library.projectLink",
+  librarySetColour: "library.setColour",
+  libraryRenameItem: "library.renameItem",
+  libraryLocate: "library.locate",
+  // Video projects: Projects page, project page, New video project (S7V-149)
+  videoProjectSummaries: "project.summaries",
+  videoProjectPoster: "project.poster",
+  videoProjectCreate: "project.createVideo",
+  videoProjectSetDescription: "project.setDescription",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2282,10 +2339,121 @@ const WsMediaSubscribeRpc = Rpc.make(WS_METHODS.mediaSubscribe, {
   error: MediaRpcError,
   stream: true,
 });
+const WsMediaSearchRpc = Rpc.make(WS_METHODS.mediaSearch, {
+  payload: MediaSearchInput,
+  success: MediaSearchResult,
+  error: MediaRpcError,
+});
 const WsMediaRelinkRpc = Rpc.make(WS_METHODS.mediaRelink, {
   payload: MediaRelinkInput,
   success: MediaImportResult,
   error: MediaRpcError,
+});
+// Imports a sent attachment again (S7V-105); its progress streams on media.subscribe.
+const WsMediaRetryAttachmentRpc = Rpc.make(WS_METHODS.mediaRetryAttachment, {
+  payload: MediaRetryAttachmentInput,
+  success: MediaImportResult,
+  error: MediaRpcError,
+});
+
+// Libraries (S7V-150). A link changed here applies in the project's next new chat.
+const LibraryRpcError = Schema.Union([LibraryError, EnvironmentAuthorizationError]);
+const WsLibraryListRpc = Rpc.make(WS_METHODS.libraryList, {
+  success: Schema.Array(LibrarySummary),
+  error: LibraryRpcError,
+});
+const WsLibraryGetRpc = Rpc.make(WS_METHODS.libraryGet, {
+  payload: LibraryInput,
+  success: Library,
+  error: LibraryRpcError,
+});
+const WsLibraryCreateRpc = Rpc.make(WS_METHODS.libraryCreate, {
+  payload: LibraryCreateInput,
+  success: Library,
+  error: LibraryRpcError,
+});
+const WsLibraryRenameRpc = Rpc.make(WS_METHODS.libraryRename, {
+  payload: LibraryRenameInput,
+  success: Library,
+  error: LibraryRpcError,
+});
+const WsLibraryDeleteRpc = Rpc.make(WS_METHODS.libraryDelete, {
+  payload: LibraryDeleteInput,
+  success: LibraryDeleteResult,
+  error: LibraryRpcError,
+});
+const WsLibraryAddFilesRpc = Rpc.make(WS_METHODS.libraryAddFiles, {
+  payload: LibraryAddFilesInput,
+  success: LibraryAddFilesEvent,
+  error: LibraryRpcError,
+  stream: true,
+});
+const WsLibraryRemoveItemRpc = Rpc.make(WS_METHODS.libraryRemoveItem, {
+  payload: LibraryItemInput,
+  success: Library,
+  error: LibraryRpcError,
+});
+const WsLibrarySetBrandColoursRpc = Rpc.make(WS_METHODS.librarySetBrandColours, {
+  payload: LibrarySetBrandColoursInput,
+  success: Library,
+  error: LibraryRpcError,
+});
+const WsLibraryRelinkRpc = Rpc.make(WS_METHODS.libraryRelink, {
+  payload: LibraryRelinkInput,
+  success: Library,
+  error: LibraryRpcError,
+});
+const WsLibraryLinkProjectRpc = Rpc.make(WS_METHODS.libraryLinkProject, {
+  payload: LibraryLinkProjectInput,
+  success: LibraryProjectLink,
+  error: LibraryRpcError,
+});
+const WsLibraryLinkedProjectsRpc = Rpc.make(WS_METHODS.libraryLinkedProjects, {
+  payload: LibraryInput,
+  success: Schema.Array(ProjectId),
+  error: LibraryRpcError,
+});
+const WsLibraryProjectLinkRpc = Rpc.make(WS_METHODS.libraryProjectLink, {
+  payload: LibraryProjectInput,
+  success: LibraryProjectLink,
+  error: LibraryRpcError,
+});
+const WsLibrarySetColourRpc = Rpc.make(WS_METHODS.librarySetColour, {
+  payload: LibrarySetColourInput,
+  success: Library,
+  error: LibraryRpcError,
+});
+const WsLibraryRenameItemRpc = Rpc.make(WS_METHODS.libraryRenameItem, {
+  payload: LibraryRenameItemInput,
+  success: Library,
+  error: LibraryRpcError,
+});
+const WsLibraryLocateRpc = Rpc.make(WS_METHODS.libraryLocate, {
+  payload: LibraryLocateInput,
+  success: LibraryLocation,
+  error: LibraryRpcError,
+});
+
+// Video projects (S7V-149).
+const VideoProjectRpcError = Schema.Union([VideoProjectError, EnvironmentAuthorizationError]);
+const WsVideoProjectSummariesRpc = Rpc.make(WS_METHODS.videoProjectSummaries, {
+  success: Schema.Array(VideoProjectSummary),
+  error: VideoProjectRpcError,
+});
+const WsVideoProjectPosterRpc = Rpc.make(WS_METHODS.videoProjectPoster, {
+  payload: VideoProjectInput,
+  success: VideoProjectPoster,
+  error: VideoProjectRpcError,
+});
+const WsVideoProjectCreateRpc = Rpc.make(WS_METHODS.videoProjectCreate, {
+  payload: VideoProjectCreateInput,
+  success: VideoProjectCreateResult,
+  error: VideoProjectRpcError,
+});
+const WsVideoProjectSetDescriptionRpc = Rpc.make(WS_METHODS.videoProjectSetDescription, {
+  payload: VideoProjectSetDescriptionInput,
+  success: VideoProjectSummary,
+  error: VideoProjectRpcError,
 });
 
 export const WsRpcGroup = RpcGroup.make(
@@ -2532,4 +2700,25 @@ export const WsRpcGroup = RpcGroup.make(
   WsMediaListRpc,
   WsMediaSubscribeRpc,
   WsMediaRelinkRpc,
+  WsMediaRetryAttachmentRpc,
+  WsMediaSearchRpc,
+  WsLibraryListRpc,
+  WsLibraryGetRpc,
+  WsLibraryCreateRpc,
+  WsLibraryRenameRpc,
+  WsLibraryDeleteRpc,
+  WsLibraryAddFilesRpc,
+  WsLibraryRemoveItemRpc,
+  WsLibrarySetBrandColoursRpc,
+  WsLibraryRelinkRpc,
+  WsLibraryLinkProjectRpc,
+  WsVideoProjectSummariesRpc,
+  WsVideoProjectPosterRpc,
+  WsVideoProjectCreateRpc,
+  WsVideoProjectSetDescriptionRpc,
+  WsLibraryLinkedProjectsRpc,
+  WsLibraryProjectLinkRpc,
+  WsLibrarySetColourRpc,
+  WsLibraryRenameItemRpc,
+  WsLibraryLocateRpc,
 ).middleware(RpcScopeAuthorization);

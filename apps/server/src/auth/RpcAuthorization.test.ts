@@ -414,7 +414,7 @@ it.effect("denies manual cleanup before the handler without settings permission"
 );
 
 it("lets readers follow the media library but only operators import or relink", () => {
-  for (const method of [WS_METHODS.mediaList, WS_METHODS.mediaSubscribe]) {
+  for (const method of [WS_METHODS.mediaList, WS_METHODS.mediaSubscribe, WS_METHODS.mediaSearch]) {
     expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
   }
   for (const method of [
@@ -428,6 +428,55 @@ it("lets readers follow the media library but only operators import or relink", 
       AuthOrchestrationOperateScope,
       AuthFilesystemReadScope,
     ]);
+  }
+  // Try again on a sent clip names an attachment the server already holds, never a host path.
+  expect(clientRpcRequiredScopes(WS_METHODS.mediaRetryAttachment, undefined)).toEqual([
+    AuthOrchestrationOperateScope,
+  ]);
+});
+
+it("lets readers see libraries and links but only operators change them (S7V-150)", () => {
+  for (const method of [
+    WS_METHODS.libraryList,
+    WS_METHODS.libraryGet,
+    WS_METHODS.libraryLinkedProjects,
+    WS_METHODS.libraryProjectLink,
+  ]) {
+    expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
+    expect(clientRpcRequiredScopes(method, undefined)).toEqual([]);
+  }
+  for (const method of [
+    WS_METHODS.libraryCreate,
+    WS_METHODS.libraryRename,
+    WS_METHODS.libraryDelete,
+    WS_METHODS.libraryRemoveItem,
+    WS_METHODS.librarySetBrandColours,
+    WS_METHODS.libraryLinkProject,
+    WS_METHODS.librarySetColour,
+    WS_METHODS.libraryRenameItem,
+    WS_METHODS.libraryLocate,
+  ]) {
+    expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+    expect(clientRpcRequiredScopes(method, undefined)).toEqual([AuthOrchestrationOperateScope]);
+  }
+  // Adding and relinking read files at host paths, so filesystem read is required as well.
+  for (const method of [WS_METHODS.libraryAddFiles, WS_METHODS.libraryRelink]) {
+    expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+    expect(clientRpcRequiredScopes(method, undefined)).toEqual([
+      AuthOrchestrationOperateScope,
+      AuthFilesystemReadScope,
+    ]);
+  }
+});
+
+it("lets readers see video project summaries and posters but only operators make or describe one (S7V-149)", () => {
+  for (const method of [WS_METHODS.videoProjectSummaries, WS_METHODS.videoProjectPoster]) {
+    expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
+    expect(clientRpcRequiredScopes(method, undefined)).toEqual([]);
+  }
+  for (const method of [WS_METHODS.videoProjectCreate, WS_METHODS.videoProjectSetDescription]) {
+    expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+    expect(clientRpcRequiredScopes(method, undefined)).toEqual([AuthOrchestrationOperateScope]);
   }
 });
 

@@ -36,7 +36,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from .. import captions_ass, captions_from_words, mix, timebase
+from .. import captions_ass, mix, timebase
 from ..edit_schema import validate_edit_document
 from ..ffmpeg import _tool_env, ffprobe_json, run_tool, tool_path
 from ..jobs import Cancelled, JobContext
@@ -289,16 +289,10 @@ def has_caption_items(edit: dict[str, Any]) -> bool:
     return any(track["items"] for track in edit["tracks"] if track["kind"] == "caption")
 
 
-def export_chunks(edit: dict[str, Any], plan: Plan, params: dict[str, Any]) -> list[captions_ass.Chunk]:
-    """The edit's caption items win; with none, the clips' transcripts give the captions (S7V-046).
-
-    Either way they are chunked by the rules of the edit's look (``caption_style``).
-    """
-    style = caption_style(edit)
-    if has_caption_items(edit) or not params.get("transcripts"):
-        return captions_ass.caption_chunks(caption_items(edit), plan.rate, plan.total_frames, style)
-    transcripts = {entry["media"]: entry for entry in params["transcripts"]}
-    return captions_from_words.transcript_chunks(plan.segments, transcripts, plan.rate, plan.total_frames, style)
+def export_chunks(edit: dict[str, Any], plan: Plan) -> list[captions_ass.Chunk]:
+    """The edit's caption items, chunked by the rules of its look (``caption_style``). Only what
+    the editor asked for is burned in: a transcript alone never captions the edit (S7V-179)."""
+    return captions_ass.caption_chunks(caption_items(edit), plan.rate, plan.total_frames, caption_style(edit))
 
 
 # --- Filter graph ------------------------------------------------------------------------------
@@ -852,7 +846,7 @@ def _render(params: dict[str, Any], job: JobContext) -> dict[str, Any]:
     project_dir = params["projectDir"]
     partial = _check_output(output, plan)
 
-    chunks = export_chunks(edit, plan, params) if params.get("captions", True) else []
+    chunks = export_chunks(edit, plan) if params.get("captions", True) else []
     caps = capabilities(job)
     _require(caps.videotoolbox, "h264_videotoolbox", "to encode the video with the Mac's hardware")
     if chunks:
@@ -989,42 +983,6 @@ def _render(params: dict[str, Any], job: JobContext) -> dict[str, Any]:
     }
 
 
-#: The clips' cached transcripts (S7V-046), used only when the edit has no caption items.
-TRANSCRIPTS_SCHEMA: dict[str, Any] = {
-    "type": "array",
-    "maxItems": 256,
-    "items": {
-        "type": "object",
-        "additionalProperties": False,
-        "required": ["media", "fps", "words"],
-        "properties": {
-            "media": {"type": "string"},
-            "fps": {
-                "type": "object",
-                "additionalProperties": False,
-                "required": ["num", "den"],
-                "properties": {
-                    "num": {"type": "integer", "minimum": 1},
-                    "den": {"type": "integer", "minimum": 1},
-                },
-            },
-            "words": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "required": ["text", "startFrame", "endFrame"],
-                    "properties": {
-                        "text": {"type": "string"},
-                        "startFrame": {"type": "integer", "minimum": 0},
-                        "endFrame": {"type": "integer", "minimum": 0},
-                    },
-                },
-            },
-        },
-    },
-}
-
 METHOD = Method(
     "export.render",
     _render,
@@ -1038,7 +996,6 @@ METHOD = Method(
             "projectDir": PATH_SCHEMA,
             "outputPath": PATH_SCHEMA,
             "captions": {"type": "boolean"},
-            "transcripts": TRANSCRIPTS_SCHEMA,
             "canvas": {
                 "type": "object",
                 "additionalProperties": False,

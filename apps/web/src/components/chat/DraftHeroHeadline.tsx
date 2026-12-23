@@ -52,6 +52,8 @@ import { InlineButton } from "../ui/button";
 import { DraftProjectName } from "./DraftProjectName";
 import { DraftHeroProjectHeading } from "./DraftHeroProjectHeading";
 import { TriageDraftHero } from "./TriageDraftHero";
+import { VideoDraftHero } from "./VideoDraftHero";
+import { useIsVideoProject } from "~/editor/editStore";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveProjectDefaultProviderModelSelection } from "../../providerInstances";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -100,6 +102,7 @@ export function DraftHeroHeadline({
   const pickerFilter = useComboboxFilter();
   const highlightedPickerValueRef = useRef<string | null>(null);
   const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
+  const videoProject = useIsVideoProject(activeProjectRef);
 
   const environmentLabelById = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
@@ -410,6 +413,10 @@ export function DraftHeroHeadline({
         serverVersion={environment?.serverConfig?.environment.serverVersion ?? null}
       />
     );
+  }
+
+  if (videoProject && hasResolvedProject && !isScratchDraft) {
+    return <VideoDraftHero name={activeProjectDisplayName} target={draftId} />;
   }
 
   return (
