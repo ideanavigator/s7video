@@ -326,8 +326,8 @@ from; the per-ticket entries and how this file is compiled are in
 - Captions are burned in only when you ask for them. A first cut no longer shows a "No transcript"
   note over the picture, and Export starts without asking for a transcript. A project without
   captions now exports without them. When your captions can't follow a clip because it has no
-  transcript, the note says so, says "Transcribe it" or "Transcribe it again", and can be closed.
-  (S7V-179)
+  transcript, the note says so, says "Transcribe it" or "Transcribe it again", and can be closed
+  with a click or Space; it stays closed until another clip joins it or you reload. (S7V-179)
 
 ### Security
 
