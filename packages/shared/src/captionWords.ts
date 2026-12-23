@@ -360,8 +360,8 @@ export function captionMediaOfItem(item: { readonly metadata?: unknown }): strin
 }
 
 /**
- * The media whose transcripts caption the edit: those on the first video track that have sound.
- * A clip without audio cannot be transcribed, so it gets no captions (as the export).
+ * The media "add captions" captions: those on the first video track that have sound. A clip
+ * without audio cannot be transcribed, so it gets no captions.
  */
 export function captionMediaOf(document: EditDocument): string[] {
   const audible = new Set(

@@ -25,9 +25,9 @@ project with no track now exports without captions until the editor asks for the
   (written by Python) everywhere, and against Python itself where uv is installed (on `PATH` or
   `UV`); there it also checks the reference is current. Change one, change the other, then
   `S7VIDEO_GOLDEN_UPDATE=1` rewrites the reference.
-- Only clips with sound get captions, the same rule the export uses (`captionMediaOf`). A clip
-  with sound and no cached transcript refuses the tool ("Transcribe the clip first"), and nothing
-  changes; the agent transcribes and asks again.
+- Only clips with sound get captions (`captionMediaOf`): a clip without audio can't be
+  transcribed. A clip with sound and no cached transcript refuses the tool ("Transcribe the clip
+  first"), and nothing changes; the agent transcribes and asks again.
 - Items follow runs, so a caption never spans a cut join (golden `caption-track-export` pins the
   ASS events, unchanged since they equalled S7V-046's transcript chunks).
 

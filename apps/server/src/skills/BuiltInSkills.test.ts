@@ -239,7 +239,7 @@ it.layer(NodeServices.layer)("built-in skills", (it) => {
       );
       // S7V-097: the cut's reply asks to re-duck ducked music, and the skill follows it.
       assert.include(flat, "If its result says to run `video_duck_music` again, do it");
-      // S7V-061: editing never exports; captions come with the export the user asks for.
+      // S7V-061: editing never exports; the export is the user's to ask for.
       assert.include(flat, "Do not export.");
       assert.include(flat, "Call `video_export` only when this message asks for a video file");
       assert.include(flat, "Call `video_canvas` only when the user names a shape");
