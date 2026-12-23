@@ -24,6 +24,7 @@ import {
   type InterchangeFormat,
   type ProjectId,
 } from "@t3tools/contracts";
+import { burnsInCaptions } from "@t3tools/shared/captionWords";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -273,7 +274,11 @@ const make = Effect.gen(function* () {
       // The render outlives the request that started it; it stops with the server or on cancel.
       yield* job.pipe(Effect.forkIn(scope));
       const id = yield* Deferred.await(started);
-      return { jobId: id, path: relative };
+      return {
+        jobId: id,
+        path: relative,
+        captions: captions && burnsInCaptions(snapshot.document),
+      };
     },
   );
 

@@ -25,7 +25,6 @@ import { historyLog, isIgnored, layerEditTest } from "../edit/editHarness.testki
 import * as EngineService from "../engine/EngineService.ts";
 import * as EditDocumentService from "../edit/EditDocumentService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
-import * as TranscriptService from "../transcript/TranscriptService.ts";
 import * as ExportService from "./ExportService.ts";
 
 interface RunJobCall {
@@ -136,16 +135,6 @@ const transcriptOf = (words: Transcript["words"]): Transcript => ({
   createdAt: "2026-11-06T00:00:00Z",
 });
 
-/** The cached transcripts by media id; asked-for media are recorded. */
-const fakeTranscripts = (cached: Readonly<Record<string, Transcript>>, asked: Array<string>) =>
-  Layer.mock(TranscriptService.TranscriptService)({
-    get: (input) =>
-      Effect.sync(() => {
-        asked.push(input.media);
-        return cached[input.media] ?? null;
-      }),
-  });
-
 const withVideo: ReadonlyArray<EditOp> = [
   {
     _tag: "putMedia",
@@ -191,12 +180,10 @@ const withExports = <A, E>(
     readonly exports: ExportService.ExportService["Service"];
     readonly calls: ReadonlyArray<RunJobCall>;
     readonly finish: Effect.Effect<void>;
-    readonly asked: ReadonlyArray<string>;
     readonly endGate: EndGate;
   }) => Effect.Effect<A, E>,
   setup: {
     readonly ops?: ReadonlyArray<EditOp>;
-    readonly cached?: Record<string, Transcript>;
     /** Hold each job where the engine publishes its end, until `endGate.release`. */
     readonly holdEnd?: boolean;
   } = {},
@@ -205,7 +192,6 @@ const withExports = <A, E>(
     const fileSystem = yield* FileSystem.FileSystem;
     const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "s7v-export-" });
     const calls: Array<RunJobCall> = [];
-    const asked: Array<string> = [];
     const done = yield* Deferred.make<"ok" | "cancelled" | "no-libass">();
     const endGate: EndGate = {
       reached: yield* Deferred.make<void>(),
@@ -230,14 +216,12 @@ const withExports = <A, E>(
         exports,
         calls,
         finish: Deferred.succeed(done, outcome).pipe(Effect.asVoid),
-        asked,
         endGate,
       });
     }).pipe(
       Effect.provide(
         ExportService.layer.pipe(
           Layer.provide(fakeEngine(calls, done, endGate)),
-          Layer.provide(fakeTranscripts(setup.cached ?? {}, asked)),
           Layer.provide(layerSlowExists),
           Layer.provideMerge(layerEditTest(baseDir)),
         ),
@@ -438,13 +422,13 @@ describe("ExportService", () => {
     () =>
       withExports(
         "ok",
-        ({ projectId, root, exports, calls, asked }) =>
+        ({ projectId, root, exports, calls }) =>
           Effect.gen(function* () {
             const started = yield* exports.start({ projectId });
             assert.match(started.path, /^exports\/.+\.mp4$/u);
+            assert.isFalse(started.captions);
             assert.strictEqual(calls.length, 1);
             assert.isUndefined(calls[0]?.params.transcripts);
-            assert.deepStrictEqual(asked, []);
             assert.isTrue(NodeFS.existsSync(NodePath.join(root, "exports")));
           }),
         { ops: withVideo },
@@ -454,24 +438,33 @@ describe("ExportService", () => {
   it.effect("S7V-179: a clip's transcript alone never captions the export", () =>
     withExports(
       "ok",
-      ({ projectId, exports, calls, asked }) =>
+      ({ projectId, root, exports, calls }) =>
         Effect.gen(function* () {
-          yield* exports.start({ projectId });
+          // The clip's transcript, cached where transcription leaves it.
+          const dir = NodePath.join(root, ".s7cache", "transcripts");
+          NodeFS.mkdirSync(dir, { recursive: true });
+          NodeFS.writeFileSync(
+            NodePath.join(dir, `${"ab".repeat(32)}.json`),
+            JSON.stringify(
+              transcriptOf([
+                { text: "hello", startFrame: 12, endFrame: 20, confidence: 0.9, speaker: "S1" },
+              ]),
+            ),
+          );
+          const started = yield* exports.start({ projectId, captions: true });
+          assert.isFalse(started.captions);
           yield* exports.startInterchange({ projectId, format: "fcpxml" });
           assert.deepStrictEqual(
             calls.map((call) => call.params.transcripts),
             [undefined, undefined, undefined],
           );
-          assert.deepStrictEqual(asked, []);
+          const edit = calls[0]?.params.edit as EditDocument | undefined;
+          assert.deepStrictEqual(
+            edit?.tracks.filter((track) => track.kind === "caption"),
+            [],
+          );
         }),
-      {
-        ops: withVideo,
-        cached: {
-          cam: transcriptOf([
-            { text: "hello", startFrame: 12, endFrame: 20, confidence: 0.9, speaker: "S1" },
-          ]),
-        },
-      },
+      { ops: withVideo },
     ),
   );
 
@@ -480,7 +473,10 @@ describe("ExportService", () => {
       "ok",
       ({ projectId, exports, calls }) =>
         Effect.gen(function* () {
-          yield* exports.start({ projectId });
+          const started = yield* exports.start({ projectId });
+          assert.isTrue(started.captions);
+          const off = yield* exports.start({ projectId, captions: false });
+          assert.isFalse(off.captions);
           const edit = calls[0]?.params.edit as EditDocument | undefined;
           const tracks = edit?.tracks ?? [];
           assert.deepStrictEqual(
@@ -549,7 +545,7 @@ describe("ExportService", () => {
             [true],
           );
         }),
-      { ops: withVideo, cached: { cam: transcriptOf([]) } },
+      { ops: withVideo },
     ),
   );
 

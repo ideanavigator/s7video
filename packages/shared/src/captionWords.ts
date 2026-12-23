@@ -386,6 +386,15 @@ export const transcriptCaptionTrackOf = (document: EditDocument): EditCaptionTra
   document.tracks.find(isTranscriptCaptionTrack);
 
 /**
+ * Whether the export burns captions in (S7V-179): a caption track that isn't muted has items.
+ * A transcript alone never captions the edit.
+ */
+export const burnsInCaptions = (document: EditDocument): boolean =>
+  document.tracks.some(
+    (track) => track.kind === "caption" && track.muted !== true && track.items.length > 0,
+  );
+
+/**
  * The caption tracks whose captions show (S7V-037): the transcript track, and any caption track
  * with items. With none, picking a look adds the captions in it.
  */

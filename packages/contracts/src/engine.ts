@@ -514,6 +514,8 @@ export const ExportStartResult = Schema.Struct({
   jobId: EngineJobId,
   /** Where the video will land, relative to the project folder (`exports/…mp4`). */
   path: TrimmedNonEmptyString,
+  /** Whether captions are burned in: asked for, and the edit has caption items (S7V-179). */
+  captions: Schema.Boolean,
 });
 export type ExportStartResult = typeof ExportStartResult.Type;
 

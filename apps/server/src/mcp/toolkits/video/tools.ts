@@ -179,7 +179,11 @@ const VideoJobCancelTool = Tool.make("video_job_cancel", {
 const VideoExportTool = Tool.make("video_export", {
   description: "Export video to MP4 only if user asks. Returns a job.",
   parameters: Schema.Struct({ captions: Schema.optional(Schema.Boolean) }),
-  success: Schema.Struct({ jobId: EngineJobId, path: Schema.String }),
+  success: Schema.Struct({
+    jobId: EngineJobId,
+    path: Schema.String,
+    message: Schema.optional(Schema.String),
+  }),
   failure: OrchestratorMcpFailure,
   dependencies: [...dependencies, ExportService.ExportService],
 })

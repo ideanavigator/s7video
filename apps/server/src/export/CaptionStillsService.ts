@@ -19,6 +19,7 @@ import {
   type EngineError,
   type ProjectId,
 } from "@t3tools/contracts";
+import { burnsInCaptions } from "@t3tools/shared/captionWords";
 import { firstVideoTrack, toRate } from "@t3tools/shared/timelinePlacement";
 import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
@@ -199,12 +200,9 @@ const make = Effect.fn("CaptionStillsService.make")(function* (appVersion: strin
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     )).map(({ media, transcribedBefore }) => ({ name: labelOf(media), transcribedBefore }));
-    // S7V-179: only the captions the editor asked for show, as only they are burned in.
-    const drawable = document.tracks.some(
-      (track) => track.kind === "caption" && track.muted !== true && track.items.length > 0,
-    );
     const { width, height } = document.canvas;
-    if (!drawable) {
+    // S7V-179: only the captions the editor asked for show, as only they are burned in.
+    if (!burnsInCaptions(document)) {
       return {
         key: "none",
         width,

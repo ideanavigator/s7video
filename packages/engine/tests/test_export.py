@@ -997,8 +997,15 @@ def test_only_caption_items_are_burned_in(tmp_path: Path) -> None:
 
 def test_no_method_takes_transcripts_for_captions() -> None:
     # S7V-179: the S7V-046 fallback is gone; an old caller's transcripts are refused, not ignored.
+    from jsonschema import Draft202012Validator
+
     for method in (export.METHOD, captions.METHOD, edit_frame.METHOD, interchange.CHECK, interchange.EXPORT):
-        assert "transcripts" not in method.params_schema["properties"], method.name
+        refused = [
+            error
+            for error in Draft202012Validator(method.params_schema).iter_errors({"transcripts": {"cam": {"words": []}}})
+            if error.validator == "additionalProperties" and "'transcripts'" in error.message
+        ]
+        assert refused, method.name
 
 
 @pytest.mark.parametrize(("edit_rate", "transcript_fps"), [(Fraction(30000, 1001), (30000, 1001)), (Fraction(30000, 1001), (60000, 1001)), (Fraction(24000, 1001), (24000, 1001))])
