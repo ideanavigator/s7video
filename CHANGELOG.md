@@ -323,6 +323,11 @@ from; the per-ticket entries and how this file is compiled are in
 - No change for users. The automatic check for smooth hand-over between clips now runs alone on a
   quiet computer and says when the computer was too busy to judge, instead of blaming a join.
   (S7V-178)
+- Captions are burned in only when you ask for them. A first cut no longer shows a "No transcript"
+  note over the picture, and Export starts without asking for a transcript. A project without
+  captions now exports without them. When your captions can't follow a clip because it has no
+  transcript, the note says so, says "Transcribe it" or "Transcribe it again", and can be closed.
+  (S7V-179)
 
 ### Security
 

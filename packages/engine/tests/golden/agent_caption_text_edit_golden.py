@@ -122,7 +122,7 @@ def _ssim(a: Path, b: Path) -> float:
 def _shown(edit: dict[str, Any], frame: int) -> str:
     """The caption text the export's ASS shows on ``frame``."""
     plan = export.plan_segments(edit, WIDTH, HEIGHT)
-    chunks = export.export_chunks(edit, plan, {})
+    chunks = export.export_chunks(edit, plan)
     subs = captions_ass.build_ass(chunks, plan.rate, WIDTH, HEIGHT)
     at = captions_ass.frame_to_ms(frame, plan.rate)
     return " | ".join(event.plaintext for event in subs.events if event.start <= at < event.end)

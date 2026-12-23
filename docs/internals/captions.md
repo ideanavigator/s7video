@@ -8,6 +8,12 @@ SPDX-License-Identifier: MIT
 "Add captions" (S7V-075, the `video_add_captions` tool and `add-captions` skill) writes a caption
 track into `edit.json`. The timeline shows it, the player draws it, and the export burns it in.
 
+**Captions come only from a caption track with items** (PO, 2026-12-23, S7V-179). A transcript
+alone never captions the export, the player, a comment's frame or Export for editors, and Export
+never asks for one. This replaced S7V-046's fallback, which captioned every clip with sound from
+its transcript when no caption track had items (and refused to export without one), so an old
+project with no track now exports without captions until the editor asks for them.
+
 ## The transcript caption track
 
 - One track, `metadata.s7.source = "transcript"`, label "Captions", id `C1` unless that id is
@@ -22,9 +28,8 @@ track into `edit.json`. The timeline shows it, the player draws it, and the expo
 - Only clips with sound get captions, the same rule the export uses (`captionMediaOf`). A clip
   with sound and no cached transcript refuses the tool ("Transcribe the clip first"), and nothing
   changes; the agent transcribes and asks again.
-- Because items follow runs, the export's `caption_chunks` on the track gives exactly the chunks
-  `transcript_chunks` gives without it (golden `caption-track-export`). Old projects with no track
-  still export from the transcripts.
+- Items follow runs, so a caption never spans a cut join (golden `caption-track-export` pins the
+  ASS events, unchanged since they equalled S7V-046's transcript chunks).
 
 ## Rebuilt inside every change
 
@@ -46,7 +51,11 @@ worded from the caller's ops only, so a cut still reads "Cut words in the transc
   still shows it; only a split's new half or a delete falls back to another item of the clip, and
   never to one that showed those frames before, so a repeated part keeps both copies. Only a
   word that would share a frame with another caption is dropped,
-  so the track always validates (`captionCarry.test.ts`, 500 seeds with 2-3 unreadable clips). The player names the clip ("No transcript for …").
+  so the track always validates (`captionCarry.test.ts`, 500 seeds with 2-3 unreadable clips).
+- **The player's note** (`missingCaptionTranscripts`) names the clips with sound and no readable
+  transcript, only while the transcript track has items. It says "Transcribe it again" when the
+  track holds captions from that clip's transcript, else "Transcribe it", and it can be closed
+  until another clip joins the list.
 - Undo, redo and "make current" restore whole documents, captions included; they never rebuild.
 - Caption rows are read-only on the timeline: a press on one seeks, and split and delete skip
   them (the rows are `locked` in the timeline model).
@@ -228,14 +237,8 @@ The player shows stills drawn by the export's own renderer, so the preview canno
 export (PO, 2026-11-06). Spike A4 measured HTML text against libass at 0.86 SSIM in the caption
 band; the same ASS through the same libass is pixel-equal before scaling.
 
-- With no caption items, the export burns in captions from the clips' transcripts (S7V-046), so
-  the player shows those too: the server passes the same transcripts the export would
-  (`transcriptMediaFor`), and the engine picks the chunks with the export's own `export_chunks`.
-  A clip whose transcript says its picture shows captions (`burnedInCaptions.found`) is left out
-  of this fallback in the export, Export for editors and the player alike, so it keeps only its
-  own; once the transcript track captions it with the user's yes, the track's items show
-  (S7V-109).
-  A track and the fallback on the same edit give the same stills (`test_captions.py`).
+- The engine picks the chunks with the export's own `export_chunks`: the caption items, and
+  nothing without them (`test_captions.py`).
 - The engine's `captions.render` builds the export's chunks and its ASS events in the edit's look
   (`cues`, `build_cues`), retimes one event per second, and has FFmpeg's `subtitles` filter draw
   them twice, over black and over white, as the export draws them over the video. The two give

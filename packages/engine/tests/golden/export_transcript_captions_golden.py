@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: MIT
 """Golden ``export-transcript-captions``: captions from the transcript on ``talking-head-01`` (S7V-046).
 
-The edit keeps 21 ranges (20 cuts, 60.0 s) of the 140 s clip as a 1080×1920 reel at 24000/1001 and
-has an empty caption track, so ``export.render`` draws the captions from the clip's transcript. The
+The edit keeps 21 ranges (20 cuts, 60.0 s) of the 140 s clip as a 1080×1920 reel at 24000/1001,
+captioned by the track "add captions" writes from the clip's transcript (S7V-075). Since S7V-179
+only that track captions the export: the same edit with no caption items burns nothing in. The
 transcript is ``fixtures/media/talking-head-01.transcript.json``: the cache file of a real
 Qwen3-ASR 1.7B + ForcedAligner run (S7V-026), stored so this golden needs no models. Point
 ``S7VIDEO_GOLDEN_TRANSCRIPT`` at a freshly made cache file to check a new transcript agrees.
@@ -15,8 +16,9 @@ Checked:
   removed range is shown; no caption spans a cut join;
 - **chunks**: 2–4 words, or a single word that is a whole phrase (a pause or a cut on both sides),
   equal to the stored reference;
-- **pixels**: from the difference between a captioned and a plain render, each caption appears on
-  its first frame and leaves on its last (±1), and nothing outside the safe zone changes.
+- **pixels**: from the difference between the captioned render and a render of the same edit with
+  no caption items, captions on (S7V-179: no captions), each caption appears on its first frame and
+  leaves on its last (±1), and nothing outside the safe zone changes.
 
 Record a new reference with ``S7VIDEO_GOLDEN_UPDATE=1`` and say why in the PR.
 Run with ``pnpm test:golden -- export-transcript-captions``.
@@ -35,7 +37,7 @@ from typing import Any
 import pytest
 
 import harness
-from export_support import keep_ranges, make_edit, timeline_of
+from export_support import keep_ranges, make_edit, timeline_of, transcript_caption_items
 from s7engine import captions_ass
 from s7engine.jobs import JobContext
 from s7engine.methods import export
@@ -98,10 +100,13 @@ def test_export_transcript_captions(media, tmp_path: Path) -> None:
     assert transcript["mediaFingerprint"] == {"sha256": hashlib.sha256(data[:mib] + data[-mib:]).hexdigest(), "size": len(data)}
     assert transcript["fps"] == {"num": RATE.numerator, "den": RATE.denominator}
     ranges = keep_ranges(SOURCE_FRAMES, SEGMENTS, TOTAL)
-    edit = make_edit(source=source, ranges=ranges, fps=RATE, duration_frames=SOURCE_FRAMES, captions=[])
+    bare = make_edit(source=source, ranges=ranges, fps=RATE, duration_frames=SOURCE_FRAMES, captions=[])
     words = [{key: word[key] for key in ("text", "startFrame", "endFrame")} for word in transcript["words"]]
-    params = {"transcripts": [{"media": "cam", "fps": transcript["fps"], "words": words}]}
-    chunks = export.export_chunks(edit, export.plan_segments(edit, WIDTH, HEIGHT), params)
+    plan = export.plan_segments(bare, WIDTH, HEIGHT)
+    assert export.export_chunks(bare, plan) == []
+    items = transcript_caption_items(plan, {"cam": {"media": "cam", "fps": transcript["fps"], "words": words}})
+    edit = make_edit(source=source, ranges=ranges, fps=RATE, duration_frames=SOURCE_FRAMES, captions=items)
+    chunks = export.export_chunks(edit, plan)
 
     # Mapping: the words the chunks show are exactly the kept words, at their mapped frames.
     expected = _expected_words(transcript["words"], ranges)
@@ -145,18 +150,19 @@ def test_export_transcript_captions(media, tmp_path: Path) -> None:
     reference = json.loads(REFERENCE.read_text(encoding="utf-8"))
     assert observed == reference
 
-    # Pixels: render with and without captions; the difference is the caption text.
+    # Pixels: the captioned edit, and the same edit with no caption items and captions on, which
+    # burns in nothing (S7V-179); the difference is the caption text.
     out = tmp_path / "captioned.mp4"
-    bare = tmp_path / "plain.mp4"
-    for path, captions in ((out, True), (bare, False)):
+    plain = tmp_path / "plain.mp4"
+    for path, which in ((out, edit), (plain, bare)):
         result = export._render(
-            {"edit": edit, "projectDir": str(tmp_path), "outputPath": str(path), "captions": captions, **params},
+            {"edit": which, "projectDir": str(tmp_path), "outputPath": str(path), "captions": True},
             JobContext.detached(),
         )
         assert result["durationFrames"] == TOTAL
     assert result["captions"] == 0
     safe = captions_ass.layout_for(WIDTH, HEIGHT).safe
-    masks = [_text_mask(a, b) for a, b in zip(_band_frames(out, safe), _band_frames(bare, safe))]
+    masks = [_text_mask(a, b) for a, b in zip(_band_frames(out, safe), _band_frames(plain, safe))]
     assert len(masks) == TOTAL
     for chunk in chunks:
         inside = range(chunk.start + 1, chunk.end - 1)
@@ -173,11 +179,11 @@ def test_export_transcript_captions(media, tmp_path: Path) -> None:
     full = (0, 0, WIDTH, HEIGHT)
     left, top, right, bottom = safe
     width = WIDTH // 4
-    whole = [_text_mask(a, b) for a, b in zip(_band_frames(out, full), _band_frames(bare, full))]
+    whole = [_text_mask(a, b) for a, b in zip(_band_frames(out, full), _band_frames(plain, full))]
     for chunk in chunks:
         for index in whole[chunk.start + (chunk.end - chunk.start) // 2]:
             x, y = (index % width) * 4, (index // width) * 4
             assert left - 4 <= x < right and top - 4 <= y < bottom, (chunk.text, x, y)
 
     out.unlink()
-    bare.unlink()
+    plain.unlink()

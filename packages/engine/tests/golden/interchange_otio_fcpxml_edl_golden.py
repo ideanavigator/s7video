@@ -3,8 +3,8 @@
 """Golden ``interchange-otio-fcpxml-edl``: "Export for editors" of ``talking-head-01`` (S7V-040).
 
 The edit is the clip's silence cut (``fixtures/media/talking-head-01.keep.json``, 26 ranges at its
-own 24000/1001, and retimed to 30000/1001) as a 1080×1920 reel. Its captions come from the clip's
-stored transcript, a punch-in zoom on its fourth clip, and a synthetic sound effect and a ducked
+own 24000/1001, and retimed to 30000/1001) as a 1080×1920 reel. Its captions are the track "add
+captions" writes from the clip's stored transcript (S7V-179: no longer the transcript fallback), a punch-in zoom on its fourth clip, and a synthetic sound effect and a ducked
 synthetic music bed, made here.
 
 Checked, for each rate:
@@ -43,7 +43,7 @@ import pysubs2
 import pytest
 
 import harness
-from export_support import make_edit
+from export_support import make_edit, transcript_caption_items
 from s7engine import fcpx_exact, otio_map
 from s7engine.jobs import JobContext
 from s7engine.methods import export, interchange
@@ -75,7 +75,7 @@ def _media(entry_id: str, path: Path, frames: int) -> dict[str, Any]:
     }
 
 
-def _edit(source: Path, work: Path, rate: Fraction) -> tuple[dict[str, Any], dict[str, Any]]:
+def _edit(source: Path, work: Path, rate: Fraction) -> dict[str, Any]:
     keep = json.loads(KEEP.read_text(encoding="utf-8"))
     scale = rate / CLIP_RATE
     ranges = [(round(start * scale), round(end * scale)) for start, end in keep["keep"]]
@@ -99,7 +99,10 @@ def _edit(source: Path, work: Path, rate: Fraction) -> tuple[dict[str, Any], dic
     )
     transcript = json.loads(TRANSCRIPT.read_text(encoding="utf-8"))
     words = [{key: word[key] for key in ("text", "startFrame", "endFrame")} for word in transcript["words"]]
-    return edit, {"transcripts": [{"media": "cam", "fps": transcript["fps"], "words": words}]}
+    track = next(entry for entry in edit["tracks"] if entry["kind"] == "caption")
+    track["items"] = transcript_caption_items(export.plan_segments(edit, WIDTH, HEIGHT), {"cam": {"media": "cam", "fps": transcript["fps"], "words": words}})
+    track["metadata"] = {"s7": {"source": "transcript"}}
+    return edit
 
 
 def _cuts(timeline: otio.schema.Timeline, rate: Fraction) -> list[tuple[int, int, int]]:
@@ -141,10 +144,10 @@ def test_interchange_otio_fcpxml_edl(media, tmp_path: Path, rate: str) -> None:
     assert disk.f_bavail * disk.f_frsize > 5 * 2**30, "under 5 GB free; not exporting"
     fps = Fraction(rate)
     (tmp_path / "exports").mkdir()
-    edit, extra = _edit(source, tmp_path, fps)
+    edit = _edit(source, tmp_path, fps)
     expected = [(item["start"], item["duration"], item["in"]) for item in edit["tracks"][0]["items"]]
-    burned = export.export_chunks(edit, export.plan_segments(edit, WIDTH, HEIGHT), extra)
-    assert len(burned) > 20, "the transcript captions the cut"
+    burned = export.export_chunks(edit, export.plan_segments(edit, WIDTH, HEIGHT))
+    assert len(burned) > 20, "the caption track captions the cut"
 
     def run(fmt: str, captions: str) -> dict[str, Any]:
         params = {
@@ -153,7 +156,6 @@ def test_interchange_otio_fcpxml_edl(media, tmp_path: Path, rate: str) -> None:
             "outputBase": str(tmp_path / "exports" / f"talking-head-{fmt}-{captions}"),
             "format": fmt,
             "captions": captions,
-            **extra,
         }
         return interchange._export(params, JobContext.detached())
 

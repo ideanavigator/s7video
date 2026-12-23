@@ -3,7 +3,7 @@
 /**
  * Captions in the edit (S7V-075): transcript words mapped onto the timeline, one caption item per
  * uncut run. A port of the engine's `map_words` (`captions_from_words.py`); the parity test keeps
- * them equal, so the track exports the same captions as the transcript fallback.
+ * them equal. Only such a track captions the export (S7V-179).
  */
 import type {
   EditCaptionCustom,
