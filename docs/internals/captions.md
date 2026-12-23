@@ -54,8 +54,10 @@ worded from the caller's ops only, so a cut still reads "Cut words in the transc
   so the track always validates (`captionCarry.test.ts`, 500 seeds with 2-3 unreadable clips).
 - **The player's note** (`missingCaptionTranscripts`) names the clips with sound and no readable
   transcript, only while the transcript track has items. It says "Transcribe it again" when the
-  track holds captions from that clip's transcript, else "Transcribe it", and it can be closed
-  until another clip joins the list.
+  track holds captions from that clip's transcript, else "Transcribe it". Closing it keeps it
+  closed for the session, per project, for the clips it named (the editor store, not saved): a
+  shorter list stays closed, a clip it didn't name brings it back, and so does a reload, because
+  those clips' captions are still out of date for the next export.
 - Undo, redo and "make current" restore whole documents, captions included; they never rebuild.
 - Caption rows are read-only on the timeline: a press on one seeks, and split and delete skip
   them (the rows are `locked` in the timeline model).
