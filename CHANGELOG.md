@@ -315,6 +315,9 @@ from; the per-ticket entries and how this file is compiled are in
 - A clip dragged onto a taken spot says why it went back and what to ask the assistant instead.
   A file added while s7video was busy is tried again, and if it still can't be added, Media says
   so plainly with Try again, rather than calling a good file unreadable. (S7V-106)
+- When the assistant brings in a clip you already sent in the chat, it gets that clip back without
+  needing free space for a second copy, so it can place and trim it and the chat row says what
+  changed. (S7V-177)
 
 ### Security
 

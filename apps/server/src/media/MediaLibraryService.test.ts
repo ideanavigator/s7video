@@ -1787,4 +1787,39 @@ describe("MediaLibraryService sent attachments (S7V-105)", () => {
       { copyFreeMarginBytes: Number.MAX_SAFE_INTEGER, attachmentFreeMarginBytes: 0 },
     ),
   );
+
+  it.effect(
+    "S7V-177: a same-bytes copy of a sent clip needs no room and imports as that clip",
+    () =>
+      withLibrary(
+        ({ projectId, root, desktop, library }) =>
+          Effect.gen(function* () {
+            const clip = writeClip(desktop, "thread-e-clip.mp4");
+            const sent = yield* library.importAttachment({
+              projectId,
+              attachmentId: "thread-e-clip",
+              name: "talking-head-01.mp4",
+              sourcePath: clip,
+            });
+            const showcase = NodePath.join(root, "showcase.mp4");
+            NodeFS.copyFileSync(clip, showcase);
+            // Nothing would be copied, so a short disk does not turn the assistant's import away.
+            const plan = yield* library.plan({ projectId, sourcePaths: [showcase] });
+            assert.deepInclude(plan, { suggestedMode: "copy", totalBytes: 3 * MIB });
+            const fresh = writeClip(desktop, "fresh.mp4", 2);
+            const mixed = yield* library.plan({ projectId, sourcePaths: [showcase, fresh] });
+            assert.deepInclude(mixed, { suggestedMode: "reference", totalBytes: 6 * MIB });
+            const imported = yield* library.import({
+              projectId,
+              sourcePath: showcase,
+              mode: "copy",
+              origin: "agent",
+            });
+            assert.equal(imported.mediaId, sent.mediaId);
+            assert.equal(editJson(root).media.length, 1);
+            assert.notInclude(NodeFS.readdirSync(NodePath.join(root, "assets")), "showcase.mp4");
+          }),
+        { copyFreeMarginBytes: Number.MAX_SAFE_INTEGER, attachmentFreeMarginBytes: 0 },
+      ),
+  );
 });
