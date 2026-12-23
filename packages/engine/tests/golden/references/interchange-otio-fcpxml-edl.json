@@ -9,6 +9,7 @@
         "zooms",
         "the frame shape (1080×1920): the editor opens its own default size",
         "fitting each clip to the frame (fill and crop)",
+        "the words on the timeline's caption clips (the captions file beside it has them)",
         "the caption look (Premiere and Resolve don't read caption styles; export the video to keep it)"
       ],
       "fcpxml": [
@@ -51,6 +52,7 @@
         "zooms",
         "the frame shape (1080×1920): the editor opens its own default size",
         "fitting each clip to the frame (fill and crop)",
+        "the words on the timeline's caption clips (the captions file beside it has them)",
         "the caption look (Premiere and Resolve don't read caption styles; export the video to keep it)"
       ],
       "fcpxml": [
