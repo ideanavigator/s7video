@@ -67,7 +67,7 @@ const reFingerprinted = (document: EditDocument): EditDocument => ({
 
 const withMarker = (document: EditDocument): EditDocument => ({
   ...document,
-  markers: [{ id: "m1", frame: 10, label: "here" }],
+  markers: [{ id: "m1", start: 10, duration: 0, label: "here" }],
 });
 
 // S7V-179: with captions, which clips lack a transcript decides the note; without, nothing can
