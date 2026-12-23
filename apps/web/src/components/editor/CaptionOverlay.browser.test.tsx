@@ -458,7 +458,7 @@ describe("CaptionOverlay", () => {
           .findElement();
         const icon = close.querySelector("svg")!;
         const fills = () => [
-          getComputedStyle(close.parentElement!.parentElement!).backgroundColor,
+          getComputedStyle(document.querySelector("[role=status]")!.parentElement!).backgroundColor,
           getComputedStyle(close).backgroundColor,
         ];
         const ratio = () => contrast(paint([getComputedStyle(icon).color]), paint(fills()));
