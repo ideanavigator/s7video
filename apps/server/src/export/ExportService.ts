@@ -3,13 +3,11 @@
 // Export (S7V-028): renders a project's edit to `exports/<project>-<yyyymmdd-hhmm>.mp4` as an
 // engine job. `start` answers with the job id at once; progress and cancel are the engine job's
 // (`engine.jobs.subscribe`, `engine.jobs.cancel`), and `status` gives the outcome. The Export
-// button (S7V-029) and the agent's `video_export` tool (S7V-023) both call this service. With
-// captions on and no caption items, the clips' cached transcripts give the captions (S7V-046).
+// button (S7V-029) and the agent's `video_export` tool (S7V-023) both call this service. Only
+// the edit's caption tracks are burned in: a transcript alone never captions it (S7V-179).
 // `startInterchange` is "Export for editors" (S7V-040): an OTIO, FCPXML, FCP7 XML or EDL file
 // with an SRT or ASS captions file beside it, written by the engine's `interchange.export` job.
 import {
-  type BurnedInCaptions,
-  type EditDocument,
   EditUnavailableError,
   type EngineError,
   type EngineJobId,
@@ -26,7 +24,6 @@ import {
   type InterchangeFormat,
   type ProjectId,
 } from "@t3tools/contracts";
-import { captionMediaOf } from "@t3tools/shared/captionWords";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -43,7 +40,6 @@ import * as Semaphore from "effect/Semaphore";
 import * as EditDocumentService from "../edit/EditDocumentService.ts";
 import * as EngineService from "../engine/EngineService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import * as TranscriptService from "../transcript/TranscriptService.ts";
 
 export class ExportService extends Context.Service<
   ExportService,
@@ -91,31 +87,6 @@ export const exportSlug = (title: string) =>
     .slice(0, 48)
     .replace(/-+$/u, "") || "export";
 
-/**
- * The media whose transcripts caption the export: those on the first video track (the one the
- * engine renders) that have sound, when captions are on and no caption track has items. A clip
- * without audio cannot be transcribed, so it gets no captions rather than blocking the export.
- * Their transcripts then go through `fallbackTranscripts`.
- */
-export const transcriptMediaFor = (document: EditDocument, captions: boolean) => {
-  if (!captions) return [];
-  if (document.tracks.some((track) => track.kind === "caption" && track.items.length > 0)) {
-    return [];
-  }
-  return captionMediaOf(document);
-};
-
-/**
- * The fallback's transcripts, by media, that caption the edit: a clip whose transcript says its
- * picture already shows captions keeps only its own (S7V-109). The exports and the player's
- * stills both caption through this, so they never disagree.
- */
-export const fallbackTranscripts = <
-  T extends { readonly burnedInCaptions?: BurnedInCaptions | undefined },
->(
-  transcripts: ReadonlyArray<readonly [media: string, transcript: T]>,
-) => transcripts.filter(([, transcript]) => transcript.burnedInCaptions?.found !== true);
-
 /** Local date and time to the minute, `yyyymmdd-hhmm`. */
 export const exportStamp = (millis: number) => {
   const parts = DateTime.toParts(
@@ -129,7 +100,6 @@ const make = Effect.gen(function* () {
   const engine = yield* EngineService.EngineService;
   const edits = yield* EditDocumentService.EditDocumentService;
   const projects = yield* ProjectService.ProjectService;
-  const transcripts = yield* TranscriptService.TranscriptService;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const scope = yield* Effect.scope;
@@ -205,33 +175,6 @@ const make = Effect.gen(function* () {
     return { title: project.value.title, root: path.resolve(project.value.workspaceRoot) };
   });
 
-  // Read before anything is written, so a missing transcript leaves no file behind.
-  const transcriptWords = (projectId: ProjectId, document: EditDocument, captions: boolean) =>
-    Effect.forEach(transcriptMediaFor(document, captions), (media) =>
-      transcripts.get({ projectId, media }).pipe(
-        Effect.mapError(
-          (cause) => new ExportStartError({ projectId, reason: "no-transcript", cause }),
-        ),
-        Effect.flatMap((transcript) =>
-          transcript === null
-            ? Effect.fail(new ExportStartError({ projectId, reason: "no-transcript" }))
-            : Effect.succeed([media, transcript] as const),
-        ),
-      ),
-    ).pipe(
-      Effect.map((found) =>
-        fallbackTranscripts(found).map(([media, transcript]) => ({
-          media,
-          fps: transcript.fps,
-          words: transcript.words.map(({ text, startFrame, endFrame }) => ({
-            text,
-            startFrame,
-            endFrame,
-          })),
-        })),
-      ),
-    );
-
   const exportsFolder = (projectId: ProjectId, root: string) => {
     const folder = path.join(root, EXPORTS_DIR);
     return fileSystem.makeDirectory(folder, { recursive: true }).pipe(
@@ -260,7 +203,6 @@ const make = Effect.gen(function* () {
           : edits.markExported(input.projectId, snapshot.version);
       const { title, root } = yield* projectRoot(input.projectId);
       const captions = input.captions ?? true;
-      const captionWords = yield* transcriptWords(input.projectId, snapshot.document, captions);
       const folder = yield* exportsFolder(input.projectId, root);
       const { stem } = yield* reserveNames(
         folder,
@@ -314,7 +256,6 @@ const make = Effect.gen(function* () {
             projectDir: root,
             outputPath: file,
             captions,
-            ...(captionWords.length > 0 ? { transcripts: captionWords } : {}),
             ...(input.preset ? { canvas: PRESET_CANVAS[input.preset] } : {}),
           },
           success: ExportRenderResult,
@@ -346,17 +287,11 @@ const make = Effect.gen(function* () {
         : edits.markExported(input.projectId, snapshot.version);
     const { title, root } = yield* projectRoot(input.projectId);
     const captions = input.captions ?? "srt";
-    const captionWords = yield* transcriptWords(
-      input.projectId,
-      snapshot.document,
-      captions !== "none",
-    );
     const params = {
       edit: snapshot.document,
       projectDir: root,
       format: input.format,
       captions,
-      ...(captionWords.length > 0 ? { transcripts: captionWords } : {}),
     };
     // The same engine function lists what is lost for the notice, this reply and the job's result.
     const check = yield* engine.call("interchange.check", params, InterchangeCheckResult);

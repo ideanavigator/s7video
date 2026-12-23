@@ -74,6 +74,20 @@ export const loadCaptionTranscripts = Effect.fn("captionTrack.loadCaptionTranscr
   return { transcripts, missing, burnedIn } satisfies CaptionTranscripts;
 });
 
+/**
+ * The clips whose captions can't follow the edit (S7V-179): with captions asked for (the transcript
+ * track has items), each clip on the video track with sound and no readable transcript.
+ * `transcribedBefore`: the track holds captions made from that clip's transcript.
+ */
+export const missingCaptionTranscripts = Effect.fn("captionTrack.missingCaptionTranscripts")(
+  function* (root: string, document: EditDocument) {
+    if ((transcriptCaptionTrackOf(document)?.items.length ?? 0) === 0) return [];
+    const { missing } = yield* loadCaptionTranscripts(root, document);
+    const captioned = captionedMedia(document);
+    return missing.map((media) => ({ media, transcribedBefore: captioned.has(media) }));
+  },
+);
+
 /** A clip as the user knows it: its label, or its file's name. */
 export const clipName = (document: EditDocument, id: string) => {
   const media = document.media.find((entry) => entry.id === id);

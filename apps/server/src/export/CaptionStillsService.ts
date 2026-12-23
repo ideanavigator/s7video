@@ -19,7 +19,6 @@ import {
   type EngineError,
   type ProjectId,
 } from "@t3tools/contracts";
-import { transcriptCaptionTrackOf } from "@t3tools/shared/captionWords";
 import { firstVideoTrack, toRate } from "@t3tools/shared/timelinePlacement";
 import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
@@ -37,12 +36,11 @@ import packageJson from "../../package.json" with { type: "json" };
 import { issueCaptionStillsUrl } from "../assets/AssetAccess.ts";
 import { openMediaFile } from "../assets/MediaFile.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { loadCaptionTranscripts } from "../edit/captionTrack.ts";
+import { loadCaptionTranscripts, missingCaptionTranscripts } from "../edit/captionTrack.ts";
 import * as EditDocumentService from "../edit/EditDocumentService.ts";
 import * as EngineService from "../engine/EngineService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { captionCacheDir, captionPreviewPath, isCaptionLookName } from "./captionStillFile.ts";
-import { fallbackTranscripts, transcriptMediaFor } from "./ExportService.ts";
 
 const encodeKeyInput = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -82,11 +80,10 @@ export class CaptionStillsService extends Context.Service<
   }
 >()("t3/export/CaptionStillsService") {}
 
-const wordCount = (document: EditDocument, transcripts: ReadonlyArray<{ words: unknown[] }>) =>
+const wordCount = (document: EditDocument) =>
   document.tracks
     .flatMap((track) => (track.kind === "caption" ? track.items : []))
-    .reduce((sum, item) => sum + (item.words?.length ?? item.text.split(" ").length), 0) +
-  transcripts.reduce((sum, transcript) => sum + transcript.words.length, 0);
+    .reduce((sum, item) => sum + (item.words?.length ?? item.text.split(" ").length), 0);
 
 type PreviewTranscripts = ReadonlyMap<
   string,
@@ -194,29 +191,18 @@ const make = Effect.fn("CaptionStillsService.make")(function* (appVersion: strin
   )(function* (projectId) {
     const { document } = yield* edits.read(projectId);
     const root = yield* rootOf(projectId);
-    const loaded = yield* loadCaptionTranscripts(root, document).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-    );
-    // The export's rule: transcripts caption the edit only while no caption track has items.
-    const fallbackMedia = new Set(transcriptMediaFor(document, true));
-    const transcripts = fallbackTranscripts(
-      [...loaded.transcripts].filter(([media]) => fallbackMedia.has(media)),
-    ).map(([media, transcript]) => ({ media, fps: transcript.fps, words: [...transcript.words] }));
     const labelOf = (id: string) => {
       const media = document.media.find((entry) => entry.id === id);
       return media?.label ?? path.basename(media?.path ?? media?.reference ?? id);
     };
-    // Clips whose captions can't follow the edit: under the transcript track, or in the fallback.
-    const missing =
-      transcriptCaptionTrackOf(document) !== undefined || fallbackMedia.size > 0
-        ? loaded.missing.map(labelOf)
-        : [];
-    const drawable =
-      transcripts.length > 0 ||
-      document.tracks.some(
-        (track) => track.kind === "caption" && track.muted !== true && track.items.length > 0,
-      );
+    const missing = (yield* missingCaptionTranscripts(root, document).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    )).map(({ media, transcribedBefore }) => ({ name: labelOf(media), transcribedBefore }));
+    // S7V-179: only the captions the editor asked for show, as only they are burned in.
+    const drawable = document.tracks.some(
+      (track) => track.kind === "caption" && track.muted !== true && track.items.length > 0,
+    );
     const { width, height } = document.canvas;
     if (!drawable) {
       return {
@@ -231,16 +217,9 @@ const make = Effect.fn("CaptionStillsService.make")(function* (appVersion: strin
       };
     }
     const cacheDir = captionCacheDir(path, root);
-    const timeout = Duration.millis(
-      BASE_TIMEOUT_MS + TIMEOUT_MS_PER_WORD * wordCount(document, transcripts),
-    );
+    const timeout = Duration.millis(BASE_TIMEOUT_MS + TIMEOUT_MS_PER_WORD * wordCount(document));
     const rendered = yield* rendering.withPermit(
-      engine.call(
-        "captions.render",
-        { edit: document, cacheDir, ...(transcripts.length > 0 ? { transcripts } : {}) },
-        CaptionsRenderResult,
-        timeout,
-      ),
+      engine.call("captions.render", { edit: document, cacheDir }, CaptionsRenderResult, timeout),
     );
     // The route serves only the engine's own names; anything else would show as a blank still.
     if (!isCaptionLookName(rendered.folder)) return yield* unreadable(projectId);

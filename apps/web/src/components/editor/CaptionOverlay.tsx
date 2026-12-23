@@ -9,7 +9,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import type { CaptionStillsResult, ScopedProjectRef } from "@t3tools/contracts";
-import { useEffect, useSyncExternalStore } from "react";
+import { XIcon } from "lucide-react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { stillAt } from "../../editor/captionStills";
 import {
@@ -26,6 +27,7 @@ import {
   useEditPlayerStore,
 } from "../../editor/editStore";
 import { usePreparedConnection } from "../../state/session";
+import { IconAction } from "./IconAction";
 
 /**
  * The reply's stills when they have all loaded (at once when they are cached), else the newest
@@ -50,6 +52,33 @@ function useShownStills(
   return stills !== null && settled !== null ? { stills, urls: settled } : snapshot.shown;
 }
 
+/**
+ * The note for clips the edit's captions can't follow (S7V-179): "again" only for a clip whose
+ * transcript made captions before.
+ */
+function missingTranscriptNote(missing: CaptionStillsResult["missing"]): string {
+  const sentence = (names: ReadonlyArray<string>, again: boolean) => {
+    if (names.length === 0) return null;
+    const one = names.length === 1;
+    const list = names.join(", ");
+    return again
+      ? `No transcript for ${list}: ${one ? "its" : "their"} captions can't follow your cuts. Transcribe ${one ? "it" : "them"} again.`
+      : `No transcript for ${list}, so ${one ? "it has" : "they have"} no captions. Transcribe ${one ? "it" : "them"}.`;
+  };
+  return [
+    sentence(
+      missing.filter((clip) => clip.transcribedBefore).map((clip) => clip.name),
+      true,
+    ),
+    sentence(
+      missing.filter((clip) => !clip.transcribedBefore).map((clip) => clip.name),
+      false,
+    ),
+  ]
+    .filter((part) => part !== null)
+    .join(" ");
+}
+
 /** Shows the edit's captions; nothing while a clip or a saved version plays. */
 export function CaptionOverlay(props: { readonly projectRef: ScopedProjectRef }) {
   const projectKey = scopedProjectKey(props.projectRef);
@@ -58,8 +87,12 @@ export function CaptionOverlay(props: { readonly projectRef: ScopedProjectRef })
   );
   const state = useCaptionStills(props.projectRef);
   const loaded = useShownStills(props.projectRef, projectKey, state);
+  // The note closed for exactly these clips; another clip without a transcript shows it again.
+  const [closedNote, setClosedNote] = useState<string | null>(null);
   if (source.kind !== "edit" || state._tag === "none") return null;
   const updating = state.updating || loaded?.stills !== state.stills;
+  const note = missingTranscriptNote(state.stills.missing);
+  const showNote = note !== "" && note !== closedNote;
   return (
     <>
       {loaded === null || loaded.stills.chunks.length === 0 ? null : (
@@ -70,19 +103,21 @@ export function CaptionOverlay(props: { readonly projectRef: ScopedProjectRef })
           urls={loaded.urls}
         />
       )}
-      {updating || state.stills.missing.length > 0 ? (
+      {updating || showNote ? (
         <div className="absolute top-2 left-2 flex max-w-[90%] flex-col items-start gap-1 text-xs text-white">
           {updating ? (
             <span role="status" className="rounded bg-black/60 px-2 py-0.5">
               Updating captions…
             </span>
           ) : null}
-          {state.stills.missing.length > 0 ? (
+          {showNote ? (
             // S7V-075: a clip whose transcript can't be read keeps its captions as they were.
-            <span role="status" className="rounded bg-black/60 px-2 py-0.5">
-              No transcript for {state.stills.missing.join(", ")}: its captions can't follow your
-              cuts. Transcribe it again.
-            </span>
+            <div className="flex items-center gap-1 rounded bg-black/60 py-0.5 pr-0.5 pl-2">
+              <span role="status">{note}</span>
+              <IconAction label="Close the transcript note" onClick={() => setClosedNote(note)}>
+                <XIcon aria-hidden />
+              </IconAction>
+            </div>
           ) : null}
         </div>
       ) : null}

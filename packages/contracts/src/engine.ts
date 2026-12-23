@@ -549,14 +549,11 @@ export type ExportStatus = typeof ExportStatus.Type;
 
 export class ExportStartError extends Schema.TaggedError<ExportStartError>()("ExportStartError", {
   projectId: ProjectId,
-  /** `no-transcript`: captions are on, the edit has none, and a clip has no transcript (S7V-046). */
-  reason: Schema.Literals(["exports-folder", "no-transcript"]),
+  reason: Schema.Literals(["exports-folder"]),
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {
-    return this.reason === "no-transcript"
-      ? "Transcribe the clip first, or export without captions."
-      : "Could not create the project's exports folder.";
+    return "Could not create the project's exports folder.";
   }
 }
 
@@ -576,10 +573,10 @@ export const CaptionsRenderResult = Schema.Struct({
 export type CaptionsRenderResult = typeof CaptionsRenderResult.Type;
 
 /**
- * `captions.stills`: the export's captions in timeline frames (`end` exclusive), each naming one
- * of `stills`, a whole-canvas PNG fetched from `stillsUrl` + its name (S7V-079). `folder/name`
- * hashes all its pixels depend on, so it is a cache key for good. `missing` names the clips with
- * sound whose transcript can't be read, so their captions can't follow the edit.
+ * `captions.stills`: the export's captions in timeline frames (`end` exclusive), each one of
+ * `stills`, a PNG at `stillsUrl` + its name (S7V-079), keyed by its pixels. `missing`: in an edit
+ * with captions, clips with sound and no readable transcript (S7V-179); `transcribedBefore` when
+ * the captions hold words from that clip's transcript.
  */
 export const CaptionStillsResult = Schema.Struct({
   key: Schema.String,
@@ -591,7 +588,7 @@ export const CaptionStillsResult = Schema.Struct({
   folder: Schema.String,
   stillsUrl: Schema.String,
   stills: Schema.Array(Schema.String),
-  missing: Schema.Array(Schema.String),
+  missing: Schema.Array(Schema.Struct({ name: Schema.String, transcribedBefore: Schema.Boolean })),
 });
 export type CaptionStillsResult = typeof CaptionStillsResult.Type;
 

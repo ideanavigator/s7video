@@ -41,10 +41,8 @@ interface RenderParams {
     }>;
   };
   readonly cacheDir: string;
-  readonly transcripts?: ReadonlyArray<{
-    readonly media: string;
-    readonly words: ReadonlyArray<{ text: string; startFrame: number; endFrame: number }>;
-  }>;
+  /** Never sent since S7V-179; kept to check that. */
+  readonly transcripts?: unknown;
 }
 
 interface Calls {
@@ -68,7 +66,7 @@ const sha = (text: string) => NodeCrypto.createHash("sha256").update(text).diges
 const LOOK = sha("look").slice(0, 32);
 const stillName = (text: string) => `${sha(text).slice(0, 32)}.png`;
 
-/** Answers `captions.render` as the engine does: the track's chunks, else the transcripts'. */
+/** Answers `captions.render` as the engine does: the caption items' chunks. */
 /** Answers `captions.preview` as the engine does: a PNG in the look's folder, by look. */
 const previewOf = (calls: Calls, params: Record<string, unknown>) => {
   const preset = String(params["preset"]);
@@ -119,22 +117,11 @@ const fakeEngine = (calls: Calls) =>
         const items = input.edit.tracks
           .filter((track) => track.kind === "caption" && track.muted !== true)
           .flatMap((track) => track.items);
-        const hasItems = input.edit.tracks.some(
-          (track) => track.kind === "caption" && track.items.length > 0,
-        );
-        const chunks = hasItems
-          ? items.map((item) => ({
-              start: item.start,
-              end: item.start + item.duration,
-              text: item.text,
-            }))
-          : (input.transcripts ?? []).flatMap((transcript) =>
-              transcript.words.map((word) => ({
-                start: word.startFrame,
-                end: word.endFrame,
-                text: word.text,
-              })),
-            );
+        const chunks = items.map((item) => ({
+          start: item.start,
+          end: item.start + item.duration,
+          text: item.text,
+        }));
         const folder = NodePath.join(input.cacheDir, LOOK);
         NodeFS.mkdirSync(folder, { recursive: true });
         for (const text of new Set(chunks.map((chunk) => chunk.text))) {
@@ -390,7 +377,6 @@ describe("CaptionStillsService (S7V-075)", () => {
         assert.strictEqual(first.folder, LOOK);
         assert.match(first.stillsUrl, /^\/api\/assets\/[\w-]+\.[\w-]+\/$/);
         assert.deepStrictEqual(first.missing, []);
-        // A track with items never sends the transcripts.
         assert.isUndefined(calls.renders[0]!.transcripts);
         assert.strictEqual(calls.renders[0]!.cacheDir, NodePath.join(root, ".s7cache", "captions"));
         assert.strictEqual(calls.drawn, 2);

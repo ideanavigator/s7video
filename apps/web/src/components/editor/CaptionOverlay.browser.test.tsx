@@ -330,13 +330,16 @@ describe("CaptionOverlay", () => {
   // S7V-179: "again" only when the clip had a transcript; the note can be closed.
   it("says Transcribe it for a clip that was never transcribed, and closes", async () => {
     using _route = mockRoute();
+    await page.viewport(1440, 900);
+    // A player with room, as in the Editor: the note sits over the picture, not the controls.
+    const sized = () => <div className="flex h-[600px] flex-col">{player(1080, 1920)}</div>;
     const ready = await stillsFor(1080, 1920);
     stills.state = {
       _tag: "ready",
       stills: { ...ready, missing: [{ name: "broll.mov", transcribedBefore: false }] },
       updating: false,
     };
-    await using screen = await renderPlayer(1080, 1920);
+    await using screen = await render(sized(), { router: false });
     await loaded();
     const note = await screen.getByRole("status").findElement();
     expect(note.textContent).toBe(
@@ -356,7 +359,7 @@ describe("CaptionOverlay", () => {
       },
       updating: false,
     };
-    await screen.rerender(player(1080, 1920));
+    await screen.rerender(sized());
     await expect
       .poll(() => document.querySelector("[role=status]")?.textContent)
       .toBe("No transcript for broll.mov, street.mov, so they have no captions. Transcribe them.");
