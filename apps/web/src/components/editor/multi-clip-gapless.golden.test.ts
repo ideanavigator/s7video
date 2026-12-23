@@ -15,6 +15,7 @@ import { render } from "../../../test/render";
 import { frameAtTime, type TimelinePlan, type TimelineSegment } from "../../editor/editPlayback";
 import { requestPlayerSeek, subscribePlayerFrame } from "../../editor/editStore";
 import type { JoinSample } from "../../editor/playerClock";
+import { pacingAwayFromJoins, pairPacing, tooBusyToJudgeJoins } from "./joinPacing";
 import { MultiClipPlayer, type MultiClipSource } from "./MultiClipPlayer";
 
 declare module "vite-plus/test/browser" {
@@ -181,38 +182,36 @@ describe("multi-clip-gapless", () => {
     await new Promise<void>((resolve) => afterRenderingStep(resolve));
     stopFrames();
 
-    // Across each join, consecutive presented frames e1 -> e2 at t1 -> t2: the parked first frame
-    // shows between them without a callback, so any time beyond (e2 - e1) frames is black or
-    // frozen. Skipped frames show as e2 - e1 above what the time allows.
+    // Across each join, the last frame before it and the first after (joinPacing.ts): the parked
+    // first frame shows between them without a callback.
     const perJoin = joins.slice(1).map((join) => {
       const segment = plan.segments[join.segment]!;
       const last = presented.findLast((entry) => entry.edit < segment.start)!;
       const first = presented.find((entry) => entry.at > last.at && entry.edit >= segment.start)!;
       const blackFrames = join.segment === GAP_BEFORE ? GAP_FRAMES : 0;
-      const spanFrames = (first.at - last.at) / FRAME_MS;
-      const steps = first.edit - last.edit;
       return {
         segment: join.segment,
-        spanFrames: Math.round(spanFrames * 10) / 10,
-        steps,
-        frozen: Math.max(0, Math.round(spanFrames) - steps),
-        skipped: Math.max(
-          0,
-          steps - blackFrames - Math.max(1, Math.round(spanFrames) - blackFrames) - 1,
-        ),
+        ...pairPacing(last, first, FRAME_MS, blackFrames),
         lateMs: Math.round(join.displayAt - join.dueAt),
         readyLeadMs: Math.round(join.readyLeadMs),
       };
     });
+    const awayFromJoins = pacingAwayFromJoins(presented, plan.segments, FRAME_MS);
     const av = presented.map((entry) => entry.avMs).toSorted((left, right) => left - right);
     const playheadDrift = Math.max(
       ...presented.map((entry) => Math.abs(entry.edit - entry.published)),
     );
     console.info(
-      `multi-clip-gapless: ${presented.length} frames, joins ${JSON.stringify(perJoin)}, A/V proxy median ${av[av.length >> 1]?.toFixed(1)} ms, p95 ${av[Math.floor(av.length * 0.95)]?.toFixed(1)} ms, playhead drift ${playheadDrift} frames`,
+      `multi-clip-gapless: ${presented.length} frames, away from joins ${JSON.stringify(awayFromJoins)}, joins ${JSON.stringify(perJoin)}, A/V proxy median ${av[av.length >> 1]?.toFixed(1)} ms, p95 ${av[Math.floor(av.length * 0.95)]?.toFixed(1)} ms, playhead drift ${playheadDrift} frames`,
     );
 
     expect(joins.map((join) => join.segment)).toEqual(plan.segments.map((_, index) => index));
+    // Frames dropped where no join is near say the machine (or playback itself) was too slow for
+    // this run to judge the joins: a failure, never a pass (S7V-178).
+    expect(
+      tooBusyToJudgeJoins(awayFromJoins),
+      `machine too busy to judge joins: ${awayFromJoins.frozen} black or frozen and ${awayFromJoins.skipped} skipped frames away from any join (allowed: 1 and 0)`,
+    ).toBe(false);
     for (const join of perJoin) {
       // Every element was parked before its join, so no "Preparing next clip…" hold.
       expect(join.readyLeadMs, `join ${join.segment}`).toBeGreaterThan(0);

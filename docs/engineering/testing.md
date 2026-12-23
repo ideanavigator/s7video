@@ -125,6 +125,32 @@ play media in real time, so they have longer timeouts. `pnpm test:golden` fetche
 for the engine cases, and a clip it can't fetch fails the run. Run directly without the clip, a case
 skips and names `pnpm media:fetch` as the reason.
 
+#### Real-time goldens
+
+Some web goldens judge real-time playback (presented frames read from `requestVideoFrameCallback`):
+`multi-clip-gapless`, `timeline-perf-1000` and `transcript-word-sync`, listed in
+`REAL_TIME_GOLDENS` in `scripts/test-golden.ts`. CPU load from outside the test drops their frames,
+and that reads as a playback bug (S7V-178). So `pnpm test:golden` runs them last, one file at a
+time, and starts each only once the machine is idle:
+
+- **Idle** means at most 50% of all cores' time was busy over a 5 s sample (`os.cpus()`, in
+  `scripts/lib/machine-idle.ts`). A CPU sample, unlike the load average, recovers within seconds of
+  the other goldens finishing. The golden held at 73–87% real load and with 28 CPU burners on 14
+  cores, so half the machine free is a wide margin; 25% was never reached while other agents worked.
+- The run waits up to 10 minutes in all for its real-time goldens (`--idle-wait=<seconds>` changes
+  it). If the machine is still busy then, each one left **fails** with "machine too busy to judge".
+  A busy machine is never a pass or a skip, and the tolerances do not change.
+- When agents share the machine and take a heavy-run lock (`~/.cache/s7video-heavy.lock`) for
+  heavy runs, take it around `pnpm test:golden`. The wait cannot deadlock with it: the holder
+  waits for idle while the others sleep on the lock, and the wait's bound ends the run, so the lock
+  is released, even when work outside the lock keeps the machine busy.
+- `multi-clip-gapless` also checks the frames away from every join (5 or more frames from a
+  segment's start or end). There the whole run gets one join's allowance: at most one black or
+  frozen frame and no skipped frame. More fails the case as "machine too busy to judge joins"
+  before any join is judged, so load is not blamed on a join.
+
+Add a new golden that measures real-time playback to `REAL_TIME_GOLDENS`.
+
 ## Packaged app checks
 
 The Mac DMG ships the engine, its Python (S7V-112) and its FFmpeg (S7V-016). Until the E2E harness can

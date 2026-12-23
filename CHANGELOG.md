@@ -320,6 +320,9 @@ from; the per-ticket entries and how this file is compiled are in
   changed. (S7V-177)
 - A library's Used by list and its delete warning stay right after you link a project to it or
   unlink one, with no reload. They used to say no projects used it. (S7V-180)
+- No change for users: playback across several clips already hands over without a black or frozen
+  frame. Its automatic check now runs alone on a quiet computer and says when the computer was too
+  busy to judge, instead of blaming a join. (S7V-178)
 
 ### Security
 
