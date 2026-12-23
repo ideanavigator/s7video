@@ -431,62 +431,38 @@ describe("ExportService", () => {
     ),
   );
 
-  it("captions from the transcript only when captions are on and the edit has none", () => {
-    const media = [
-      { id: "cam", probe: { hasAudio: true } },
-      { id: "phone", probe: { hasAudio: true } },
-      { id: "silent", probe: { hasAudio: false } },
-    ];
-    const document = (tracks: EditDocument["tracks"]) =>
-      ({ media, tracks }) as unknown as EditDocument;
-    const video = {
-      kind: "video",
-      id: "V1",
-      items: [
-        { id: "a", media: "cam", start: 0, duration: 10, in: 0 },
-        { id: "b", media: "cam", start: 10, duration: 10, in: 40 },
-        { id: "c", media: "phone", start: 20, duration: 10, in: 0 },
-        // No audio stream: it can never be transcribed, so it is not looked up.
-        { id: "d", media: "silent", start: 30, duration: 10, in: 0 },
-      ],
-    } as unknown as EditDocument["tracks"][number];
-    const caption = (items: ReadonlyArray<unknown>, muted = false) =>
-      ({ kind: "caption", id: "C1", muted, items }) as unknown as EditDocument["tracks"][number];
-    const typed = { id: "t", start: 0, duration: 10, text: "typed" };
-    assert.deepStrictEqual(ExportService.transcriptMediaFor(document([video]), true), [
-      "cam",
-      "phone",
-    ]);
-    assert.deepStrictEqual(ExportService.transcriptMediaFor(document([video, caption([])]), true), [
-      "cam",
-      "phone",
-    ]);
-    assert.deepStrictEqual(ExportService.transcriptMediaFor(document([video]), false), []);
-    // Caption items win; a muted caption track with items still means "no captions from words".
-    assert.deepStrictEqual(
-      ExportService.transcriptMediaFor(document([video, caption([typed])]), true),
-      [],
-    );
-    assert.deepStrictEqual(
-      ExportService.transcriptMediaFor(document([video, caption([typed], true)]), true),
-      [],
-    );
-  });
+  // S7V-179 (PO, 2026-12-23): captions are burned in only when the editor asks for them, with a
+  // caption track. This replaces S7V-046's transcript fallback and its AC-4 refusal.
+  it.effect(
+    "S7V-179: with no caption track, starts without a transcript and burns in nothing",
+    () =>
+      withExports(
+        "ok",
+        ({ projectId, root, exports, calls, asked }) =>
+          Effect.gen(function* () {
+            const started = yield* exports.start({ projectId });
+            assert.match(started.path, /^exports\/.+\.mp4$/u);
+            assert.strictEqual(calls.length, 1);
+            assert.isUndefined(calls[0]?.params.transcripts);
+            assert.deepStrictEqual(asked, []);
+            assert.isTrue(NodeFS.existsSync(NodePath.join(root, "exports")));
+          }),
+        { ops: withVideo },
+      ),
+  );
 
-  it.effect("passes the clip's cached transcript words to the engine", () =>
+  it.effect("S7V-179: a clip's transcript alone never captions the export", () =>
     withExports(
       "ok",
       ({ projectId, exports, calls, asked }) =>
         Effect.gen(function* () {
           yield* exports.start({ projectId });
-          assert.deepStrictEqual(asked, ["cam"]);
-          assert.deepStrictEqual(calls[0]?.params.transcripts, [
-            {
-              media: "cam",
-              fps: { num: 30, den: 1 },
-              words: [{ text: "hello", startFrame: 12, endFrame: 20 }],
-            },
-          ]);
+          yield* exports.startInterchange({ projectId, format: "fcpxml" });
+          assert.deepStrictEqual(
+            calls.map((call) => call.params.transcripts),
+            [undefined, undefined, undefined],
+          );
+          assert.deepStrictEqual(asked, []);
         }),
       {
         ops: withVideo,
@@ -499,97 +475,31 @@ describe("ExportService", () => {
     ),
   );
 
-  // S7V-109: a clip whose picture already shows captions keeps only its own, in both exports.
-  const withBurnt: ReadonlyArray<EditOp> = [
-    ...withVideo,
-    {
-      _tag: "putMedia",
-      media: {
-        id: "burnt",
-        kind: "video",
-        path: "assets/burnt.mp4",
-        fingerprint: { sha256: "cd".repeat(32), size: 4096 },
-        probe: { durationFrames: 900, hasVideo: true, hasAudio: true },
-      },
-    },
-    {
-      _tag: "insertItem",
-      trackId: "V1",
-      item: { id: "burnt-1", media: "burnt", start: 600, duration: 300, in: 0 },
-    },
-  ];
-  const spoken = (text: string, found?: boolean): Transcript => ({
-    ...transcriptOf([{ text, startFrame: 12, endFrame: 20, confidence: 0.9, speaker: "S1" }]),
-    ...(found === undefined
-      ? {}
-      : {
-          burnedInCaptions: found
-            ? { found: true, confidence: 0.9, region: { y0: 0.7, y1: 0.8 } }
-            : { found: false, confidence: 0 },
-        }),
-  });
-  const mediaOf = (call: RunJobCall | undefined) =>
-    (call?.params.transcripts as ReadonlyArray<{ media: string }> | undefined)?.map(
-      (entry) => entry.media,
-    );
-
-  it.effect("S7V-109: the fallback leaves out a clip whose picture shows captions", () =>
+  it.effect("S7V-179: the captions the editor asked for go to the engine, as before", () =>
     withExports(
       "ok",
       ({ projectId, exports, calls }) =>
         Effect.gen(function* () {
           yield* exports.start({ projectId });
-          yield* exports.startInterchange({ projectId, format: "fcpxml" });
-          // The video export, then the editors export's check and job.
-          assert.deepStrictEqual(calls.map(mediaOf), [["cam"], ["cam"], ["cam"]]);
-        }),
-      { ops: withBurnt, cached: { cam: spoken("hello"), burnt: spoken("theirs", true) } },
-    ),
-  );
-
-  it.effect("S7V-109: a clip checked with no captions in its picture is captioned as before", () =>
-    withExports(
-      "ok",
-      ({ projectId, exports, calls }) =>
-        Effect.gen(function* () {
-          yield* exports.start({ projectId });
-          assert.deepStrictEqual(mediaOf(calls[0]), ["cam", "burnt"]);
-        }),
-      { ops: withBurnt, cached: { cam: spoken("hello"), burnt: spoken("ours", false) } },
-    ),
-  );
-
-  it.effect("S7V-109: with only burned-in clips the export has no transcript captions", () =>
-    withExports(
-      "ok",
-      ({ projectId, exports, calls }) =>
-        Effect.gen(function* () {
-          yield* exports.start({ projectId });
-          assert.isUndefined(calls[0]?.params.transcripts);
-        }),
-      { ops: withVideo, cached: { cam: spoken("theirs", true) } },
-    ),
-  );
-
-  it.effect("fails plainly without a transcript and writes nothing", () =>
-    withExports(
-      "ok",
-      ({ projectId, root, exports, calls }) =>
-        Effect.gen(function* () {
-          const error = yield* exports.start({ projectId }).pipe(Effect.flip);
-          assert.strictEqual(error._tag, "ExportStartError");
-          assert.strictEqual(
-            error.message,
-            "Transcribe the clip first, or export without captions.",
+          const edit = calls[0]?.params.edit as EditDocument | undefined;
+          const tracks = edit?.tracks ?? [];
+          assert.deepStrictEqual(
+            tracks.filter((track) => track.kind === "caption").map((track) => track.items.length),
+            [1],
           );
-          assert.strictEqual(calls.length, 0);
-          assert.deepStrictEqual(NodeFS.readdirSync(NodePath.join(root, "exports")), []);
-          // Captions off needs no transcript.
-          yield* exports.start({ projectId, captions: false });
-          assert.strictEqual(calls.length, 1);
-          assert.isUndefined(calls[0]?.params.transcripts);
+          assert.strictEqual(calls[0]?.params.captions, true);
         }),
-      { ops: withVideo },
+      {
+        ops: [
+          ...withVideo,
+          { _tag: "addTrack", track: { kind: "caption", id: "C1", items: [] } },
+          {
+            _tag: "setCaptions",
+            trackId: "C1",
+            captions: [{ id: "c1", start: 0, duration: 30, text: "asked for" }],
+          },
+        ],
+      },
     ),
   );
 
@@ -692,22 +602,14 @@ describe("ExportService", () => {
     ),
   );
 
-  it.effect("an editors export without a transcript fails plainly unless captions are off", () =>
+  it.effect("S7V-179: an editors export without a transcript starts", () =>
     withExports(
       "ok",
       ({ projectId, exports, calls }) =>
         Effect.gen(function* () {
-          const error = yield* exports
-            .startInterchange({ projectId, format: "fcpxml" })
-            .pipe(Effect.flip);
-          assert.strictEqual(error._tag, "ExportStartError");
-          assert.strictEqual(calls.length, 0);
-          const started = yield* exports.startInterchange({
-            projectId,
-            format: "fcpxml",
-            captions: "none",
-          });
-          assert.strictEqual(started.files.length, 1);
+          const started = yield* exports.startInterchange({ projectId, format: "fcpxml" });
+          assert.strictEqual(started.files.length, 2);
+          assert.strictEqual(calls.length, 2);
           assert.isUndefined(calls[0]?.params.transcripts);
         }),
       { ops: withVideo },

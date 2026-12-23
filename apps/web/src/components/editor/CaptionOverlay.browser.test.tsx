@@ -309,11 +309,14 @@ describe("CaptionOverlay", () => {
     expect(overlay().hidden).toBe(true);
   });
 
-  it("names a clip whose transcript can't be read", async () => {
+  it("names a captioned clip whose transcript can't be read any more", async () => {
     using _route = mockRoute();
     stills.state = {
       _tag: "ready",
-      stills: { ...(await stillsFor(1080, 1920)), missing: ["interview.mov"] },
+      stills: {
+        ...(await stillsFor(1080, 1920)),
+        missing: [{ name: "interview.mov", transcribedBefore: true }],
+      },
       updating: false,
     };
     await using screen = await renderPlayer(1080, 1920);
@@ -322,6 +325,41 @@ describe("CaptionOverlay", () => {
     expect(note.textContent).toBe(
       "No transcript for interview.mov: its captions can't follow your cuts. Transcribe it again.",
     );
+  });
+
+  // S7V-179: "again" only when the clip had a transcript; the note can be closed.
+  it("says Transcribe it for a clip that was never transcribed, and closes", async () => {
+    using _route = mockRoute();
+    const ready = await stillsFor(1080, 1920);
+    stills.state = {
+      _tag: "ready",
+      stills: { ...ready, missing: [{ name: "broll.mov", transcribedBefore: false }] },
+      updating: false,
+    };
+    await using screen = await renderPlayer(1080, 1920);
+    await loaded();
+    const note = await screen.getByRole("status").findElement();
+    expect(note.textContent).toBe(
+      "No transcript for broll.mov, so it has no captions. Transcribe it.",
+    );
+    await screen.getByRole("button", { name: "Close the transcript note" }).click();
+    await expect.poll(() => document.querySelector("[role=status]")).toBeNull();
+    // A new clip without a transcript shows the note again.
+    stills.state = {
+      _tag: "ready",
+      stills: {
+        ...ready,
+        missing: [
+          { name: "broll.mov", transcribedBefore: false },
+          { name: "street.mov", transcribedBefore: false },
+        ],
+      },
+      updating: false,
+    };
+    await screen.rerender(player(1080, 1920));
+    await expect
+      .poll(() => document.querySelector("[role=status]")?.textContent)
+      .toBe("No transcript for broll.mov, street.mov, so they have no captions. Transcribe them.");
   });
 
   it.each([

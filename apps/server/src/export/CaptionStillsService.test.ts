@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // @effect-diagnostics nodeBuiltinImport:off -- The fake engine writes stills; the test writes a clip and its transcript.
 /**
- * S7V-075: the player's caption stills are the captions the export burns in: the caption track,
- * or with none, the clips' transcripts (the export's fallback). The engine is faked here, keeping
+ * S7V-075: the player's caption stills are the captions the export burns in: the caption track's
+ * (S7V-179: no track, no captions). The engine is faked here, keeping
  * one still per text as the real one does; `test_captions.py` covers the real drawing and cache.
  */
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -406,56 +406,37 @@ describe("CaptionStillsService (S7V-075)", () => {
     ),
   );
 
-  it.effect("with no caption track, shows the transcript captions the export burns in", () =>
+  // S7V-179 (PO, 2026-12-23): captions show only when the editor asked for them (a caption
+  // track with items), whether or not a clip has a transcript.
+  it.effect("S7V-179: with no caption items, a transcript alone shows no captions", () =>
     withStills(({ projectId, root, calls, edits, stills }) =>
       Effect.gen(function* () {
         writeClip(root, true);
         yield* apply(edits, projectId, video);
-        const fallback = yield* stills.stills(projectId);
-        assert.deepStrictEqual(decoded(root, fallback), ["png:hello", "png:there"]);
+        const none = yield* stills.stills(projectId);
         assert.deepStrictEqual(
-          calls.renders[0]!.transcripts?.map((entry) => entry.media),
-          ["cam"],
+          { key: none.key, chunks: none.chunks, missing: none.missing },
+          { key: "none", chunks: [], missing: [] },
         );
-        // An empty caption track still falls back, as in the export.
-        yield* apply(edits, projectId, [captionTrack]);
-        assert.deepStrictEqual((yield* stills.stills(projectId)).chunks, fallback.chunks);
+        yield* apply(edits, projectId, [transcriptTrack]);
+        assert.deepStrictEqual((yield* stills.stills(projectId)).chunks, []);
+        assert.strictEqual(calls.renders.length, 0);
       }),
     ),
   );
 
-  it.effect("S7V-109: the fallback leaves out a clip whose picture shows captions", () =>
+  it.effect("S7V-179: a never-transcribed clip isn't missing while nobody asked for captions", () =>
     withStills(({ projectId, root, calls, edits, stills }) =>
       Effect.gen(function* () {
-        writeClip(root, true);
-        writeBurnt(root, true);
-        yield* apply(edits, projectId, twoClips);
-        const result = yield* stills.stills(projectId);
-        assert.deepStrictEqual(
-          calls.renders[0]!.transcripts?.map((entry) => entry.media),
-          ["cam"],
-        );
-        assert.deepStrictEqual(decoded(root, result), ["png:hello", "png:there"]);
-        assert.deepStrictEqual(result.missing, []);
+        writeClip(root, false);
+        yield* apply(edits, projectId, video);
+        assert.deepStrictEqual((yield* stills.stills(projectId)).missing, []);
+        // An empty "add captions" track has no captions to follow the cut either.
+        yield* apply(edits, projectId, [transcriptTrack]);
+        assert.deepStrictEqual((yield* stills.stills(projectId)).missing, []);
+        assert.strictEqual(calls.renders.length, 0);
       }),
     ),
-  );
-
-  it.effect(
-    "S7V-109: a clip checked with no captions, or never checked, is captioned as before",
-    () =>
-      withStills(({ projectId, root, calls, edits, stills }) =>
-        Effect.gen(function* () {
-          writeClip(root, true);
-          writeBurnt(root, false);
-          yield* apply(edits, projectId, twoClips);
-          yield* stills.stills(projectId);
-          assert.deepStrictEqual(
-            calls.renders[0]!.transcripts?.map((entry) => entry.media),
-            ["cam", "burnt"],
-          );
-        }),
-      ),
   );
 
   it.effect("S7V-109: a burned-in clip the caption track covers keeps its captions", () =>
@@ -501,7 +482,7 @@ describe("CaptionStillsService (S7V-075)", () => {
     ),
   );
 
-  it.effect("names a clip whose transcript can't be read", () =>
+  it.effect("names a captioned clip whose transcript can't be read any more", () =>
     withStills(({ projectId, root, calls, edits, stills }) =>
       Effect.gen(function* () {
         writeClip(root, false);
@@ -511,9 +492,25 @@ describe("CaptionStillsService (S7V-075)", () => {
           captions(["kept words"], { s7: { media: "cam" } }),
         ]);
         const result = yield* stills.stills(projectId);
-        assert.deepStrictEqual(result.missing, ["cam.mp4"]);
+        assert.deepStrictEqual(result.missing, [{ name: "cam.mp4", transcribedBefore: true }]);
         assert.deepStrictEqual(decoded(root, result), ["png:kept words"]);
         assert.strictEqual(calls.renders.length, 1);
+      }),
+    ),
+  );
+
+  it.effect("S7V-179: in a captioned edit, names a clip that was never transcribed", () =>
+    withStills(({ projectId, root, edits, stills }) =>
+      Effect.gen(function* () {
+        writeClip(root, true);
+        NodeFS.writeFileSync(NodePath.join(root, "assets", "burnt.mp4"), burnt);
+        yield* apply(edits, projectId, twoClips);
+        yield* apply(edits, projectId, [
+          transcriptTrack,
+          captions(["hello there"], { s7: { media: "cam" } }),
+        ]);
+        const result = yield* stills.stills(projectId);
+        assert.deepStrictEqual(result.missing, [{ name: "burnt.mp4", transcribedBefore: false }]);
       }),
     ),
   );
