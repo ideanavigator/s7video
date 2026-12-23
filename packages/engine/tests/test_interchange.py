@@ -21,6 +21,8 @@ from xml.etree import ElementTree
 import opentimelineio as otio
 import pytest
 
+from export_support import transcript_caption_items
+
 from s7engine import captions_ass, fcpx_exact, otio_map
 from s7engine.jobs import Cancelled, JobContext
 from s7engine.methods import export, interchange
@@ -323,7 +325,7 @@ def test_srt_matches_burned_chunks(tmp_path: Path, rate: Fraction) -> None:
     for track in edit["tracks"]:
         if track["kind"] == "overlay":
             track["items"] = []
-    burned = export.export_chunks(edit, export.plan_segments(edit, 1080, 1920), {})
+    burned = export.export_chunks(edit, export.plan_segments(edit, 1080, 1920))
     result = run_export(tmp_path, edit, "fcpxml")
     cues = pysubs2.load(result["files"][1], format_="srt").events
     assert [cue.text for cue in cues] == [chunk.text.replace("{", "(").replace("}", ")") for chunk in burned]
@@ -493,28 +495,34 @@ def test_export_never_writes_outside_exports(tmp_path: Path) -> None:
     assert ".s7cache" not in text and "assets/cam.mp4" in text
 
 
-def test_transcript_captions_without_caption_items(tmp_path: Path) -> None:
+def test_transcript_track_captions_go_in_the_file_beside_it(tmp_path: Path) -> None:
     import pysubs2
 
     rate = Fraction(25)
     edit = simple_edit(tmp_path, rate, [(0, 40, 10), (40, 30, 90)])
     edit["media"][0]["probe"]["hasAudio"] = True
-    transcripts = [
-        {
-            "media": "cam",
-            "fps": {"num": 25, "den": 1},
-            "words": [{"text": word, "startFrame": start, "endFrame": start + 6} for word, start in (("one", 12), ("two", 20), ("cut", 60), ("three", 95), ("four", 104))],
-        }
-    ]
+    transcript = {
+        "media": "cam",
+        "fps": {"num": 25, "den": 1},
+        "words": [{"text": word, "startFrame": start, "endFrame": start + 6} for word, start in (("one", 12), ("two", 20), ("cut", 60), ("three", 95), ("four", 104))],
+    }
+    # S7V-179: before captions are asked for there are none, and no captions file.
+    check = interchange._check({"edit": edit, "projectDir": str(tmp_path), "format": "fcpxml"}, JobContext.detached())
+    assert check["captions"] == 0
+    assert len(run_export(tmp_path, edit, "edl")["files"]) == 1
     plan = export.plan_segments(edit, 1920, 1080)
-    burned = export.export_chunks(edit, plan, {"transcripts": transcripts})
-    assert burned, "the transcript gives captions"
-    check = interchange._check({"edit": edit, "projectDir": str(tmp_path), "format": "fcpxml", "transcripts": transcripts}, JobContext.detached())
+    edit["tracks"].append({"kind": "caption", "id": "C1", "items": transcript_caption_items(plan, {"cam": transcript}), "metadata": {"s7": {"source": "transcript"}}})
+    burned = export.export_chunks(edit, plan)
+    assert burned, "the track gives captions"
+    check = interchange._check({"edit": edit, "projectDir": str(tmp_path), "format": "fcpxml"}, JobContext.detached())
     assert check["captions"] == len(burned)
-    # No caption clips on the OTIO timeline: the captions are only in the file beside it.
-    otio_check = interchange._check({"edit": edit, "projectDir": str(tmp_path), "format": "otio", "transcripts": transcripts}, JobContext.detached())
-    assert otio_check["dropped"] == ["the caption look (Premiere and Resolve don't read caption styles; export the video to keep it)"]
-    result = run_export(tmp_path, edit, "fcpxml", transcripts=transcripts)
+    # As for any caption track: the words go in the file beside the OTIO timeline, not on it.
+    otio_check = interchange._check({"edit": edit, "projectDir": str(tmp_path), "format": "otio"}, JobContext.detached())
+    assert otio_check["dropped"] == [
+        "the words on the timeline's caption clips (the captions file beside it has them)",
+        "the caption look (Premiere and Resolve don't read caption styles; export the video to keep it)",
+    ]
+    result = run_export(tmp_path, edit, "fcpxml")
     cues = pysubs2.load(result["files"][1], format_="srt").events
     assert [(math.floor(Fraction(cue.start, 1000) * rate), math.floor(Fraction(cue.end, 1000) * rate)) for cue in cues] == [
         (chunk.start, chunk.end) for chunk in burned
@@ -532,7 +540,7 @@ def test_ass_sidecar_keeps_the_look_within_a_frame(tmp_path: Path) -> None:
     subs = pysubs2.load(result["files"][1])
     assert subs.info["PlayResY"] == "1920"
     expected = captions_ass.build_ass(
-        export.export_chunks(edit, export.timeline_plan(edit, 1080, 1920), {}), rate, 1080, 1920, export.caption_style(edit)
+        export.export_chunks(edit, export.timeline_plan(edit, 1080, 1920)), rate, 1080, 1920, export.caption_style(edit)
     )
     assert [(event.start, event.end) for event in subs.events] == [(event.start, event.end) for event in expected.events]
     assert all(abs(event.start - float(Fraction(round(event.start * rate / 1000)) / rate * 1000)) < 1000 / rate for event in subs.events)

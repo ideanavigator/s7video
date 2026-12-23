@@ -15,7 +15,7 @@ from typing import Any
 
 from engine_support import FFMPEG, FFPROBE
 
-from s7engine import mix
+from s7engine import captions_from_words, mix
 from s7engine.ffmpeg import tool_path
 from s7engine.jobs import JobContext
 from s7engine.methods import edit_frame, export
@@ -155,7 +155,6 @@ def reference_stills(
     project: Path,
     *,
     max_side: int = edit_frame.MAX_SIDE,
-    transcripts: list[dict[str, Any]] | None = None,
 ) -> dict[int, bytes]:
     """Timeline frames of the export's own picture, never encoded: the whole edit through
     ``export.render``'s filter graph, sound included (FFmpeg times an MPEG-TS file by the streams it
@@ -164,8 +163,6 @@ def reference_stills(
 
     Needs ``S7_FFMPEG`` and ``S7_FFPROBE`` (the ``tools`` fixture)."""
     params: dict[str, Any] = {"edit": edit, "projectDir": str(project)}
-    if transcripts is not None:
-        params["transcripts"] = transcripts
     job = JobContext.detached()
     caps = export.capabilities(job)
     plan = export.checked_plan(params)
@@ -179,7 +176,7 @@ def reference_stills(
     assert wanted and 0 <= wanted[0] and wanted[-1] < plan.total_frames, (wanted, plan.total_frames)
     width, height = edit_frame.still_size(plan.width, plan.height, max_side)
     with tempfile.TemporaryDirectory(prefix="s7reference-") as workdir:
-        ass_file = export.write_captions(workdir, export.export_chunks(edit, plan, params), plan, edit)
+        ass_file = export.write_captions(workdir, export.export_chunks(edit, plan), plan, edit)
         graph = export.build_graph(plan, inputs, assignment, video=True, ass_file=ass_file)
         # As runs: FFmpeg 9 refuses an expression of a few hundred terms.
         runs: list[list[int]] = []
@@ -215,3 +212,22 @@ def still_pixels(png: Path) -> bytes:
     return subprocess.run(
         [FFMPEG, "-v", "error", "-i", str(png), "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], check=True, capture_output=True
     ).stdout
+
+
+def transcript_caption_items(plan: export.Plan, transcripts: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """The caption items "add captions" writes from the clips' transcripts (S7V-075): one per uncut
+    run, words in timeline frames. The app's ``captionItemsFor`` writes them; ``map_words`` is its
+    reference (``captionWordsParity.test.ts``). Only such a track captions an export (S7V-179)."""
+    items = []
+    for index, group in enumerate(captions_from_words.map_words(plan.segments, transcripts, plan.rate)):
+        start, end = group[0].start, max(word.end for word in group)
+        items.append(
+            {
+                "id": f"c{index + 1}",
+                "start": start,
+                "duration": end - start,
+                "text": " ".join(word.text for word in group),
+                "words": [{"text": word.text, "start": word.start, "duration": word.end - word.start} for word in group],
+            }
+        )
+    return items

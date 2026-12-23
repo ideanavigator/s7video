@@ -65,6 +65,8 @@ import {
 const DEFAULT_FRAME_WIDTH = 640;
 const MAX_FRAME_WIDTH = 1920;
 const CANCEL_WAIT = "5 seconds";
+export const NO_CAPTIONS_TO_BURN_IN =
+  "This video has no captions: the edit has none, and only the edit's captions are burned in. To add them, call video_add_captions, then export again.";
 const MAX_JOB_WAIT_SECONDS = 30;
 /** How many changed items `video_edit_items` lists back; a cut renumbers every caption after it. */
 const CHANGED_ITEMS_MAX = 40;
@@ -627,7 +629,7 @@ const handlers = {
       yield* refusePlanMode("export");
       const project = yield* callerProject();
       const exports = yield* ExportService.ExportService;
-      return yield* exports
+      const started = yield* exports
         .start({
           projectId: project.projectId,
           ...(captions === undefined ? {} : { captions }),
@@ -639,6 +641,10 @@ const handlers = {
               : new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
           ),
         );
+      // S7V-179: captions asked for but none in the edit; say so, or the reply claims them.
+      return captions === true && !started.captions
+        ? { jobId: started.jobId, path: started.path, message: NO_CAPTIONS_TO_BURN_IN }
+        : { jobId: started.jobId, path: started.path };
     }),
   ),
   // S7V-040: writes into exports/ like video_export, so plan-mode and read-only callers are refused.

@@ -1461,69 +1461,30 @@ describe("EditorPanel", () => {
         }
       },
     );
-
-    it("closes the start error when Export without captions is pressed", async () => {
-      setState([asset("clip-0")], true);
-      toasts.add.mockReset();
-      toasts.add.mockReturnValue("toast-1");
-      toasts.close.mockReset();
-      commands.start.mockReset();
-      commands.start
-        .mockResolvedValueOnce({
-          _tag: "Failure",
-          cause: Cause.fail(new ExportStartError({ projectId, reason: "no-transcript" })),
-        })
-        .mockResolvedValueOnce({
-          _tag: "Success",
-          value: { jobId: EngineJobId.make("job-2"), path: "exports/edit.mp4" },
-        });
-      try {
-        await using screen = await renderPanel();
-        await screen.getByRole("button", { name: "Export" }).click();
-        await vi.waitFor(() => expect(toasts.add).toHaveBeenCalledTimes(1));
-        await act(async () => toasts.add.mock.calls[0]![0].actionProps.onClick());
-        expect(toasts.close).toHaveBeenCalledWith("toast-1");
-      } finally {
-        toasts.add.mockReset();
-        reset();
-      }
-    });
   });
 
-  it("offers to export without captions when the clip has no transcript", async () => {
+  // S7V-179: Export no longer asks for a transcript, so its start error offers no way around one.
+  it("shows why an export couldn't start, with no captions action", async () => {
     setState([asset("clip-0")], true);
     toasts.add.mockReset();
     commands.start.mockReset();
-    commands.start
-      .mockResolvedValueOnce({
-        _tag: "Failure",
-        cause: Cause.fail(new ExportStartError({ projectId, reason: "no-transcript" })),
-      })
-      .mockResolvedValueOnce({
-        _tag: "Success",
-        value: { jobId: EngineJobId.make("job-2"), path: "exports/edit.mp4" },
-      });
+    commands.start.mockResolvedValueOnce({
+      _tag: "Failure",
+      cause: Cause.fail(new ExportStartError({ projectId, reason: "exports-folder" })),
+    });
     await using screen = await renderPanel();
     await screen.getByRole("button", { name: "Export" }).click();
-    // Captions are on by default: the first request does not turn them off.
     expect(commands.start).toHaveBeenNthCalledWith(1, {
       environmentId: EnvironmentId.make("env-1"),
       input: { projectId },
     });
     await vi.waitFor(() => expect(toasts.add).toHaveBeenCalledTimes(1));
     const toast = toasts.add.mock.calls[0]![0];
-    expect(toast).toMatchObject({
+    expect(toast).toEqual({
       type: "error",
       title: "Couldn't start the export",
-      description: "Transcribe the clip first, or export without captions.",
-      actionProps: { children: "Export without captions" },
+      description: "Could not create the project's exports folder.",
     });
-    await act(async () => toast.actionProps.onClick());
-    expect(commands.start).toHaveBeenNthCalledWith(2, {
-      environmentId: EnvironmentId.make("env-1"),
-      input: { projectId, captions: false },
-    });
-    await expect.element(screen.getByRole("progressbar", { name: "Export" })).toBeVisible();
   });
 
   it("lists what won't carry over before an export for editors, then starts it", async () => {
@@ -1620,7 +1581,7 @@ describe("EditorPanel", () => {
     commands.interchange
       .mockResolvedValueOnce({
         _tag: "Failure",
-        cause: Cause.fail(new ExportStartError({ projectId, reason: "no-transcript" })),
+        cause: Cause.fail(new ExportStartError({ projectId, reason: "exports-folder" })),
       })
       .mockResolvedValueOnce({ _tag: "Success", value: { files: [], dropped: ["zooms"] } });
     await using screen = await renderPanel();
@@ -1628,7 +1589,7 @@ describe("EditorPanel", () => {
     const dialog = screen.getByRole("dialog", { name: "Export for editors" });
     await dialog.getByRole("button", { name: "Next" }).click();
     await expect
-      .element(dialog.getByText("Transcribe the clip first, or export without captions."))
+      .element(dialog.getByText("Could not create the project's exports folder."))
       .toBeVisible();
     // Still choosing: the user can turn the captions file off and check again.
     await dialog.getByRole("radio", { name: /No captions file/u }).click();
@@ -1639,7 +1600,7 @@ describe("EditorPanel", () => {
     });
     await expect.element(dialog.getByText("What won't carry over to Final Cut Pro:")).toBeVisible();
     await expect
-      .element(dialog.getByText("Transcribe the clip first, or export without captions."))
+      .element(dialog.getByText("Could not create the project's exports folder."))
       .not.toBeInTheDocument();
   });
 

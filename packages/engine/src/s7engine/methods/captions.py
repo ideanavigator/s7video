@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 """`captions.render`: the edit's caption chunks as transparent PNG stills, for the player (S7V-075).
 
-The chunks are the export's own (`export.export_chunks`): the caption items, or with none, the
-clips' transcripts, exactly as the export burns them in, in the edit's look (S7V-037). Each still
+The chunks are the export's own (`export.export_chunks`): the caption items, exactly as the
+export burns them in, in the edit's look (S7V-037). Each still
 is one of the export's ASS events (`captions_ass.cues`: a chunk, or for a look that lights the
 word being said, one word state), drawn by the same ASS builder and libass onto a transparent
 canvas of the edit's size, so the player shows what the export shows.
@@ -74,8 +74,8 @@ def timeline_end(edit: dict[str, Any]) -> int:
     return max((item["start"] + item["duration"] for item in (video or {}).get("items", [])), default=0)
 
 
-def chunks_of(edit: dict[str, Any], transcripts: list[dict[str, Any]] | None = None) -> list[captions_ass.Chunk]:
-    """The chunks the export burns in: the caption items, or with none, the transcripts'."""
+def chunks_of(edit: dict[str, Any]) -> list[captions_ass.Chunk]:
+    """The chunks the export burns in: the caption items'."""
     rate = timebase.from_rational(edit["fps"])
     try:
         plan = export.plan_segments(edit, int(edit["canvas"]["width"]), int(edit["canvas"]["height"]))
@@ -85,7 +85,7 @@ def chunks_of(edit: dict[str, Any], transcripts: list[dict[str, Any]] | None = N
             return []
         style = export.caption_style(edit)
         return captions_ass.caption_chunks(export.caption_items(edit), rate, timeline_end(edit), style)
-    return export.export_chunks(edit, plan, {"transcripts": transcripts or []})
+    return export.export_chunks(edit, plan)
 
 
 def _digest(*parts: bytes) -> str:
@@ -131,7 +131,7 @@ def _render(params: dict[str, Any], job: JobContext) -> dict[str, Any]:
     width, height = int(edit["canvas"]["width"]), int(edit["canvas"]["height"])
     style_id = export.caption_style(edit)
     custom = export.caption_custom(edit)
-    cues = captions_ass.cues(chunks_of(edit, params.get("transcripts")), style_id)
+    cues = captions_ass.cues(chunks_of(edit), style_id)
     look = look_key(width, height, style_id, custom)
     folder = cache_dir / look
     # One still per distinct cue; retimed, a cue keeps only what it draws.
@@ -354,19 +354,6 @@ def _prune(cache_dir: Path, current: str) -> None:
         pass
 
 
-_TRANSCRIPT_SCHEMA = {
-    "type": "array",
-    "items": {
-        "type": "object",
-        "required": ["media", "fps", "words"],
-        "properties": {
-            "media": {"type": "string"},
-            "fps": {"type": "object"},
-            "words": {"type": "array"},
-        },
-    },
-}
-
 METHOD = Method(
     "captions.render",
     _render,
@@ -377,8 +364,6 @@ METHOD = Method(
         "properties": {
             "edit": {"type": "object"},
             "cacheDir": PATH_SCHEMA,
-            # The clips' cached transcripts, used only when the edit has no caption items, as export.
-            "transcripts": _TRANSCRIPT_SCHEMA,
         },
     },
 )

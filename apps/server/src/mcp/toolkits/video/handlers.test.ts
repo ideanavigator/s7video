@@ -29,6 +29,7 @@ import {
   SilenceCutError,
   ThreadId,
 } from "@t3tools/contracts";
+import { burnsInCaptions } from "@t3tools/shared/captionWords";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -68,7 +69,13 @@ import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import { NOT_IN_PROJECT, NOT_SHARED } from "../../VideoProjectScope.ts";
 import { editDurationFrames } from "../../../edit/editLength.ts";
-import { cleanupHint, KEEP_FORMAT, KEEP_OVERLAP, NO_ROOM_TO_COPY } from "./handlers.ts";
+import {
+  cleanupHint,
+  KEEP_FORMAT,
+  KEEP_OVERLAP,
+  NO_CAPTIONS_TO_BURN_IN,
+  NO_ROOM_TO_COPY,
+} from "./handlers.ts";
 import { LIBRARY_TOOL_NAMES, VideoToolkit } from "./tools.ts";
 
 const environmentId = EnvironmentId.make("environment-video-test");
@@ -327,7 +334,12 @@ const layerFor = (fixture: Fixture, cancelSignal: Deferred.Deferred<string>) => 
         fixture.exports.push(input);
         const id = EngineJobId.make(`engine-job-export-${fixture.exports.length}`);
         jobs.push({ ...job(id, input.projectId), kind: "export", stage: "render" });
-        return Effect.succeed({ jobId: id, path: "exports/my-reel-20261106-0930.mp4" });
+        return Effect.succeed({
+          jobId: id,
+          path: "exports/my-reel-20261106-0930.mp4",
+          captions:
+            input.captions !== false && burnsInCaptions(fixture.documents.get(input.projectId)!),
+        });
       }),
     startInterchange: (input) =>
       Effect.suspend(() => {
@@ -1835,6 +1847,40 @@ describe("video toolkit", () => {
         );
         expect(String(unknown)).toContain("Invalid parameters");
         expect(fixture.exports).toHaveLength(2);
+      }),
+    ),
+  );
+
+  // S7V-179: only the edit's captions are burned in, so asking for captions on an edit without
+  // them says so, or the reply would claim captions the video doesn't have.
+  it.effect("video_export says when captions were asked for and the edit has none", () =>
+    withTools(({ fixture, call }) =>
+      Effect.gen(function* () {
+        const bare = yield* call(threadA, "video_export", { captions: true });
+        expect(bare.isError).toBe(false);
+        expect(bare.structuredContent).toEqual({
+          jobId: "engine-job-export-1",
+          path: "exports/my-reel-20261106-0930.mp4",
+          message: NO_CAPTIONS_TO_BURN_IN,
+        });
+        expect(NO_CAPTIONS_TO_BURN_IN).toContain("video_add_captions");
+        const document = fixture.documents.get(projectA)!;
+        fixture.documents.set(projectA, {
+          ...document,
+          tracks: [
+            ...document.tracks,
+            {
+              kind: "caption",
+              id: "C1",
+              items: [{ id: "c1", start: 0, duration: 30, text: "asked for" }],
+            },
+          ],
+        });
+        const captioned = yield* call(threadA, "video_export", { captions: true });
+        expect(captioned.structuredContent).toEqual({
+          jobId: "engine-job-export-2",
+          path: "exports/my-reel-20261106-0930.mp4",
+        });
       }),
     ),
   );

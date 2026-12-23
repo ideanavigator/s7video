@@ -1,15 +1,15 @@
 # SPDX-FileCopyrightText: 2026 s7video contributors
 # SPDX-License-Identifier: MIT
-"""Golden ``caption-track-export`` (S7V-075): an edit's caption track exports the same captions as
-the S7V-046 transcript fallback on the same edit.
+"""Golden ``caption-track-export`` (S7V-075): an edit's caption track is what the export burns in.
 
 ``talking-head-01`` cut to 21 ranges at 24000/1001, captioned from its stored transcript. "Add
 captions" writes one caption item per uncut run with the words mapped through the cut (the TS
 ``captionItemsFor``; ``captionWordsParity.test.ts`` keeps it equal to ``map_words``). Checked:
 
-- the ASS file the export writes with the track has exactly the fallback's events;
+- the ASS file the export writes with the track has the stored reference's events (unchanged since
+  S7V-075, when they equalled the S7V-046 transcript fallback's);
 - the player's stills (``captions.render``) use the same chunks;
-- with no caption track the edit still exports transcript captions, as before.
+- with no caption track the edit exports no captions, even with the transcript (S7V-179).
 
 Record a new reference with ``S7VIDEO_GOLDEN_UPDATE=1`` and say why in the PR.
 Run with ``pnpm test:golden -- caption-track-export``.
@@ -25,9 +25,9 @@ from pathlib import Path
 from typing import Any
 
 import harness
-from export_support import keep_ranges, make_edit
+from export_support import keep_ranges, make_edit, transcript_caption_items
 
-from s7engine import captions_ass, captions_from_words
+from s7engine import captions_ass
 from s7engine.methods import captions, export
 
 REFERENCE = Path(__file__).parent / "references" / "caption-track-export.json"
@@ -40,20 +40,8 @@ WIDTH, HEIGHT = 1080, 1920
 
 
 def track_items(plan: export.Plan, transcript: dict[str, Any]) -> list[dict[str, Any]]:
-    """The caption items "add captions" writes: one per uncut run, words in timeline frames."""
-    items = []
-    for index, group in enumerate(captions_from_words.map_words(plan.segments, {"cam": transcript}, plan.rate)):
-        start, end = group[0].start, max(word.end for word in group)
-        items.append(
-            {
-                "id": f"c{index + 1}",
-                "start": start,
-                "duration": end - start,
-                "text": " ".join(word.text for word in group),
-                "words": [{"text": w.text, "start": w.start, "duration": w.end - w.start} for w in group],
-            }
-        )
-    return items
+    """The caption items "add captions" writes for the one clip, ``cam``."""
+    return transcript_caption_items(plan, {"cam": transcript})
 
 
 def events(chunks: list[captions_ass.Chunk]) -> list[tuple[int, int, str]]:
@@ -72,22 +60,19 @@ def test_caption_track_export(media) -> None:
     ranges = keep_ranges(SOURCE_FRAMES, SEGMENTS, TOTAL)
     plain = make_edit(source=source, ranges=ranges, fps=RATE, duration_frames=SOURCE_FRAMES)
     plan = export.plan_segments(plain, WIDTH, HEIGHT)
-    params = {"transcripts": [transcript]}
 
-    # A project with no caption track exports transcript captions, as before (S7V-046).
-    fallback = export.export_chunks(plain, plan, params)
-    assert len(fallback) > 40
+    # S7V-179: with no caption track there are no captions; a transcript alone never captions it.
+    assert export.export_chunks(plain, plan) == []
+    assert captions.chunks_of(plain) == []
 
     items = track_items(plan, transcript)
     assert len(items) == SEGMENTS
     tracked = make_edit(source=source, ranges=ranges, fps=RATE, duration_frames=SOURCE_FRAMES, captions=items)
     tracked["tracks"][1]["metadata"] = {"s7": {"source": "transcript"}}
-    # With the track the transcripts are not used, and the captions are the same.
-    with_track = export.export_chunks(tracked, plan, {})
-    assert with_track == fallback
-    assert events(with_track) == events(fallback)
+    with_track = export.export_chunks(tracked, plan)
+    assert len(with_track) > 40
     # The player's stills show exactly these chunks.
-    assert captions.chunks_of(tracked) == fallback
+    assert captions.chunks_of(tracked) == with_track
 
     text = "\n".join(f"{start} {end} {body}" for start, end, body in events(with_track))
     observed = {

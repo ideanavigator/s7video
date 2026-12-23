@@ -23,11 +23,11 @@ from typing import Any
 
 import pytest
 from engine_support import FFMPEG, Wire, needs_ffmpeg
-from export_support import decode_audio_mono, decode_gray, make_edit, reference_stills, stream_info
+from export_support import decode_audio_mono, decode_gray, make_edit, reference_stills, stream_info, transcript_caption_items
 
 from s7engine import captions_ass, captions_from_words, rpc
 from s7engine.jobs import Cancelled, JobContext
-from s7engine.methods import export
+from s7engine.methods import captions, edit_frame, export, interchange
 from s7engine.zoom import Zoom
 
 W, H = 288, 512
@@ -382,7 +382,7 @@ def test_a_ramped_zoom_is_one_still_zoom_per_ramp_frame_inside_its_segment(tmp_p
     assert sum(chain.startswith("[a1]") for chain in graph) == 1
 
 
-def test_transcript_captions_use_track_style(tmp_path: Path) -> None:
+def test_transcript_track_captions_use_its_style(tmp_path: Path) -> None:
     source = tmp_path / "cam.mp4"
     source.write_bytes(b"x")
     edit = make_edit(source=source, ranges=[(0, 90)], fps=Fraction(30), duration_frames=300)
@@ -392,7 +392,9 @@ def test_transcript_captions_use_track_style(tmp_path: Path) -> None:
     assert export.caption_style(edit) == "s7-box"
     transcript = {"media": "cam", "fps": {"num": 30, "den": 1}, "words": [{"text": "hi", "startFrame": 0, "endFrame": 10}, {"text": "there", "startFrame": 12, "endFrame": 20}]}
     plan = export.plan_segments(edit, 1080, 1920)
-    chunks = export.export_chunks(edit, plan, {"transcripts": [transcript]})
+    assert export.export_chunks(edit, plan) == []
+    edit["tracks"][-1]["items"] = transcript_caption_items(plan, {"cam": transcript})
+    chunks = export.export_chunks(edit, plan)
     assert [chunk.text for chunk in chunks] == ["hi there"]
     ass = captions_ass.build_ass(chunks, plan.rate, 1080, 1920, export.caption_style(edit))
     assert ass.styles["Default"].borderstyle == 3
@@ -409,7 +411,7 @@ def test_unknown_caption_style_is_refused_plainly(tmp_path: Path) -> None:
     edit = make_edit(source=source, ranges=[(0, 90)], fps=Fraction(30), duration_frames=300)
     edit["tracks"].append({"kind": "caption", "id": "C1", "style": "kigaru-yellow", "items": [{"id": "c1", "start": 0, "duration": 20, "text": "hi"}]})
     with pytest.raises(rpc.RpcError, match='caption style "kigaru-yellow" is not one of ours: s7-box, s7-karaoke, s7-minimal, s7-neutral'):
-        export.export_chunks(edit, export.plan_segments(edit, 1080, 1920), {})
+        export.export_chunks(edit, export.plan_segments(edit, 1080, 1920))
 
 
 # --- Tier 1 with FFmpeg: the caption file on real frames ---------------------------------------
@@ -956,41 +958,54 @@ def test_should_read_three_words_in_one_frame_as_one(tmp_path: Path) -> None:
     assert mapped(plan, words) == [[("a b c", 10, 11), ("d", 11, 12), ("e", 12, 20)]]
 
 
-def test_transcript_chunks_never_span_a_join(tmp_path: Path) -> None:
+def test_transcript_track_chunks_never_span_a_join(tmp_path: Path) -> None:
     # Four words on each side of the cut, with no pause: without the cut they would chunk as 4 + 4
     # across it; with it each side is its own run. A split with no cut (90-120 → 120-150) is no join.
-    _, plan = transcript_plan(tmp_path, [(0, 30), (60, 90), (90, 120)])
+    edit, plan = transcript_plan(tmp_path, [(0, 30), (60, 90), (90, 120)])
     words = transcript_of([(f"a{i}", 6 * i, 6 * i + 5) for i in range(5)] + [(f"b{i}", 60 + 6 * i, 65 + 6 * i) for i in range(8)])
-    chunks = captions_from_words.transcript_chunks(plan.segments, {"cam": words}, plan.rate, plan.total_frames)
+    edit["tracks"][1]["items"] = transcript_caption_items(plan, {"cam": words})
+    chunks = export.export_chunks(edit, plan)
     assert [c.text for c in chunks] == ["a0 a1 a2", "a3 a4", "b0 b1 b2 b3", "b4 b5 b6 b7"]
     joins = {30}
     assert all(not (c.start < join < c.end) for c in chunks for join in joins)
     assert all(c.end <= plan.total_frames for c in chunks)
 
 
-def test_transcript_chunks_two_to_four_words_at_pauses_and_punctuation(tmp_path: Path) -> None:
-    _, plan = transcript_plan(tmp_path, [(0, 400)])
+def test_transcript_track_chunks_two_to_four_words_at_pauses_and_punctuation(tmp_path: Path) -> None:
+    edit, plan = transcript_plan(tmp_path, [(0, 400)])
     spoken = [("So", 0), ("today", 6), ("we", 12), ("cut", 18), ("the", 24), ("silences.", 30), ("Then", 36), ("we", 42),
               ("add", 48), ("captions", 54), ("after", 120), ("a", 126), ("pause", 132)]
     words = transcript_of([(text, start, start + 5) for text, start in spoken])
-    chunks = captions_from_words.transcript_chunks(plan.segments, {"cam": words}, plan.rate, plan.total_frames)
+    edit["tracks"][1]["items"] = transcript_caption_items(plan, {"cam": words})
+    chunks = export.export_chunks(edit, plan)
     # Six words to the full stop split 3 + 3, never 4 + 2; the pause before "after" ends a phrase.
     assert [c.text for c in chunks] == ["So today we", "cut the silences.", "Then we add captions", "after a pause"]
     assert all(2 <= len(c.text.split()) <= 4 for c in chunks)
 
 
-def test_caption_items_win_over_the_transcript(tmp_path: Path) -> None:
+def test_only_caption_items_are_burned_in(tmp_path: Path) -> None:
     edit, plan = transcript_plan(tmp_path, [(0, 90)])
-    words = transcript_of([("from", 0, 10), ("transcript", 10, 20)])
     edit["tracks"][1]["items"] = [{"id": "c", "start": 30, "duration": 20, "text": "typed caption"}]
-    assert [c.text for c in export.export_chunks(edit, plan, {"transcripts": [words]})] == ["typed caption"]
-    # A muted caption track with items means no captions, not transcript captions.
+    assert [c.text for c in export.export_chunks(edit, plan)] == ["typed caption"]
+    # A muted caption track with items means no captions.
     edit["tracks"][1]["muted"] = True
-    assert export.export_chunks(edit, plan, {"transcripts": [words]}) == []
-    # No items at all: the transcript gives the captions; no transcript passed: none.
+    assert export.export_chunks(edit, plan) == []
+    # S7V-179: no items, no captions: a transcript alone never captions the edit.
     edit["tracks"][1] = {**edit["tracks"][1], "items": [], "muted": False}
-    assert [c.text for c in export.export_chunks(edit, plan, {"transcripts": [words]})] == ["from transcript"]
-    assert export.export_chunks(edit, plan, {}) == []
+    assert export.export_chunks(edit, plan) == []
+
+
+def test_no_method_takes_transcripts_for_captions() -> None:
+    # S7V-179: the S7V-046 fallback is gone; an old caller's transcripts are refused, not ignored.
+    from jsonschema import Draft202012Validator
+
+    for method in (export.METHOD, captions.METHOD, edit_frame.METHOD, interchange.CHECK, interchange.EXPORT):
+        refused = [
+            error
+            for error in Draft202012Validator(method.params_schema).iter_errors({"transcripts": {"cam": {"words": []}}})
+            if error.validator == "additionalProperties" and "'transcripts'" in error.message
+        ]
+        assert refused, method.name
 
 
 @pytest.mark.parametrize(("edit_rate", "transcript_fps"), [(Fraction(30000, 1001), (30000, 1001)), (Fraction(30000, 1001), (60000, 1001)), (Fraction(24000, 1001), (24000, 1001))])
@@ -1005,9 +1020,12 @@ def test_transcript_words_at_rational_rates(tmp_path: Path, edit_rate: Fraction,
 
 
 @pytest.mark.usefixtures("tools")
-def test_export_burns_transcript_captions(clip_30: Path, tmp_path: Path) -> None:
+def test_export_burns_the_transcript_track(clip_30: Path, tmp_path: Path) -> None:
     edit = make_edit(source=clip_30, ranges=[(0, 60), (120, 180)], fps=Fraction(30), duration_frames=360, width=W, height=H, captions=[])
     words = transcript_of([("first", 10, 20), ("words", 21, 30), ("cut", 70, 90), ("second", 130, 140), ("part", 141, 150)])
-    result = run_export(edit, tmp_path / "out.mp4", transcripts=[words])
+    # S7V-179: before captions are asked for, nothing is burned in.
+    assert run_export(edit, tmp_path / "none.mp4")["captions"] == 0
+    edit["tracks"][1]["items"] = transcript_caption_items(export.plan_segments(edit, W, H), {"cam": words})
+    result = run_export(edit, tmp_path / "out.mp4")
     assert result["captions"] == 2 and Path(result["path"]).is_file()
-    assert run_export(edit, tmp_path / "off.mp4", transcripts=[words], captions=False)["captions"] == 0
+    assert run_export(edit, tmp_path / "off.mp4", captions=False)["captions"] == 0

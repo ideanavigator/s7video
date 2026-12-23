@@ -23,7 +23,7 @@ from ..edit_schema import validate_edit_document
 from ..jobs import JobContext
 from ..rpc import INVALID_PARAMS, OUTPUT_ERROR, Method, RpcError
 from ._media import PATH_SCHEMA
-from .export import METHOD as RENDER_METHOD, caption_custom, caption_style, export_chunks, timeline_plan
+from .export import caption_custom, caption_style, export_chunks, timeline_plan
 
 FORMATS = ["otio", "fcpxml", "fcp7xml", "edl"]
 CAPTIONS = ["srt", "ass", "none"]
@@ -43,7 +43,7 @@ def _chunks(edit: dict[str, Any], params: dict[str, Any]) -> list[Any]:
         return []
     canvas = edit["canvas"]
     plan = timeline_plan(edit, int(canvas["width"]), int(canvas["height"]))
-    return export_chunks(edit, plan, params)
+    return export_chunks(edit, plan)
 
 
 def _dropped(edit: dict[str, Any], params: dict[str, Any], chunks: list[Any]) -> list[str]:
@@ -163,14 +163,11 @@ def _export(params: dict[str, Any], job: JobContext) -> dict[str, Any]:
     return {"files": outputs, "dropped": dropped, "captions": len(chunks)}
 
 
-_TRANSCRIPTS = RENDER_METHOD.params_schema["properties"]["transcripts"]
 _COMMON = {
     "edit": {"type": "object"},
     "projectDir": PATH_SCHEMA,
     "format": {"enum": FORMATS},
     "captions": {"enum": CAPTIONS},
-    # The clips' cached transcripts (S7V-046), used only when the edit has no caption items.
-    "transcripts": _TRANSCRIPTS,
 }
 
 CHECK = Method(

@@ -1,10 +1,14 @@
 # SPDX-FileCopyrightText: 2026 s7video contributors
 # SPDX-License-Identifier: MIT
-"""Captions from a clip's transcript, for an edit with no caption items (S7V-046).
+"""A clip's transcript words mapped through the edit: the reference for the caption track's words.
+
+"Add captions" (S7V-075) writes them with the app's `captionItemsFor` (`captionWords.ts`), which
+`captionWordsParity.test.ts` keeps equal to `map_words`; the goldens build their tracks with it.
+The export burns in only the caption items: a transcript alone never captions the edit (S7V-179).
 
 Each transcript word (integer frames of its clip, at the transcript's rate) is mapped through the
 video track's keep ranges onto the output timeline: a word wholly in a removed range is dropped, a
-word crossing a cut keeps only its kept frames. Words are chunked per run of the timeline that
+word crossing a cut keeps only its kept frames. Words are grouped per run of the timeline that
 plays its source without a cut, so no caption spans a join.
 """
 
@@ -89,15 +93,3 @@ def map_words(segments: list[Any], transcripts: dict[str, dict[str, Any]], rate:
             groups.append(words)
     return groups
 
-
-def transcript_chunks(
-    segments: list[Any],
-    transcripts: dict[str, dict[str, Any]],
-    rate: Fraction,
-    end_frame: int,
-    style_id: str = captions_ass.DEFAULT_STYLE,
-) -> list[captions_ass.Chunk]:
-    style = captions_ass.load_style(style_id)
-    groups = map_words(segments, transcripts, rate)
-    chunks = [chunk for words in groups for chunk in captions_ass.chunk_words(words, rate, style)]
-    return captions_ass.clip_chunks(chunks, end_frame)

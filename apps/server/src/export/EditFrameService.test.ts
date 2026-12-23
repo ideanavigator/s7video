@@ -330,24 +330,23 @@ describe("EditFrameService (S7V-082)", () => {
     ),
   );
 
-  it.effect("with no caption items, sends the transcripts and follows every cut", () =>
-    withFrames(({ projectId, root, calls, frames, edits }) =>
-      Effect.gen(function* () {
-        writeTranscript(root);
-        yield* apply(edits, projectId, video);
-        const first = yield* frames.render(projectId, 100);
-        assert.deepStrictEqual(
-          calls.frames[0]!.transcripts?.map((entry) => entry.media),
-          ["cam"],
-        );
-        assert.deepStrictEqual(yield* frames.render(projectId, 100), first);
-        // Transcript captions are placed through the cuts, so a cut elsewhere redraws.
-        yield* apply(edits, projectId, [
-          { _tag: "trimItem", itemId: "v1", edge: "end", frame: 80 },
-        ]);
-        assert.strictEqual(noteOf((yield* frames.render(projectId, 100)).pngBase64), "render 2");
-      }),
-    ),
+  // S7V-179: a transcript alone never captions the edit, so the frame doesn't depend on it.
+  it.effect(
+    "S7V-179: with no caption items, sends no transcripts and keeps the frame on a cut",
+    () =>
+      withFrames(({ projectId, root, calls, frames, edits }) =>
+        Effect.gen(function* () {
+          writeTranscript(root);
+          yield* apply(edits, projectId, video);
+          const first = yield* frames.render(projectId, 100);
+          assert.isUndefined(calls.frames[0]!.transcripts);
+          yield* apply(edits, projectId, [
+            { _tag: "trimItem", itemId: "v1", edge: "end", frame: 80 },
+          ]);
+          assert.deepStrictEqual(yield* frames.render(projectId, 100), first);
+          assert.strictEqual(calls.frames.length, 1);
+        }),
+      ),
   );
 
   it.effect("passes the engine's refusal on, and a gap's picture never answers past the end", () =>

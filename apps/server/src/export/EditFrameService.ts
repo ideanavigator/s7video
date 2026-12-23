@@ -28,12 +28,10 @@ import * as Semaphore from "effect/Semaphore";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { openMediaFile } from "../assets/MediaFile.ts";
-import { loadCaptionTranscripts } from "../edit/captionTrack.ts";
 import * as EditDocumentService from "../edit/EditDocumentService.ts";
 import { CACHE_DIR } from "../edit/EditProjectLayout.ts";
 import * as EngineService from "../engine/EngineService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import { fallbackTranscripts, transcriptMediaFor } from "./ExportService.ts";
 
 const encodeKeyInput = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -56,26 +54,14 @@ const FRAME_NAME = /^[0-9a-f]{32}\.png$/;
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
-type FrameTranscripts = ReadonlyArray<{
-  readonly media: string;
-  readonly fps: { readonly num: number; readonly den: number };
-  readonly words: ReadonlyArray<{
-    readonly text: string;
-    readonly startFrame: number;
-    readonly endFrame: number;
-  }>;
-}>;
-
 /**
  * Everything the frame's pixels depend on: the canvas, the source frame under it with its zoom,
- * and the captions. A cut, trim or move elsewhere leaves it as it was. Transcript captions (an
- * edit with no caption items) are placed through every cut, so then the whole video track counts.
+ * and the captions. A cut, trim or move elsewhere leaves it as it was.
  */
 const frameKeyParts = (
   appVersion: string,
   document: EditDocument,
   timelineFrame: number,
-  transcripts: FrameTranscripts,
   maxSide: number,
 ) => {
   const videoTracks = document.tracks.filter((track) => track.kind === "video");
@@ -109,13 +95,6 @@ const frameKeyParts = (
       ...document.tracks.filter((track) => track.kind === "overlay"),
     ].some((track) => track.items.length > 0 && track.muted !== true),
     captions: document.tracks.filter((track) => track.kind === "caption"),
-    transcripts:
-      transcripts.length === 0
-        ? null
-        : {
-            transcripts,
-            cuts: items.map((entry) => [entry.media, entry.start, entry.duration, entry.in]),
-          },
   };
 };
 
@@ -237,30 +216,8 @@ const make = Effect.fn("EditFrameService.make")(function* (appVersion: string) {
     timelineFrame: number,
     options: { readonly folder: string; readonly maxSide: number; readonly keep: number },
   ) {
-    // The export's rule: transcripts caption the edit only while no caption track has items.
-    const fallbackMedia = new Set(transcriptMediaFor(document, true));
-    const loaded =
-      fallbackMedia.size === 0
-        ? []
-        : [
-            ...(yield* loadCaptionTranscripts(root, document).pipe(
-              Effect.provideService(FileSystem.FileSystem, fileSystem),
-              Effect.provideService(Path.Path, path),
-            )).transcripts,
-          ];
-    const transcripts = fallbackTranscripts(
-      loaded.filter(([media]) => fallbackMedia.has(media)),
-    ).map(([media, transcript]) => ({
-      media,
-      fps: transcript.fps,
-      words: transcript.words.map(({ text, startFrame, endFrame }) => ({
-        text,
-        startFrame,
-        endFrame,
-      })),
-    }));
     const keyText = yield* encodeKeyInput(
-      frameKeyParts(appVersion, document, timelineFrame, transcripts, options.maxSide),
+      frameKeyParts(appVersion, document, timelineFrame, options.maxSide),
     ).pipe(Effect.orDie);
     const key = yield* crypto
       .digest("SHA-256", new TextEncoder().encode(keyText))
@@ -283,7 +240,6 @@ const make = Effect.fn("EditFrameService.make")(function* (appVersion: string) {
             timelineFrame,
             outputPath: file,
             maxSide: options.maxSide,
-            ...(transcripts.length > 0 ? { transcripts } : {}),
           },
           EditFrameResult,
         );

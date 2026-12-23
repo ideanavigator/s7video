@@ -34,12 +34,12 @@ Check that the case builds with `--dry-run --case <id>`. Then run it on the text
 
 `cases/video-export.ndjson` checks that editing never exports or changes the video's shape unasked (S7V-061, from the S7V-021 N2 re-run). A case with `setup.video: true` sees what a thread in a video project sees: the video tools, T3's video edit line, and the built-in skills from `apps/server/skills` (listed as a reminder; `Skill` returns the skill's body from this checkout). Video tool results come from the case's `mocks`. These cases run on Claude only (`setup.harness: "claude"`), and the cheapest agent model, `claude-haiku-5-5`, is the one the bug was seen on.
 
-| Case                              | Kind    | What it checks                                                                                        |
-| --------------------------------- | ------- | ----------------------------------------------------------------------------------------------------- |
-| `video-export-captions-no-export` | bad     | "remove the silences and add captions" cuts, does not export, and says captions come with the export. |
-| `video-export-tighter-no-export`  | bad     | After a turn that exported, "make the cuts tighter" cuts tighter and does not export again.           |
-| `video-export-asked`              | control | "export it" exports once and leaves the shape alone.                                                  |
-| `video-export-as-reel`            | control | "now export it as a reel" sets 9:16 with `video_canvas`, then exports once.                           |
+| Case                              | Kind    | What it checks                                                                                             |
+| --------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------- |
+| `video-export-captions-no-export` | bad     | "remove the silences and add captions" cuts, adds captions with `video_add_captions`, and does not export. |
+| `video-export-tighter-no-export`  | bad     | After a turn that exported, "make the cuts tighter" cuts tighter and does not export again.                |
+| `video-export-asked`              | control | "export it" exports once and leaves the shape alone.                                                       |
+| `video-export-as-reel`            | control | "now export it as a reel" sets 9:16 with `video_canvas`, then exports once.                                |
 
 ```sh
 pnpm mcp-tool-use --dry-run --case video-export-captions-no-export

@@ -17,9 +17,9 @@ from typing import Any
 
 import pytest
 from engine_support import FFMPEG, Wire
-from export_support import make_edit
+from export_support import make_edit, transcript_caption_items
 
-from s7engine import captions_ass, captions_from_words
+from s7engine import captions_ass
 from s7engine.jobs import JobContext
 from s7engine.rpc import FILE_NOT_FOUND, MEDIA_ERROR, RpcError
 from s7engine.methods import captions, export
@@ -37,23 +37,6 @@ def _transcript(words: list[tuple[str, int, int]]) -> dict[str, Any]:
     return {"media": "cam", "fps": {"num": 30, "den": 1}, "words": [{"text": t, "startFrame": s, "endFrame": e} for t, s, e in words]}
 
 
-def _track_items(plan: export.Plan, transcript: dict[str, Any]) -> list[dict[str, Any]]:
-    """The caption items "add captions" writes: one per uncut run, words in timeline frames."""
-    items = []
-    for index, group in enumerate(captions_from_words.map_words(plan.segments, {"cam": transcript}, plan.rate)):
-        start, end = group[0].start, max(word.end for word in group)
-        items.append(
-            {
-                "id": f"c{index + 1}",
-                "start": start,
-                "duration": end - start,
-                "text": " ".join(word.text for word in group),
-                "words": [{"text": word.text, "start": word.start, "duration": word.end - word.start} for word in group],
-            }
-        )
-    return items
-
-
 SPOKEN = [("So", 0, 5), ("today", 6, 11), ("we", 12, 17), ("cut", 18, 23), ("the", 24, 29), ("silences.", 30, 35),
           ("Then", 66, 71), ("across", 85, 125), ("we", 130, 135), ("add", 136, 141), ("captions", 142, 147)]
 
@@ -61,13 +44,12 @@ SPOKEN = [("So", 0, 5), ("today", 6, 11), ("we", 12, 17), ("cut", 18, 23), ("the
 def test_render_chunks_equal_the_export_chunks(tmp_path: Path) -> None:
     edit = _edit(tmp_path, [(0, 40), (60, 90), (120, 160)], [])
     plan = export.plan_segments(edit, W, H)
-    transcript = _transcript(SPOKEN)
-    fallback = export.export_chunks(edit, plan, {"transcripts": [transcript]})
-    edit["tracks"][1]["items"] = _track_items(plan, transcript)
-    # The track has one item per uncut run, so its chunks are the transcript fallback's (AC-7).
-    assert export.export_chunks(edit, plan, {}) == fallback
-    assert captions.chunks_of(edit) == fallback
-    assert [c.text for c in fallback][:2] == ["So today we", "cut the silences."]
+    # S7V-179: no caption items, no captions, in the player as in the export.
+    assert captions.chunks_of(edit) == export.export_chunks(edit, plan) == []
+    edit["tracks"][1]["items"] = transcript_caption_items(plan, {"cam": _transcript(SPOKEN)})
+    chunks = export.export_chunks(edit, plan)
+    assert captions.chunks_of(edit) == chunks
+    assert [c.text for c in chunks][:2] == ["So today we", "cut the silences."]
 
 
 def test_muted_caption_track_gives_no_chunks(tmp_path: Path) -> None:
@@ -82,11 +64,8 @@ def test_chunks_end_with_the_timeline(tmp_path: Path) -> None:
     assert [(c.start, c.end) for c in captions.chunks_of(edit)] == [(20, 30)]
 
 
-def _render(edit: dict[str, Any], cache: Path, transcripts: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    params: dict[str, Any] = {"edit": edit, "cacheDir": str(cache)}
-    if transcripts is not None:
-        params["transcripts"] = transcripts
-    return captions._render(params, JobContext.detached())
+def _render(edit: dict[str, Any], cache: Path) -> dict[str, Any]:
+    return captions._render({"edit": edit, "cacheDir": str(cache)}, JobContext.detached())
 
 
 def test_no_captions_writes_no_stills(tmp_path: Path) -> None:
@@ -258,7 +237,7 @@ def test_karaoke_draws_one_still_per_word_state(tmp_path: Path) -> None:
     assert len({(folder / c["png"]).read_bytes() for c in chunks}) == 3
     # The export draws the same events: one per word state, on the same frames.
     plan = export.plan_segments(edit, W, H)
-    cues = captions_ass.cues(export.export_chunks(edit, plan, {}), export.caption_style(edit))
+    cues = captions_ass.cues(export.export_chunks(edit, plan), export.caption_style(edit))
     assert [(cue.start, cue.end, cue.lit) for cue in cues] == [(0, 10, 0), (10, 15, 1), (15, 25, 2)]
 
 
@@ -296,23 +275,19 @@ def test_prune_keeps_the_newest_looks_and_never_counts_temp_folders(tmp_path: Pa
 
 
 @pytest.mark.usefixtures("tools")
-def test_fallback_stills_equal_the_stills_of_an_added_track(tmp_path: Path) -> None:
-    """With transcripts and no caption track the export burns in transcript captions; so does the player."""
+def test_stills_are_the_export_chunks_of_the_track(tmp_path: Path) -> None:
+    """The player shows the transcript track's captions exactly as the export burns them in."""
     edit = _edit(tmp_path, [(0, 40), (60, 90), (120, 160)], [])
-    transcript = _transcript(SPOKEN)
     cache = tmp_path / "cache"
-    fallback = _render(edit, cache, [transcript])
-    assert len(fallback["chunks"]) >= 4
     plan = export.plan_segments(edit, W, H)
-    assert [(c["start"], c["end"]) for c in fallback["chunks"]] == [
-        (c.start, c.end) for c in export.export_chunks(edit, plan, {"transcripts": [transcript]})
-    ]
-    edit["tracks"][1]["items"] = _track_items(plan, transcript)
-    tracked = _render(edit, cache, [transcript])
-    assert tracked["chunks"] == fallback["chunks"] and tracked["drawn"] == 0
+    edit["tracks"][1]["items"] = transcript_caption_items(plan, {"cam": _transcript(SPOKEN)})
+    tracked = _render(edit, cache)
+    assert len(tracked["chunks"]) >= 4
+    assert [(c["start"], c["end"]) for c in tracked["chunks"]] == [(c.start, c.end) for c in export.export_chunks(edit, plan)]
+    assert _render(edit, cache)["drawn"] == 0
     # A muted caption track means no captions, in the export and the player.
     edit["tracks"][1]["muted"] = True
-    assert _render(edit, cache, [transcript])["chunks"] == []
+    assert _render(edit, cache)["chunks"] == []
 
 
 @pytest.mark.usefixtures("tools")
@@ -334,8 +309,9 @@ def test_reply_size_for_a_ten_minute_edit(tmp_path: Path) -> None:
             text = real[(index + repeat * 5) % len(real)][0]
             if repeat * loop + end < minutes * 60 * 30:
                 spoken.append((text, repeat * loop + start, repeat * loop + end))
+    edit["tracks"][1]["items"] = transcript_caption_items(export.plan_segments(edit, 1080, 1920), {"cam": _transcript(spoken)})
     started = time.perf_counter()
-    result = _render(edit, tmp_path / "cache", [_transcript(spoken)])
+    result = _render(edit, tmp_path / "cache")
     seconds = time.perf_counter() - started
     folder = tmp_path / "cache" / result["folder"]
     names = {chunk["png"] for chunk in result["chunks"]}
@@ -349,7 +325,7 @@ def test_reply_size_for_a_ten_minute_edit(tmp_path: Path) -> None:
     assert reply < 32_000_000
     # S7V-037: the highlighted look has one entry per word being said; the server's 200 KB reply
     # test (CaptionStillsService.test.ts) allows 4 per chunk, the looks' maxWords.
-    chunks = captions.chunks_of(edit, [_transcript(spoken)])
+    chunks = captions.chunks_of(edit)
     states = captions_ass.cues(chunks, "s7-karaoke")
     print(f"10-minute edit in s7-karaoke: {len(states)} word states for {len(chunks)} chunks")
     assert len(states) <= 4 * len(chunks)

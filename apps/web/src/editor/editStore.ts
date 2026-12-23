@@ -533,12 +533,26 @@ interface EditPlayerStore {
   /** What each project's player plays: the edit, or one clip picked in Assets. */
   readonly sourceByProjectKey: Readonly<Record<string, PlayerSource>>;
   setSource: (projectKey: string, source: PlayerSource) => void;
+  /**
+   * The clips whose missing-transcript note was closed, per project (S7V-179). Kept for the
+   * session, not saved: the note shows again after a reload, or when a clip not in here joins it.
+   */
+  readonly closedTranscriptNotes: Readonly<Record<string, ReadonlyArray<string>>>;
+  closeTranscriptNote: (projectKey: string, clips: ReadonlyArray<string>) => void;
 }
 
 export const useEditPlayerStore = create<EditPlayerStore>()((set) => ({
   sourceByProjectKey: {},
   setSource: (projectKey, source) =>
     set((state) => ({ sourceByProjectKey: { ...state.sourceByProjectKey, [projectKey]: source } })),
+  closedTranscriptNotes: {},
+  closeTranscriptNote: (projectKey, clips) =>
+    set((state) => ({
+      closedTranscriptNotes: {
+        ...state.closedTranscriptNotes,
+        [projectKey]: [...new Set([...(state.closedTranscriptNotes[projectKey] ?? []), ...clips])],
+      },
+    })),
 }));
 
 export function selectPlayerSource(
