@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // The Libraries page (S7V-151) against an in-memory store that sorts files like the server does:
 // listing, a new library, dropping a mixed folder, brand colours, playing music, filters, missing
-// files and deleting a library that projects use.
+// files and deleting a library that projects use. Used by and the delete confirm follow the list,
+// as the card's count does, while the chosen library's own record is still being read (S7V-180).
 import {
   type Library,
   type LibraryAddFilesResult,
@@ -710,5 +711,50 @@ describe("Libraries page", () => {
     await expect.element(confirm.getByText("Summer promo")).toBeVisible();
     await press("Delete library");
     await expect.poll(() => cards.getByRole("button", { name: /Acme Studio/u }).query()).toBeNull();
+  });
+
+  it("should take Used by and the delete confirm from the list while the library is read again", async () => {
+    const spring = ProjectId.make("spring");
+    const summer = ProjectId.make("summer");
+    // The chosen library's record was read before the projects linked it, and is not back yet.
+    const held = library({ id: "acme-studio-a1b2c3", name: "Acme Studio", linkedProjects: [] });
+    const reading = (linked: ReadonlyArray<ProjectId>) => (
+      <LibraryItemUrlContext value={{ environmentId: null, urlOf: () => WAV }}>
+        <LibrariesView
+          list={{ _tag: "ready", libraries: [summaryOf({ ...held, linkedProjects: linked })] }}
+          chosenId={held.id}
+          chosen={{ _tag: "ready", library: held }}
+          projects={PROJECTS}
+          canAddFiles
+          actions={{} as LibrariesActions}
+        />
+      </LibraryItemUrlContext>
+    );
+    await using screen = await render(reading([spring]), { container: sized(), router: false });
+    await expect
+      .element(screen.getByRole("button", { name: /Acme Studio\s*1 project/u }))
+      .toBeVisible();
+    const used = screen.getByRole("list", { name: "Projects using this library" });
+    await expect.element(used.getByRole("button", { name: "Spring launch film" })).toBeVisible();
+    expect(
+      screen.getByText("No projects use this library yet.", { exact: false }).query(),
+    ).toBeNull();
+
+    await openMenu("More for Acme Studio");
+    await page.getByRole("menuitem", { name: "Delete library" }).click();
+    const confirm = page.getByRole("dialog", { name: "Delete Acme Studio?" });
+    await expect
+      .element(confirm.getByText("This project will have no library", { exact: false }))
+      .toBeVisible();
+    await expect.element(confirm.getByText("Spring launch film")).toBeVisible();
+
+    // The list is read again while the confirm is open: the confirm follows it.
+    await screen.rerender(reading([spring, summer]));
+    await expect
+      .element(confirm.getByText("These 2 projects will have no library", { exact: false }))
+      .toBeVisible();
+    await expect.element(confirm.getByText("Summer promo")).toBeVisible();
+    await screen.rerender(reading([]));
+    await expect.element(confirm.getByText("No projects use it.", { exact: false })).toBeVisible();
   });
 });
