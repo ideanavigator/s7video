@@ -3,6 +3,7 @@
 // Adding files to a library (S7V-151) through `createEnvironmentRpcStreamCommand`: the grant is
 // checked before the stream opens, progress reaches the caller, the `done` result is the command's
 // result, a stream that ends without one fails, and the list and the library are read again.
+// A project's link changing (S7V-180) reads the list and every shown library again.
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
@@ -67,6 +68,7 @@ const RESULT: LibraryAddFilesResult = {
 const harness = (events: ReadonlyArray<LibraryAddFilesEvent>) =>
   Effect.gen(function* () {
     const reads = { list: 0, get: 0 };
+    const linked = { projects: ["p1"] };
     const addFiles = vi.fn(() => Stream.fromIterable(events));
     const client = {
       [WS_METHODS.libraryList]: () =>
@@ -84,7 +86,7 @@ const harness = (events: ReadonlyArray<LibraryAddFilesEvent>) =>
             createdAt: "2026-12-18T10:00:00.000Z",
             brand: { colours: [], fonts: [], logos: [] },
             items: [],
-            linkedProjects: [],
+            linkedProjects: [...linked.projects],
           };
         }),
       [WS_METHODS.libraryAddFiles]: addFiles,
@@ -127,7 +129,7 @@ const harness = (events: ReadonlyArray<LibraryAddFilesEvent>) =>
         },
       }),
     );
-    return { registry, reads, addFiles, progress, add };
+    return { registry, reads, addFiles, progress, add, libraries, linked };
   });
 
 describe("library add files", () => {
@@ -191,3 +193,58 @@ describe("library add files", () => {
     ),
   );
 });
+
+describe("library links", () => {
+  const usedBy = (registry: AtomRegistry.AtomRegistry, libraries: Libraries) =>
+    AtomRegistry.getResult(registry, libraries.get({ environmentId: env, input: { id: "acme" } }), {
+      suspendOnWaiting: true,
+    }).pipe(Effect.map((library) => library.linkedProjects));
+
+  it.effect(
+    "should refresh the opened library's linked projects when a project's library changes",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { registry, reads, libraries, linked } = yield* harness([]);
+          expect(yield* usedBy(registry, libraries)).toEqual(["p1"]);
+          const before = { ...reads };
+          linked.projects = ["p1", "p2"];
+          libraries.noteLinksChanged(registry, env);
+          expect(yield* usedBy(registry, libraries)).toEqual(["p1", "p2"]);
+          expect(reads.list).toBeGreaterThan(before.list);
+        }),
+      ),
+  );
+
+  it.effect("should show the right Used by after unlinking the last project", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { registry, libraries, linked } = yield* harness([]);
+        linked.projects = [];
+        libraries.noteLinksChanged(registry, env);
+        expect(yield* usedBy(registry, libraries)).toEqual([]);
+      }),
+    ),
+  );
+
+  it.effect("reads a library again when it is shown after a link changed while hidden", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { registry, libraries, linked } = yield* harness([]);
+        const other = libraries.get({ environmentId: env, input: { id: "brand" } });
+        const unmount = registry.mount(other);
+        yield* AtomRegistry.getResult(registry, other, { suspendOnWaiting: true }).pipe(
+          Effect.orDie,
+        );
+        unmount();
+        linked.projects = ["p2"];
+        libraries.noteLinksChanged(registry, env);
+        registry.mount(other);
+        const shown = yield* AtomRegistry.getResult(registry, other, { suspendOnWaiting: true });
+        expect(shown.linkedProjects).toEqual(["p2"]);
+      }),
+    ),
+  );
+});
+
+type Libraries = Effect.Success<ReturnType<typeof harness>>["libraries"];

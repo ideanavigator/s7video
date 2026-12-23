@@ -4,7 +4,9 @@
 // S7V-151 UX: the Libraries page with no libraries, then with a brand library (logo, colours,
 // fonts, a template, music, a sound and a missing file) and one with a long name, in both themes at
 // both window sizes, into test-results/ux/libraries-*.png. The libraries are synthetic files
-// written into the run's throwaway home, as the server keeps them.
+// written into the run's throwaway home, as the server keeps them. S7V-180: a project linked or
+// unlinked while a library is open shows in its Used by and delete confirm without a reload, and
+// a project linked from the Projects page never shows the old Used by first, even on slow replies.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
@@ -12,6 +14,7 @@ import * as NodeZlib from "node:zlib";
 import type { Page } from "playwright/test";
 
 import {
+  composer,
   expect,
   openApp,
   screenshot,
@@ -209,6 +212,73 @@ function seedLibraries(home: string): void {
 }
 
 const cards = (page: Page) => page.getByRole("list", { name: "Libraries" });
+const sidebar = (page: Page) => page.getByRole("navigation", { name: "Projects and chats" });
+const usedBy = (page: Page) => page.getByRole("list", { name: "Projects using this library" });
+const NOBODY = "No projects use this library yet.";
+const NOBODY_CONFIRM = "No projects use it.";
+
+/**
+ * Holds the server's replies while `held` is on and sends them, in order, when `release` is
+ * called, so the page shows what it shows before a library is read again. Reloads the page so its
+ * socket goes through the proxy.
+ */
+async function holdReplies(page: Page) {
+  let held = false;
+  const waiting: Array<() => void> = [];
+  await page.routeWebSocket(/\/ws(\?|$)/, (socket) => {
+    const upstream = socket.connectToServer();
+    socket.onMessage((message) => upstream.send(message));
+    upstream.onMessage((message) => {
+      if (held) waiting.push(() => socket.send(message));
+      else socket.send(message);
+    });
+  });
+  await page.reload();
+  await expect(page.getByRole("navigation", { name: "Projects and chats" })).toBeVisible();
+  return {
+    hold: () => {
+      held = true;
+    },
+    release: () => {
+      held = false;
+      for (const send of waiting.splice(0)) send();
+    },
+  };
+}
+
+/**
+ * Records, from now on, each time the page says nobody uses library `name`: in Used by while it is
+ * the library shown, or in its delete confirm. Read with `staleSeen`.
+ */
+async function watchNobody(page: Page, name: string): Promise<void> {
+  await page.evaluate(
+    ({ name, nobody, nobodyConfirm }) => {
+      const seen: string[] = [];
+      (window as unknown as { staleSeen: string[] }).staleSeen = seen;
+      const note = (text: string) => {
+        if (!seen.includes(text)) seen.push(text);
+      };
+      const check = () => {
+        const shown = [...document.querySelectorAll("h2")].some((h) => h.textContent === name);
+        if (shown && (document.body.textContent ?? "").includes(nobody)) note(nobody);
+        for (const dialog of document.querySelectorAll("[role=dialog]")) {
+          const text = dialog.textContent ?? "";
+          if (text.includes(`Delete ${name}?`) && text.includes(nobodyConfirm)) note(nobodyConfirm);
+        }
+      };
+      new MutationObserver(check).observe(document.body, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+      });
+      check();
+    },
+    { name, nobody: NOBODY, nobodyConfirm: NOBODY_CONFIRM },
+  );
+}
+
+const staleSeen = (page: Page) =>
+  page.evaluate(() => (window as unknown as { staleSeen: string[] }).staleSeen);
 
 async function openLibraries(page: Page): Promise<void> {
   await page
@@ -326,5 +396,115 @@ test.describe("libraries UX", () => {
         await context.close();
       }
     }
+  });
+
+  test("should keep Used by and the delete confirm right after a link changes in the session", async ({
+    browser,
+    server,
+    network,
+  }) => {
+    test.setTimeout(240_000);
+    const { context, page } = await openApp(browser, { server, network, newThread: false });
+    await openLibraries(page);
+    await page.getByRole("button", { name: "New library" }).first().click();
+    const made = page.getByRole("dialog", { name: "New library" });
+    await made.getByLabel("Name").fill("Linked Library");
+    await made.getByRole("button", { name: "Create library" }).click();
+    const row = cards(page).getByRole("button", { name: /^Linked Library/ });
+    await expect(row).toHaveAttribute("aria-current", "true");
+    await expect(page.getByText(NOBODY)).toBeVisible();
+
+    // Link a new project while the library is the one open on the Libraries page.
+    await sidebar(page).getByRole("button", { name: "New video project" }).first().click();
+    const dialog = page.getByRole("dialog", { name: "New video project" });
+    await dialog.getByRole("textbox", { name: "Name" }).fill("Linked reel");
+    await dialog.getByRole("combobox", { name: "Library" }).click();
+    await page.getByRole("option", { name: /^Linked Library/ }).click();
+    await dialog.getByRole("button", { name: "Create project" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(composer(page)).toBeVisible();
+
+    await openLibraries(page);
+    await row.click();
+    await expect(row).toContainText("1 project");
+    await expect(usedBy(page).getByRole("button", { name: "Linked reel" })).toBeVisible();
+    await expect(page.getByText(NOBODY)).toHaveCount(0);
+    await screenshot(page, "libraries-used-by-linked");
+    await page.getByRole("button", { name: "More for Linked Library" }).click();
+    await page.getByRole("menuitem", { name: "Delete library" }).click();
+    const confirm = page.getByRole("dialog", { name: "Delete Linked Library?" });
+    await expect(confirm.getByText("Linked reel")).toBeVisible();
+    await expect(confirm).not.toContainText("No projects use it.");
+    await screenshot(page, "libraries-delete-confirm-linked");
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await expect(confirm).toBeHidden();
+
+    // Unlink the last project on its page; the library is used by nothing again.
+    await usedBy(page).getByRole("button", { name: "Linked reel" }).click();
+    await expect(page.getByRole("heading", { name: "Linked reel", level: 1 })).toBeVisible();
+    const region = page.getByRole("region", { name: "Library" });
+    await region.getByRole("button", { name: "Change library" }).click();
+    await region.getByRole("combobox", { name: "Library" }).click();
+    await page.getByRole("option", { name: "No library" }).click();
+    await expect(region.getByRole("status")).toHaveText(
+      "The change applies to new chats in this project.",
+    );
+    await expect(region).toContainText("No library");
+
+    await openLibraries(page);
+    await row.click();
+    await expect(row).toContainText("0 projects");
+    await expect(page.getByText(NOBODY)).toBeVisible();
+    await page.getByRole("button", { name: "More for Linked Library" }).click();
+    await page.getByRole("menuitem", { name: "Delete library" }).click();
+    await expect(confirm).toContainText("No projects use it.");
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await context.close();
+  });
+
+  test("should never show the old Used by after a link made on the Projects page, before any reply", async ({
+    browser,
+    server,
+    network,
+  }) => {
+    test.setTimeout(240_000);
+    const { context, page } = await openApp(browser, { server, network, newThread: false });
+    const replies = await holdReplies(page);
+    await openLibraries(page);
+    await page.getByRole("button", { name: "New library" }).first().click();
+    const made = page.getByRole("dialog", { name: "New library" });
+    await made.getByLabel("Name").fill("Slow Library");
+    await made.getByRole("button", { name: "Create library" }).click();
+    const row = cards(page).getByRole("button", { name: /^Slow Library/ });
+    await expect(row).toHaveAttribute("aria-current", "true");
+    await expect(page.getByText(NOBODY)).toBeVisible();
+
+    // Link a project from the Projects page's own button, with the Libraries page closed.
+    await sidebar(page).getByRole("link", { name: "Projects" }).click();
+    await page.getByRole("main").getByRole("button", { name: "New video project" }).first().click();
+    const dialog = page.getByRole("dialog", { name: "New video project" });
+    await dialog.getByRole("textbox", { name: "Name" }).fill("Slow reel");
+    await dialog.getByRole("combobox", { name: "Library" }).click();
+    await page.getByRole("option", { name: /^Slow Library/ }).click();
+    await dialog.getByRole("button", { name: "Create project" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(composer(page)).toBeVisible();
+
+    // No reply arrives from here until the end, so a library read again would show its old record.
+    await watchNobody(page, "Slow Library");
+    replies.hold();
+    await openLibraries(page);
+    await row.click();
+    await expect(row).toContainText("1 project");
+    await expect(usedBy(page).getByRole("button", { name: "Slow reel" })).toBeVisible();
+    await page.getByRole("button", { name: "More for Slow Library" }).click();
+    await page.getByRole("menuitem", { name: "Delete library" }).click();
+    const confirm = page.getByRole("dialog", { name: "Delete Slow Library?" });
+    await expect(confirm.getByText("Slow reel")).toBeVisible();
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await expect(confirm).toBeHidden();
+    replies.release();
+    expect(await staleSeen(page)).toEqual([]);
+    await context.close();
   });
 });

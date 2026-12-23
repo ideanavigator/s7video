@@ -294,6 +294,7 @@ const SectionEmpty = (props: { readonly children: ReactNode }) => (
 
 function ChosenLibrary(props: {
   readonly library: Library;
+  readonly linkedProjects: ReadonlyArray<ProjectId>;
   readonly projects: ReadonlyMap<ProjectId, LinkedProject>;
   readonly filter: LibraryFilter;
   readonly search: string;
@@ -312,7 +313,7 @@ function ChosenLibrary(props: {
   const fonts = itemsIn(library, ["font"], search);
   const templates = itemsIn(library, ["template"], search);
   const audio = itemsIn(library, ["music", "sound"], search);
-  const linked = library.linkedProjects.map(
+  const linked = props.linkedProjects.map(
     (id): LinkedProject => props.projects.get(id) ?? { id, name: "A project on this Mac" },
   );
   const colourActions = {
@@ -491,12 +492,17 @@ export function LibrariesView(props: {
   const [dialog, setDialog] = useState<LibraryDialogMode | null>(null);
   const [renaming, setRenaming] = useState<LibraryItem | null>(null);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
+  const [deleting, setDeleting] = useState<LibraryId | null>(null);
   const [playing, setPlaying] = useState<string | null>(null);
   const [adding, setAdding] = useState<AddingState | null>(null);
   const [dragging, setDragging] = useState(false);
 
   const library = props.chosen._tag === "ready" ? props.chosen.library : null;
   const libraries = props.list._tag === "ready" ? props.list.libraries : [];
+  // Who uses a library comes from the list, as its card's count does, so the two never disagree.
+  const linkedTo = (id: LibraryId) =>
+    libraries.find((entry) => entry.id === id)?.linkedProjects ??
+    (library?.id === id ? library.linkedProjects : []);
   const busy = adding?._tag === "adding";
   // An Undo toast outlives the render that made it (and the chosen library), so it reads each
   // library's colours from here.
@@ -579,12 +585,15 @@ export function LibrariesView(props: {
     void add(library, paths);
   };
 
-  const askDelete = (target: Library) => {
+  // Built on every render, so an open confirm follows the list when it is read again.
+  const deleteRequest = ((): ConfirmRequest | null => {
+    const target = libraries.find((entry) => entry.id === deleting);
+    if (target === undefined) return null;
     const names = target.linkedProjects.map((id) => ({
       id,
       name: props.projects.get(id)?.name ?? "A project on this Mac",
     }));
-    setConfirm({
+    return {
       title: `Delete ${target.name}?`,
       description:
         names.length === 0
@@ -596,8 +605,8 @@ export function LibrariesView(props: {
         setPlaying(null);
         await actions.delete(target.id);
       },
-    });
-  };
+    };
+  })();
 
   const submitDialog = async (value: { name: string; colour: string | null }) => {
     if (dialog === null) return false;
@@ -683,7 +692,7 @@ export function LibrariesView(props: {
                   setDialog({ kind: "colour", name: library.name, colour: library.colour ?? null })
                 }
                 onShowInFinder={() => actions.showInFinder(library.id)}
-                onDelete={() => askDelete(library)}
+                onDelete={() => setDeleting(library.id)}
               />
               <ToggleGroup
                 aria-label="Show"
@@ -707,6 +716,7 @@ export function LibrariesView(props: {
             {adding !== null && <AddingLine state={adding} onDismiss={() => setAdding(null)} />}
             <ChosenLibrary
               library={library}
+              linkedProjects={linkedTo(library.id)}
               projects={props.projects}
               filter={filter}
               search={searchOpen ? search : ""}
@@ -811,7 +821,13 @@ export function LibrariesView(props: {
         }
         onClose={() => setRenaming(null)}
       />
-      <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
+      <ConfirmDialog
+        request={confirm ?? deleteRequest}
+        onClose={() => {
+          setConfirm(null);
+          setDeleting(null);
+        }}
+      />
     </div>
   );
 }

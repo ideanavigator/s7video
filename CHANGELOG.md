@@ -318,6 +318,8 @@ from; the per-ticket entries and how this file is compiled are in
 - When the assistant brings in a clip you already sent in the chat, it gets that clip back without
   needing free space for a second copy, so it can place and trim it and the chat row says what
   changed. (S7V-177)
+- A library's Used by list and its delete warning stay right after you link a project to it or
+  unlink one, with no reload. They used to say no projects used it. (S7V-180)
 
 ### Security
 
