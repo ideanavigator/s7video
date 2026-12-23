@@ -14,7 +14,7 @@ import {
   ProjectId,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -160,6 +160,41 @@ function player(width: number, height: number) {
       overlay={<CaptionOverlay projectRef={projectRef} />}
     />
   );
+}
+
+/** A player with room, as in the Editor: the note sits over the picture, not the controls. */
+const noted = () => <div className="flex h-[600px] flex-col">{player(1080, 1920)}</div>;
+
+async function renderNoted() {
+  await page.viewport(1440, 900);
+  return render(noted(), { router: false });
+}
+
+/** The colour CSS colours give, painted in order over white: the brightest picture. */
+function paint(colors: ReadonlyArray<string>): readonly [number, number, number] {
+  const canvas = new OffscreenCanvas(1, 1);
+  const context = canvas.getContext("2d")!;
+  context.fillStyle = "#fff";
+  context.fillRect(0, 0, 1, 1);
+  for (const color of colors) {
+    context.fillStyle = color;
+    context.fillRect(0, 0, 1, 1);
+  }
+  const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
+  return [r!, g!, b!];
+}
+
+/** WCAG contrast ratio of two sRGB colours. */
+function contrast(a: readonly number[], b: readonly number[]): number {
+  const luminance = (rgb: readonly number[]) => {
+    const [r, g, b] = rgb.map((value) => {
+      const c = value / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  };
+  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (light! + 0.05) / (dark! + 0.05);
 }
 
 const overlay = () => document.querySelector<HTMLImageElement>("[data-testid=caption-overlay]")!;
@@ -330,16 +365,17 @@ describe("CaptionOverlay", () => {
   // S7V-179: "again" only when the clip had a transcript; the note can be closed.
   it("says Transcribe it for a clip that was never transcribed, and closes", async () => {
     using _route = mockRoute();
-    await page.viewport(1440, 900);
-    // A player with room, as in the Editor: the note sits over the picture, not the controls.
-    const sized = () => <div className="flex h-[600px] flex-col">{player(1080, 1920)}</div>;
+    useEditPlayerStore.setState({ closedTranscriptNotes: {} });
     const ready = await stillsFor(1080, 1920);
-    stills.state = {
-      _tag: "ready",
-      stills: { ...ready, missing: [{ name: "broll.mov", transcribedBefore: false }] },
-      updating: false,
+    const missing = (...names: ReadonlyArray<string>) => {
+      stills.state = {
+        _tag: "ready",
+        stills: { ...ready, missing: names.map((name) => ({ name, transcribedBefore: false })) },
+        updating: false,
+      };
     };
-    await using screen = await render(sized(), { router: false });
+    missing("broll.mov");
+    await using screen = await renderNoted();
     await loaded();
     const note = await screen.getByRole("status").findElement();
     expect(note.textContent).toBe(
@@ -347,23 +383,97 @@ describe("CaptionOverlay", () => {
     );
     await screen.getByRole("button", { name: "Close the transcript note" }).click();
     await expect.poll(() => document.querySelector("[role=status]")).toBeNull();
-    // A new clip without a transcript shows the note again.
-    stills.state = {
-      _tag: "ready",
-      stills: {
-        ...ready,
-        missing: [
-          { name: "broll.mov", transcribedBefore: false },
-          { name: "street.mov", transcribedBefore: false },
-        ],
-      },
-      updating: false,
-    };
-    await screen.rerender(sized());
+    // Closed for the session: hiding and showing the Editor mounts a new player.
+    await screen.unmount();
+    await using again = await renderNoted();
+    await loaded();
+    expect(document.querySelector("[role=status]")).toBeNull();
+    // A new clip without a transcript shows the note again, naming both.
+    missing("broll.mov", "street.mov");
+    await again.rerender(noted());
     await expect
       .poll(() => document.querySelector("[role=status]")?.textContent)
       .toBe("No transcript for broll.mov, street.mov, so they have no captions. Transcribe them.");
+    await again.getByRole("button", { name: "Close the transcript note" }).click();
+    // One of them transcribed: the shorter list stays closed.
+    missing("street.mov");
+    await again.rerender(noted());
+    await loaded();
+    expect(document.querySelector("[role=status]")).toBeNull();
   });
+
+  it("closes the note with Space, without playing the video", async () => {
+    using _route = mockRoute();
+    useEditPlayerStore.setState({ closedTranscriptNotes: {} });
+    stills.state = {
+      _tag: "ready",
+      stills: {
+        ...(await stillsFor(1080, 1920)),
+        missing: [{ name: "space.mov", transcribedBefore: true }],
+      },
+      updating: false,
+    };
+    await using screen = await renderNoted();
+    await loaded();
+    const close = await screen
+      .getByRole("button", { name: "Close the transcript note" })
+      .findElement();
+    // The player's play shortcut takes Space with preventDefault, which would also stop the close.
+    let played = false;
+    const watch = (event: KeyboardEvent) => {
+      if (event.key === " " && event.defaultPrevented) played = true;
+    };
+    document.addEventListener("keydown", watch);
+    try {
+      close.focus();
+      await userEvent.keyboard(" ");
+      await expect.poll(() => document.querySelector("[role=status]")).toBeNull();
+    } finally {
+      document.removeEventListener("keydown", watch);
+    }
+    expect(played).toBe(false);
+  });
+
+  // UX rule 15: the close X is at least 3:1 against the note, at rest and on hover, over a white
+  // picture (the worst case for the note's see-through fill), in both themes.
+  it.each(["light", "dark"] as const)(
+    "draws the close X at 3:1 or more over a white picture (%s)",
+    async (theme) => {
+      using _route = mockRoute();
+      useEditPlayerStore.setState({ closedTranscriptNotes: {} });
+      document.documentElement.classList.toggle("dark", theme === "dark");
+      try {
+        stills.state = {
+          _tag: "ready",
+          stills: {
+            ...(await stillsFor(1080, 1920)),
+            missing: [{ name: "wall.mov", transcribedBefore: true }],
+          },
+          updating: false,
+        };
+        await using screen = await renderNoted();
+        await loaded();
+        const close = await screen
+          .getByRole("button", { name: "Close the transcript note" })
+          .findElement();
+        const icon = close.querySelector("svg")!;
+        const fills = () => [
+          getComputedStyle(close.parentElement!.parentElement!).backgroundColor,
+          getComputedStyle(close).backgroundColor,
+        ];
+        const ratio = () => contrast(paint([getComputedStyle(icon).color]), paint(fills()));
+        await userEvent.unhover(close);
+        const rest = getComputedStyle(close).backgroundColor;
+        expect(ratio()).toBeGreaterThanOrEqual(3);
+        await userEvent.hover(close);
+        await expect.poll(() => getComputedStyle(close).backgroundColor).not.toBe(rest);
+        expect(ratio()).toBeGreaterThanOrEqual(3);
+        await userEvent.unhover(close);
+      } finally {
+        document.documentElement.classList.remove("dark");
+      }
+    },
+  );
 
   it.each([
     ["9x16", 1080, 1920, "dark", 1440],

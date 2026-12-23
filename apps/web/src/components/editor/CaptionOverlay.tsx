@@ -10,7 +10,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import type { CaptionStillsResult, ScopedProjectRef } from "@t3tools/contracts";
 import { XIcon } from "lucide-react";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
 import { stillAt } from "../../editor/captionStills";
 import {
@@ -79,6 +79,12 @@ function missingTranscriptNote(missing: CaptionStillsResult["missing"]): string 
     .join(" ");
 }
 
+/** A missing clip as the closed-note list holds it: the same name in the other sentence is new. */
+const noteClip = (clip: CaptionStillsResult["missing"][number]) =>
+  `${clip.transcribedBefore ? "again" : "first"}:${clip.name}`;
+
+const NO_CLIPS: ReadonlyArray<string> = [];
+
 /** Shows the edit's captions; nothing while a clip or a saved version plays. */
 export function CaptionOverlay(props: { readonly projectRef: ScopedProjectRef }) {
   const projectKey = scopedProjectKey(props.projectRef);
@@ -87,12 +93,13 @@ export function CaptionOverlay(props: { readonly projectRef: ScopedProjectRef })
   );
   const state = useCaptionStills(props.projectRef);
   const loaded = useShownStills(props.projectRef, projectKey, state);
-  // The note closed for exactly these clips; another clip without a transcript shows it again.
-  const [closedNote, setClosedNote] = useState<string | null>(null);
+  const closed = useEditPlayerStore((store) => store.closedTranscriptNotes[projectKey] ?? NO_CLIPS);
+  const closeNote = useEditPlayerStore((store) => store.closeTranscriptNote);
   if (source.kind !== "edit" || state._tag === "none") return null;
   const updating = state.updating || loaded?.stills !== state.stills;
+  const missing = state.stills.missing.map(noteClip);
   const note = missingTranscriptNote(state.stills.missing);
-  const showNote = note !== "" && note !== closedNote;
+  const showNote = missing.some((clip) => !closed.includes(clip));
   return (
     <>
       {loaded === null || loaded.stills.chunks.length === 0 ? null : (
@@ -112,9 +119,19 @@ export function CaptionOverlay(props: { readonly projectRef: ScopedProjectRef })
           ) : null}
           {showNote ? (
             // S7V-075: a clip whose transcript can't be read keeps its captions as they were.
-            <div className="flex items-center gap-1 rounded bg-black/60 py-0.5 pr-0.5 pl-2">
+            // Space presses the close button here; it must not reach the player's play shortcut.
+            <div
+              className="flex items-center gap-1 rounded bg-black/60 py-0.5 pr-0.5 pl-2"
+              onKeyDown={(event) => {
+                if (event.key === " ") event.stopPropagation();
+              }}
+            >
               <span role="status">{note}</span>
-              <IconAction label="Close the transcript note" onClick={() => setClosedNote(note)}>
+              <IconAction
+                label="Close the transcript note"
+                variant="media-close"
+                onClick={() => closeNote(projectKey, missing)}
+              >
                 <XIcon aria-hidden />
               </IconAction>
             </div>

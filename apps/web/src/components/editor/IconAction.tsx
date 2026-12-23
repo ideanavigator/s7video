@@ -28,6 +28,8 @@ export function IconAction(props: {
   readonly tabIndex?: number | undefined;
   /** Another element to render as, such as a router link. */
   readonly render?: ReactElement | undefined;
+  /** "media-close" for a close over the picture: white on dark in both themes. */
+  readonly variant?: "media-close" | undefined;
 }) {
   const words = props.tooltip ?? props.label;
   const explained = props.disabled === true && props.explainDisabled === true;
@@ -37,7 +39,7 @@ export function IconAction(props: {
         render={
           <Button
             size="icon-sm"
-            variant={props.pressed === true ? "secondary" : "ghost"}
+            variant={props.variant ?? (props.pressed === true ? "secondary" : "ghost")}
             aria-label={props.label}
             aria-pressed={props.pressed}
             aria-disabled={explained ? true : undefined}
