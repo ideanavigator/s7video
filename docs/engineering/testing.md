@@ -137,6 +137,8 @@ time, and starts each only once the machine is idle:
   `scripts/lib/machine-idle.ts`). A CPU sample, unlike the load average, recovers within seconds of
   the other goldens finishing. The golden held at 73–87% real load and with 28 CPU burners on 14
   cores, so half the machine free is a wide margin; 25% was never reached while other agents worked.
+  The measure sees CPU time only: it cannot see graphics, disk or memory pressure, which can still
+  drop frames on a machine it calls idle.
 - The run waits up to 10 minutes in all for its real-time goldens (`--idle-wait=<seconds>` changes
   it). If the machine is still busy then, each one left **fails** with "machine too busy to judge".
   A busy machine is never a pass or a skip, and the tolerances do not change.
@@ -146,8 +148,13 @@ time, and starts each only once the machine is idle:
   is released, even when work outside the lock keeps the machine busy.
 - `multi-clip-gapless` also checks the frames away from every join (5 or more frames from a
   segment's start or end). There the whole run gets one join's allowance: at most one black or
-  frozen frame and no skipped frame. More fails the case as "machine too busy to judge joins"
-  before any join is judged, so load is not blamed on a join.
+  frozen frame and no skipped frame. More fails the case as "machine too busy to judge joins, or
+  the player drops frames inside a segment" before any join is judged, so load is not blamed on a
+  join. The two causes look the same there; if the run found the machine idle, suspect the player.
+  Frames within 5 of a join are judged by no check: the join check reads only the one pair across
+  the join.
+- `timeline-perf-1000` and `transcript-word-sync` have only the idle wait, no busy check of their
+  own: a load-dropped frame there still fails as their own check.
 
 Add a new golden that measures real-time playback to `REAL_TIME_GOLDENS`.
 

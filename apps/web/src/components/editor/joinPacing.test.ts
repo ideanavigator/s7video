@@ -88,7 +88,7 @@ describe("joinPacing (S7V-178)", () => {
     expect(tooBusyToJudgeJoins(away)).toBe(true);
   });
 
-  it("leaves frames near a join to the join check", () => {
+  it("leaves frames near a join out of the busy check (no check judges them)", () => {
     // Held at the last frame before the join, at the first after it, and as the element settles.
     const away = pacingAwayFromJoins(
       play({ 29: 5, 30: 2, 33: 1, 1: 3, 4: 1, 56: 2 }),

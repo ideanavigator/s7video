@@ -206,11 +206,11 @@ describe("multi-clip-gapless", () => {
     );
 
     expect(joins.map((join) => join.segment)).toEqual(plan.segments.map((_, index) => index));
-    // Frames dropped where no join is near say the machine (or playback itself) was too slow for
-    // this run to judge the joins: a failure, never a pass (S7V-178).
+    // Frames dropped where no join is near: the machine was too busy to judge the joins, or the
+    // player drops frames inside a segment. A failure, never a pass (S7V-178).
     expect(
       tooBusyToJudgeJoins(awayFromJoins),
-      `machine too busy to judge joins: ${awayFromJoins.frozen} black or frozen and ${awayFromJoins.skipped} skipped frames away from any join (allowed: 1 and 0)`,
+      `machine too busy to judge joins, or the player drops frames inside a segment (the two look the same here; if test:golden found the machine idle, suspect the player): ${awayFromJoins.frozen} black or frozen and ${awayFromJoins.skipped} skipped frames away from any join (allowed: 1 and 0)`,
     ).toBe(false);
     for (const join of perJoin) {
       // Every element was parked before its join, so no "Preparing next clip…" hold.

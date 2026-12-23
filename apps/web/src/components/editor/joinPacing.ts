@@ -1,10 +1,9 @@
 // SPDX-FileCopyrightText: 2026 s7video contributors
 // SPDX-License-Identifier: MIT
 /**
- * How the `multi-clip-gapless` golden judges presented frames (S7V-039, S7V-178). Between two
- * consecutive presented frames e1 -> e2 at t1 -> t2, any time beyond (e2 - e1) frames is black or
- * frozen, and a step of more frames than the time allows is skipped. At a join that blames the
- * join; away from every join it can only be the machine (or playback itself) being too slow.
+ * How `multi-clip-gapless` judges presented frames (S7V-039, S7V-178): time beyond (e2 - e1) frames
+ * between consecutive frames is black or frozen; a bigger step than the time allows is skipped. At a
+ * join that blames the join; away from joins a busy machine and a player dropping frames look alike.
  */
 import type { TimelineSegment } from "../../editor/editPlayback";
 
@@ -43,8 +42,9 @@ export function pairPacing(
 }
 
 /**
- * Frames this close to a segment's start or end belong to its join, not to the machine: on an idle
- * machine the new element still held a frame 3 frames after a join (S7V-178).
+ * Frames this close to a segment's start or end are left out of the busy check: on an idle machine
+ * the new element still held a frame 3 frames after a join (S7V-178). No check judges them; the
+ * join check reads only the one pair across the join, as before S7V-178.
  */
 const JOIN_MARGIN_FRAMES = 5;
 
@@ -59,7 +59,7 @@ export interface AwayFromJoins {
   readonly worst: (FramePairPacing & { readonly at: number }) | null;
 }
 
-/** Pacing between presented frames away from every join: what the machine alone delivered. */
+/** Pacing between presented frames away from every join: what the machine and player delivered. */
 export function pacingAwayFromJoins(
   presented: ReadonlyArray<PresentedFrame>,
   segments: ReadonlyArray<TimelineSegment>,
@@ -92,6 +92,7 @@ export function pacingAwayFromJoins(
 
 /**
  * Away from joins the whole run gets one join's allowance: at most one black or frozen frame and
- * no skipped frame. More says the machine (or playback itself) was too slow to judge the joins.
+ * no skipped frame. More says the machine was too busy to judge the joins, or the player drops
+ * frames inside a segment.
  */
 export const tooBusyToJudgeJoins = (away: AwayFromJoins) => away.frozen > 1 || away.skipped > 0;
