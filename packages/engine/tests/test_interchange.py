@@ -509,7 +509,7 @@ def test_transcript_track_captions_go_in_the_file_beside_it(tmp_path: Path) -> N
     # S7V-179: before captions are asked for there are none, and no captions file.
     check = interchange._check({"edit": edit, "projectDir": str(tmp_path), "format": "fcpxml"}, JobContext.detached())
     assert check["captions"] == 0
-    assert len(run_export(tmp_path, edit, "fcpxml")["files"]) == 1
+    assert len(run_export(tmp_path, edit, "edl")["files"]) == 1
     plan = export.plan_segments(edit, 1920, 1080)
     edit["tracks"].append({"kind": "caption", "id": "C1", "items": transcript_caption_items(plan, {"cam": transcript}), "metadata": {"s7": {"source": "transcript"}}})
     burned = export.export_chunks(edit, plan)
